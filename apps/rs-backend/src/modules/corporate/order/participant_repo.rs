@@ -347,23 +347,26 @@ pub(super) async fn snapshot_page(
 // `created_at DESC, id DESC`, sama dengan `invitation::repo::latest_for_participants`; tanpa undangan: `no_email` bila
 // snapshot tanpa email, selain itu `not_sent`; `queued`/`sent` dengan `expires_at <= now` = `expired`; selain itu status
 // tersimpan). Kesamaan diuji di `tests/corporate_order_participant_status.rs` (setiap status: saringan = status butir =
-// ringkasan). Kedua query di bawah memuat CTE yang sama persis; ubah keduanya bersamaan.
+// ringkasan). TD-1440: CTE `derived` hanya ditulis sekali, di `hr_status_query!`; kedua query di bawah memakainya.
 
-/// Satu halaman snapshot peserta pesanan `order_id` milik `client_id` yang status undangan HR-nya (pada `now`) termasuk
-/// `statuses`, urutan [`SnapshotOrder::Hr`] sesudah kursor (TD-2122).
-pub(super) async fn snapshot_page_by_invitation_status(
-    pool: &PgPool,
-    client_id: Uuid,
-    order_id: Uuid,
-    now: OffsetDateTime,
-    statuses: &[String],
-    after: Option<&SnapshotCursor>,
-    limit: i64,
-) -> Result<Vec<SnapshotRow>, sqlx::Error> {
-    let (after_removed, after_key, after_id) = SnapshotCursor::binds(after);
-    sqlx::query_as!(
-        SnapshotRow,
-        r#"WITH latest AS (
+/// Menjalankan `sqlx::<macro>!` dengan SQL = CTE status undangan HR + `$select` + `FROM derived` + `$rest`. Parameter
+/// tetap CTE: `$1` pesanan, `$2` perusahaan, `$3` waktu acuan; parameter `$rest` mulai `$4`. Kolom `derived`:
+/// `corporate_participant_id`, `full_name`, `email`, `phone`, `employee_number`, `removed`, `hr_status`. Satu sumber
+/// lewat penggabungan literal `+` yang didukung makro sqlx (tetap diperiksa saat kompilasi, `.sqlx`), bukan view atau
+/// fungsi SQL: `now` adalah parameter, tanpa migrasi (KEPUTUSAN usulan TD-1440). `FROM derived` ditulis di sini, bukan di
+/// literal pemanggil, karena arch-check membaca tiap literal SQL sendiri-sendiri dan hanya mengenali nama CTE yang
+/// dideklarasikan di literal yang sama; semua tabel sungguhan ada di literal CTE di bawah dan tetap diperiksa.
+macro_rules! hr_status_query {
+    (query_as!($record:ident, $select:tt, $rest:tt, $($args:tt)*)) => {
+        hr_status_query!(@sql query_as [$record,] $select, $rest, $($args)*)
+    };
+    (query!($select:tt, $rest:tt, $($args:tt)*)) => {
+        hr_status_query!(@sql query [] $select, $rest, $($args)*)
+    };
+    (@sql $kind:ident [$($record:tt)*] $select:tt, $rest:tt, $($args:tt)*) => {
+        sqlx::$kind!(
+            $($record)*
+            r#"WITH latest AS (
                SELECT DISTINCT ON (i.corporate_participant_id)
                       i.corporate_participant_id, s.status, i.expires_at
                FROM app.corporate_invitation i
@@ -383,11 +386,30 @@ pub(super) async fn snapshot_page_by_invitation_status(
                LEFT JOIN latest l ON l.corporate_participant_id = p.corporate_participant_id
                WHERE p.corporate_order_id = $1 AND p.corporate_client_id = $2
            )
-           SELECT corporate_participant_id AS "corporate_participant_id!", full_name AS "full_name!",
+           "# + $select + "\n           FROM derived\n           " + $rest,
+            $($args)*
+        )
+    };
+}
+
+/// Satu halaman snapshot peserta pesanan `order_id` milik `client_id` yang status undangan HR-nya (pada `now`) termasuk
+/// `statuses`, urutan [`SnapshotOrder::Hr`] sesudah kursor (TD-2122).
+pub(super) async fn snapshot_page_by_invitation_status(
+    pool: &PgPool,
+    client_id: Uuid,
+    order_id: Uuid,
+    now: OffsetDateTime,
+    statuses: &[String],
+    after: Option<&SnapshotCursor>,
+    limit: i64,
+) -> Result<Vec<SnapshotRow>, sqlx::Error> {
+    let (after_removed, after_key, after_id) = SnapshotCursor::binds(after);
+    hr_status_query!(query_as!(
+        SnapshotRow,
+        r#"SELECT corporate_participant_id AS "corporate_participant_id!", full_name AS "full_name!",
                   email, phone, employee_number, removed AS "removed!",
-                  CASE WHEN removed THEN '' ELSE lower(full_name) END AS "name_key!"
-           FROM derived
-           WHERE hr_status = ANY($4)
+                  CASE WHEN removed THEN '' ELSE lower(full_name) END AS "name_key!""#,
+        r#"WHERE hr_status = ANY($4)
              AND ($5::bool IS NULL OR $6::text IS NULL OR $7::uuid IS NULL
                   OR (removed, CASE WHEN removed THEN '' ELSE lower(full_name) END, corporate_participant_id)
                      > ($5, $6, $7))
@@ -401,7 +423,7 @@ pub(super) async fn snapshot_page_by_invitation_status(
         after_key,
         after_id,
         limit,
-    )
+    ))
     .fetch_all(pool)
     .await
 }
@@ -414,32 +436,13 @@ pub(super) async fn invitation_status_counts(
     order_id: Uuid,
     now: OffsetDateTime,
 ) -> Result<Vec<(String, i64)>, sqlx::Error> {
-    let rows = sqlx::query!(
-        r#"WITH latest AS (
-               SELECT DISTINCT ON (i.corporate_participant_id)
-                      i.corporate_participant_id, s.status, i.expires_at
-               FROM app.corporate_invitation i
-               JOIN app.corporate_invitation_state s
-                 ON s.corporate_invitation_id = i.id AND s.corporate_client_id = i.corporate_client_id
-               WHERE i.corporate_order_id = $1 AND i.corporate_client_id = $2
-               ORDER BY i.corporate_participant_id, i.created_at DESC, i.id DESC
-           ), derived AS (
-               SELECT CASE
-                        WHEN l.status IS NULL THEN CASE WHEN p.email IS NULL THEN 'no_email' ELSE 'not_sent' END
-                        WHEN l.status IN ('queued', 'sent') AND l.expires_at <= $3 THEN 'expired'
-                        ELSE l.status
-                      END AS hr_status
-               FROM app.corporate_order_participant p
-               LEFT JOIN latest l ON l.corporate_participant_id = p.corporate_participant_id
-               WHERE p.corporate_order_id = $1 AND p.corporate_client_id = $2
-           )
-           SELECT hr_status AS "hr_status!", count(*) AS "n!"
-           FROM derived
-           GROUP BY hr_status"#,
+    let rows = hr_status_query!(query!(
+        r#"SELECT hr_status AS "hr_status!", count(*) AS "n!""#,
+        "GROUP BY hr_status",
         order_id,
         client_id,
         now,
-    )
+    ))
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(|r| (r.hr_status, r.n)).collect())

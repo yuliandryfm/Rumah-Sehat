@@ -9,6 +9,7 @@
 //! Skenario: urut terbaru, tanda dibaca, paginasi cursor, `no-store`; jumlah belum dibaca; tandai satu (idempoten,
 //! waktu pertama) dan tandai semua; kanal per kejadian (email hanya untuk kejadian matriks berkanal email); isolasi:
 //! pasien lain tidak melihat atau menandai notifikasi pasien ini (404 seragam dengan ID tak dikenal/bukan UUID);
+//! jenis pesanan tujuan (`order_kind`, TD-2282) hanya untuk pesanan milik pemanggil;
 //! negatif: tanpa token dan token realm admin = 401, parameter tidak valid = 422, tabel menolak UPDATE/DELETE.
 #![allow(
     clippy::unwrap_used,
@@ -30,7 +31,7 @@ use identity_support::{new_admin, new_patient};
 use rs_backend::access_audit::AuditDenialRecorder;
 use rs_backend::app::{AppServices, AppState, build_router};
 use rs_backend::modules::notification::api::{NotificationEvent, notify_patient};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -211,6 +212,7 @@ async fn inbox_lists_newest_first_with_read_marks_and_pages() {
             "event_type",
             "is_read",
             "notification_id",
+            "order_kind",
             "read_at",
             "target_id",
             "target_type",
@@ -447,5 +449,145 @@ async fn application_role_cannot_update_or_delete_notifications() {
             .await
             .unwrap_err();
         assert!(e.as_database_error().is_some(), "{sql}: {e}");
+    }
+}
+
+/// Enam karakter alfabet nomor pesanan (tanpa I, L, O, U).
+fn order_code() -> String {
+    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut b = [0u8; 6];
+    crypto::fill_random(&mut b).unwrap();
+    b.iter()
+        .map(|x| char::from(ALPHABET[usize::from(x & 31)]))
+        .collect()
+}
+
+/// Pesanan sintetis jenis `kind` milik pasien `p` (hanya baris `patient_order` + rekanan; tanpa status, jadwal, atau
+/// harga, sehingga tidak tersentuh sapuan pesanan).
+async fn order_of(f: &Fixture, p: &identity_support::Patient, kind: &str) -> Uuid {
+    let patient_id: Uuid = sqlx::query_scalar("SELECT id FROM app.patient WHERE account_id = $1")
+        .bind(p.account_id)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+    let partner = new_id();
+    sqlx::query(
+        "INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, city_name, \
+                                  time_zone, system_source, lifecycle_status, integration_status, \
+                                  integration_status_changed_at) \
+         VALUES ($1, $2, $2, 'clinic', 'Jl. Contoh No. 7', 'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', \
+                 'own_system', 'active', 'active', now())",
+    )
+    .bind(partner)
+    .bind(format!("Klinik Notifikasi {}", order_code()))
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let id = new_id();
+    sqlx::query(
+        "INSERT INTO app.patient_order (id, created_by, order_number, order_kind, patient_id, care_recipient_id, \
+                                        partner_id, client_request_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(id)
+    .bind(p.account_id)
+    .bind(format!("RS-270301-{}", order_code()))
+    .bind(kind)
+    .bind(patient_id)
+    .bind(p.owner_care_recipient_id)
+    .bind(partner)
+    .bind(new_id())
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    id
+}
+
+// trace: TD-2282 (notifikasi bertujuan pesanan membawa jenis pesanan supaya aplikasi membuka layar detail yang benar:
+// pesanan konsultasi atau pendaftaran klinik/lab), KU-03 (jenis pesanan akun lain tidak pernah terbaca)
+#[tokio::test]
+async fn order_notifications_carry_the_order_kind_of_the_callers_own_orders_only() {
+    let f = Fixture::new().await;
+    let a = new_patient(&f.pool).await;
+    let b = new_patient(&f.pool).await;
+    let consult = order_of(&f, &a, "consultation").await;
+    let clinic = order_of(&f, &a, "clinic_registration").await;
+    let lab = order_of(&f, &a, "lab_registration").await;
+    let foreign = order_of(&f, &b, "consultation").await;
+    let complaint = new_id();
+    let base = datetime!(2027-02-28 01:00:00 UTC);
+    let events = [
+        (NotificationEvent::PaymentSucceeded, consult),
+        (NotificationEvent::RefundCreated, consult),
+        (NotificationEvent::RefundSucceeded, consult),
+        (NotificationEvent::ConsultationReminder, consult),
+        (NotificationEvent::PaymentSucceeded, clinic),
+        (NotificationEvent::RegistrationCheckedIn, clinic),
+        (NotificationEvent::RefundFailed, lab),
+        (NotificationEvent::ComplaintReplied, complaint),
+        // Negatif: tujuan pesanan milik pasien lain (tidak terjadi di jalur bisnis) tidak membuka jenisnya.
+        (NotificationEvent::PaymentSucceeded, foreign),
+    ];
+    for (i, (event, subject)) in events.iter().enumerate() {
+        let at = base + time::Duration::minutes(i64::try_from(i).unwrap());
+        f.notify(*event, a.account_id, *subject, at).await;
+    }
+    // Pasien B: notifikasi pesanannya sendiri.
+    f.notify(
+        NotificationEvent::PaymentSucceeded,
+        b.account_id,
+        foreign,
+        base,
+    )
+    .await;
+
+    let r = f.call("GET", LIST, Some(&f.token(&a.subject))).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let got: Vec<(String, String, Value)> = items(&r)
+        .iter()
+        .rev()
+        .map(|n| {
+            (
+                n["event_type"].as_str().unwrap().to_string(),
+                n["target_id"].as_str().unwrap().to_string(),
+                n["order_kind"].clone(),
+            )
+        })
+        .collect();
+    let want: Vec<(String, String, Value)> = [
+        ("payment_succeeded", consult, json!("consultation")),
+        ("refund_created", consult, json!("consultation")),
+        ("refund_succeeded", consult, json!("consultation")),
+        ("consultation_reminder", consult, json!("consultation")),
+        ("payment_succeeded", clinic, json!("clinic_registration")),
+        (
+            "registration_checked_in",
+            clinic,
+            json!("clinic_registration"),
+        ),
+        ("refund_failed", lab, json!("lab_registration")),
+        ("complaint_replied", complaint, Value::Null),
+        ("payment_succeeded", foreign, Value::Null),
+    ]
+    .into_iter()
+    .map(|(e, id, k)| (e.to_string(), id.to_string(), k))
+    .collect();
+    assert_eq!(got, want, "{}", r.body);
+    // Tujuan tetap `patient_order` (kompatibel mundur); kunci `order_kind` selalu ada.
+    for n in items(&r) {
+        assert!(n.as_object().unwrap().contains_key("order_kind"), "{n}");
+        if n["target_id"] != json!(complaint.to_string()) {
+            assert_eq!(n["target_type"], "patient_order", "{n}");
+        }
+    }
+
+    // Pasien B hanya melihat notifikasinya sendiri, dengan jenis pesanannya sendiri.
+    let r = f.call("GET", LIST, Some(&f.token(&b.subject))).await;
+    let mine = items(&r);
+    assert_eq!(mine.len(), 1, "{}", r.body);
+    assert_eq!(mine[0]["target_id"], foreign.to_string());
+    assert_eq!(mine[0]["order_kind"], "consultation");
+    for other in [consult, clinic, lab] {
+        assert!(!r.body.contains(&other.to_string()), "{}", r.body);
     }
 }

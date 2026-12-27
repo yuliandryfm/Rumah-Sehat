@@ -308,21 +308,37 @@ export function PanelDataPerusahaan({ csrfToken, klien }: PanelDataPerusahaanPro
                   </Alert>
                 )}
                 <div className="bo-tabel-bungkus">
-                  <table className="bo-tabel bo-tabel--banding">
+                  {/* Ponsel (TD-1701): pola tabel ringkas; nilai lama dan baru berlabel satu baris penuh di bawah nama data,
+                      sehingga nomor panjang (NPWP, NIB) tidak terpecah di kolom sempit dan mudah dibandingkan. */}
+                  <table className="bo-tabel bo-tabel--banding rs-tabel-ringkas">
                     <caption>Perubahan yang diajukan</caption>
                     <thead>
                       <tr>
                         <th scope="col">Data</th>
-                        <th scope="col">Saat ini</th>
-                        <th scope="col">Diajukan</th>
+                        <th scope="col" className="rs-kol-lebar">
+                          Saat ini
+                        </th>
+                        <th scope="col" className="rs-kol-lebar">
+                          Diajukan
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
                       {barisPerubahan(detail).map((b) => (
                         <tr key={b.field}>
-                          <th scope="row">{LABEL_FIELD_LEGAL[b.field]}</th>
-                          <td data-testid={`lama-${b.field}`}>{b.lama}</td>
-                          <td data-testid={`baru-${b.field}`}>
+                          <th scope="row" className="rs-sel-utama">
+                            {LABEL_FIELD_LEGAL[b.field]}
+                            <RingkasPonsel
+                              butir={[
+                                { label: "Saat ini", nilai: b.lama, penuh: true },
+                                { label: "Diajukan", nilai: <strong>{b.baru}</strong>, penuh: true },
+                              ]}
+                            />
+                          </th>
+                          <td className="rs-kol-lebar" data-testid={`lama-${b.field}`}>
+                            {b.lama}
+                          </td>
+                          <td className="rs-kol-lebar" data-testid={`baru-${b.field}`}>
                             <strong>{b.baru}</strong>
                           </td>
                         </tr>

@@ -127,7 +127,9 @@ pub(in crate::modules::corporate) enum HrInvitationStatus {
 }
 
 impl HrInvitationStatus {
-    /// Status HR dari undangan terbaru peserta. `latest` = status tersimpan dan batas berlaku undangan terbaru.
+    /// Status HR dari undangan terbaru peserta. `latest` = status tersimpan dan batas berlaku undangan terbaru. Padanan
+    /// SQL-nya satu-satunya ada di `hr_status_query!` (`order/participant_repo.rs`, TD-1440); kesamaan keduanya diuji
+    /// di `tests/corporate_order_participant_status.rs`.
     pub(in crate::modules::corporate) fn derive(
         has_email: bool,
         latest: Option<(InvitationStatus, OffsetDateTime)>,

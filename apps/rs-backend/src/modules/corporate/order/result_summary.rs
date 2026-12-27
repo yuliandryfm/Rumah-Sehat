@@ -55,8 +55,8 @@ use audit::{
 };
 use authz::{CorporateScope, Principal};
 use crypto::{
-    Container, ContainerType, DataKey, DataKeyring, EncryptionContext, insert_data_key,
-    load_data_key,
+    Container, ContainerType, DataKey, DataKeyRecord, DataKeyring, EncryptionContext,
+    insert_data_key, load_data_keys,
 };
 use envelope::{FieldError, Meta};
 use foundation::{Clock, CorrelationId, Uuid, new_id};
@@ -282,24 +282,36 @@ fn not_attended_errors(ids: &[Uuid], attended: &HashSet<Uuid>) -> Vec<FieldError
         .collect()
 }
 
-/// DEK baris dibuka (sebelum transaksi, KEPUTUSAN-125). `None` bila DEK sudah dimusnahkan.
-async fn open_key(
+/// Baris wadah DEK semua `rows` dibaca dengan satu query (TD-1523), bukan satu koneksi dan satu query per baris.
+async fn key_records(
     pool: &PgPool,
+    rows: &[SharedRow],
+) -> Result<HashMap<Uuid, DataKeyRecord>, CorporateError> {
+    let ids: Vec<Uuid> = rows.iter().map(|r| r.data_key_id).collect();
+    let mut conn = pool.acquire().await.map_err(db_error)?;
+    let records = load_data_keys(&mut conn, &ids)
+        .await
+        .map_err(|_| CorporateError::Database)?;
+    Ok(records.into_iter().map(|r| (r.id, r)).collect())
+}
+
+/// DEK baris dibuka (sebelum transaksi, KEPUTUSAN-125). `None` bila DEK sudah dimusnahkan. Setiap baris punya wadah
+/// DEK sendiri (`Container` = ID baris ringkasan), jadi pembukaan tetap per baris supaya keyring memeriksa wadahnya;
+/// cache DEK keyring tetap berlaku.
+async fn open_key(
     keyring: &dyn DataKeyring,
+    records: &HashMap<Uuid, DataKeyRecord>,
     row: &SharedRow,
 ) -> Result<Option<DataKey>, CorporateError> {
-    let mut conn = pool.acquire().await.map_err(db_error)?;
-    let record = load_data_key(&mut conn, row.data_key_id)
-        .await
-        .map_err(|_| CorporateError::Database)?
+    let record = records
+        .get(&row.data_key_id)
         .ok_or(CorporateError::Internal("data_key_missing"))?;
-    drop(conn);
     if record.shredded_at.is_some() || record.wrapped_dek.is_none() {
         return Ok(None);
     }
     keyring
         .open_data_key(
-            &record,
+            record,
             Container::new(ContainerType::CorporateResultSummary, row.id),
         )
         .await
@@ -326,9 +338,10 @@ async fn disclose(
         return Ok(HashMap::new());
     }
     let keyring = keyring_of(keyring)?;
+    let records = key_records(pool, &rows).await?;
     let mut out = HashMap::with_capacity(rows.len());
     for row in &rows {
-        let Some(key) = open_key(pool, keyring.as_ref(), row).await? else {
+        let Some(key) = open_key(keyring.as_ref(), &records, row).await? else {
             // DEK dimusnahkan: ringkasan tidak dapat dibuka, sama dengan belum ada.
             continue;
         };
@@ -1013,5 +1026,106 @@ mod tests {
             .map(|_| rec(new_id()))
             .collect();
         assert!(validate_backoffice_records(&many).is_err());
+    }
+
+    /// Keyring tiruan: mencatat permintaan buka (ID baris `data_key`, wadah) lalu menolak, supaya test melihat DEK
+    /// mana yang dibuka tanpa bahan kunci.
+    #[derive(Default)]
+    struct RecordingKeyring {
+        opened: std::sync::Mutex<Vec<(Uuid, Container)>>,
+    }
+
+    impl DataKeyring for RecordingKeyring {
+        fn create_data_key(
+            &self,
+            _container: Container,
+        ) -> crypto::DataKeyFuture<'_, (crypto::NewDataKey, DataKey)> {
+            Box::pin(async { Err(crypto::CryptoError::InvalidConfig) })
+        }
+
+        fn open_data_key<'a>(
+            &'a self,
+            record: &'a DataKeyRecord,
+            expected: Container,
+        ) -> crypto::DataKeyFuture<'a, DataKey> {
+            self.opened
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((record.id, expected));
+            Box::pin(async { Err(crypto::CryptoError::KmsUnavailable) })
+        }
+    }
+
+    fn shared(data_key_id: Uuid) -> SharedRow {
+        SharedRow {
+            id: new_id(),
+            corporate_participant_id: new_id(),
+            summary_enc: vec![1],
+            data_key_id,
+        }
+    }
+
+    fn key_record(row: &SharedRow, wrapped: bool, shredded: bool) -> DataKeyRecord {
+        DataKeyRecord {
+            id: row.data_key_id,
+            container_type: ContainerType::CorporateResultSummary.as_str().to_string(),
+            container_id: row.id,
+            wrapped_dek: wrapped.then(|| foundation::Sensitive::new(b"vault:v1:uji".to_vec())),
+            kek_ref: "openbao-transit:transit:uji:v1".to_string(),
+            shredded_at: shredded.then_some(time::OffsetDateTime::UNIX_EPOCH),
+        }
+    }
+
+    fn opened(k: &RecordingKeyring) -> Vec<(Uuid, Container)> {
+        k.opened.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    // trace: TD-1523 (DEK dibaca sekaligus, dibuka per baris dengan wadah baris itu); ADR-013 (DEK dimusnahkan =
+    // ringkasan tidak dapat dibuka, sama dengan belum ada; keyring tidak dipanggil); perilaku sama dengan sebelum TD-1523
+    #[tokio::test]
+    async fn batched_key_records_open_each_row_in_its_own_container_and_skip_shredded_keys() {
+        let live_a = shared(new_id());
+        let live_b = shared(new_id());
+        let shredded = shared(new_id());
+        let unwrapped = shared(new_id());
+        let records: HashMap<Uuid, DataKeyRecord> = [
+            key_record(&live_a, true, false),
+            key_record(&live_b, true, false),
+            key_record(&shredded, false, true),
+            key_record(&unwrapped, false, false),
+        ]
+        .into_iter()
+        .map(|r| (r.id, r))
+        .collect();
+        let keyring = RecordingKeyring::default();
+
+        // DEK dimusnahkan atau tanpa bentuk terbungkus: `None`, keyring tidak dipanggil.
+        for row in [&shredded, &unwrapped] {
+            assert!(matches!(open_key(&keyring, &records, row).await, Ok(None)));
+        }
+        assert!(opened(&keyring).is_empty());
+
+        // DEK hidup: dibuka dengan baris `data_key` miliknya dan wadah = ID baris ringkasan; galat keyring = Database.
+        for row in [&live_a, &live_b] {
+            assert!(matches!(
+                open_key(&keyring, &records, row).await,
+                Err(CorporateError::Database)
+            ));
+        }
+        let expect = |r: &SharedRow| {
+            (
+                r.data_key_id,
+                Container::new(ContainerType::CorporateResultSummary, r.id),
+            )
+        };
+        assert_eq!(opened(&keyring), vec![expect(&live_a), expect(&live_b)]);
+
+        // NEG: baris `data_key` yang tidak terbaca = galat internal (sama dengan sebelum TD-1523), tanpa membuka apa pun.
+        let missing = shared(new_id());
+        assert!(matches!(
+            open_key(&keyring, &records, &missing).await,
+            Err(CorporateError::Internal("data_key_missing"))
+        ));
+        assert_eq!(opened(&keyring).len(), 2);
     }
 }

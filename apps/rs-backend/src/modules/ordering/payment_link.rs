@@ -427,6 +427,21 @@ pub async fn price_lock_fee(pool: &PgPool, lock_id: Uuid) -> Result<Option<Uuid>
     prepo::price_lock_fee(pool, lock_id).await.map_err(repo_err)
 }
 
+/// Tarif metode yang dikunci pada harga terkunci `lock_ids`, sebagai pasangan `(lock_id, payment_method_fee_id)`; ID
+/// yang tidak ada tidak dikembalikan. Untuk nama metode di salinan data pribadi (US-1604, TD-2362) tanpa SQL lintas
+/// modul. Tidak menulis.
+pub async fn price_lock_fees(
+    pool: &PgPool,
+    lock_ids: &[Uuid],
+) -> Result<Vec<(Uuid, Uuid)>, OrderingError> {
+    if lock_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    prepo::price_lock_fees(pool, lock_ids)
+        .await
+        .map_err(repo_err)
+}
+
 /// Sistem mengonfirmasi pesanan yang dibayar: dari "Menunggu pembayaran", atau dari "Kedaluwarsa" bila dana terlambat
 /// masih dapat dilayani (US-802 AC5).
 pub(super) struct SystemConfirms;

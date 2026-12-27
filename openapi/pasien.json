@@ -11706,6 +11706,7 @@
           "template_code",
           "target_type",
           "target_id",
+          "order_kind",
           "created_at",
           "is_read",
           "read_at"
@@ -11730,6 +11731,14 @@
             "type": "string",
             "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
           },
+          "order_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Jenis pesanan tujuan bila `target_type` = `patient_order` (TD-2282), penentu layar detail yang dibuka:\n`consultation` (pemesanan konsultasi; `GET /patient/v1/consultation-bookings/{order_id}`), `clinic_registration`\natau `lab_registration` (detail pendaftaran klinik/lab) (daftar bertambah). `null` bila tujuan bukan pesanan,\natau pesanan tidak lagi dapat dibaca akun ini.",
+            "example": null
+          },
           "read_at": {
             "type": [
               "string",
@@ -11752,7 +11761,7 @@
               "string",
               "null"
             ],
-            "description": "Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`,\n`patient_order` (pesanan; untuk pendaftaran klinik/lab dibuka lewat detail pendaftaran), atau `corporate_service`\n(layanan korporat; ID = `corporate_order_id` di `GET /patient/v1/corporate-services`), atau `lab_result` (hasil\nlab; ID = `id` hasil di `GET /patient/v1/lab-results`) (daftar bertambah);\n`null` bila tanpa tujuan.",
+            "description": "Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`,\n`patient_order` (pesanan; layar detailnya menurut `order_kind`), atau `corporate_service`\n(layanan korporat; ID = `corporate_order_id` di `GET /patient/v1/corporate-services`), atau `lab_result` (hasil\nlab; ID = `id` hasil di `GET /patient/v1/lab-results`) (daftar bertambah);\n`null` bila tanpa tujuan.",
             "example": "identity_verification_request"
           },
           "template_code": {

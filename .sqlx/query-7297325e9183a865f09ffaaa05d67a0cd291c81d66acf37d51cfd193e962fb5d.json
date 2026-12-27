@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.patient_order_id, c.amount_idr, r.received_at, a.payment_method_code FROM app.payment_capture c JOIN app.payment_receipt r ON r.id = c.payment_receipt_id JOIN app.payment_attempt a ON a.id = c.payment_attempt_id WHERE c.patient_order_id = ANY($1::uuid[])",
+  "query": "SELECT c.patient_order_id, c.amount_idr, r.received_at, a.payment_method_code, a.order_price_lock_id FROM app.payment_capture c JOIN app.payment_receipt r ON r.id = c.payment_receipt_id JOIN app.payment_attempt a ON a.id = c.payment_attempt_id WHERE c.patient_order_id = ANY($1::uuid[])",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,17 @@
             "name": "payment_method_code"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "order_price_lock_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "payment_attempt",
+            "name": "order_price_lock_id"
+          }
+        }
       }
     ],
     "parameters": {
@@ -57,8 +68,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "fcf60087a0702920ac77d15b57e7fa25b6eeacf8dc39da7e34fe82763dcb1771"
+  "hash": "7297325e9183a865f09ffaaa05d67a0cd291c81d66acf37d51cfd193e962fb5d"
 }

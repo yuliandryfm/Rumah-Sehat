@@ -95,7 +95,7 @@ pub(super) struct NotificationDto {
     #[schema(example = "identity_approved")]
     template_code: String,
     /// Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`,
-    /// `patient_order` (pesanan; untuk pendaftaran klinik/lab dibuka lewat detail pendaftaran), atau `corporate_service`
+    /// `patient_order` (pesanan; layar detailnya menurut `order_kind`), atau `corporate_service`
     /// (layanan korporat; ID = `corporate_order_id` di `GET /patient/v1/corporate-services`), atau `lab_result` (hasil
     /// lab; ID = `id` hasil di `GET /patient/v1/lab-results`) (daftar bertambah);
     /// `null` bila tanpa tujuan.
@@ -105,6 +105,12 @@ pub(super) struct NotificationDto {
     /// bila tanpa tujuan.
     #[schema(required, example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c")]
     target_id: Option<String>,
+    /// Jenis pesanan tujuan bila `target_type` = `patient_order` (TD-2282), penentu layar detail yang dibuka:
+    /// `consultation` (pemesanan konsultasi; `GET /patient/v1/consultation-bookings/{order_id}`), `clinic_registration`
+    /// atau `lab_registration` (detail pendaftaran klinik/lab) (daftar bertambah). `null` bila tujuan bukan pesanan,
+    /// atau pesanan tidak lagi dapat dibaca akun ini.
+    #[schema(required, example = json!(null))]
+    order_kind: Option<String>,
     /// Waktu kejadian (jam server).
     #[schema(format = DateTime, example = "2027-03-01T03:00:00Z")]
     created_at: String,
@@ -128,6 +134,7 @@ impl NotificationDto {
             template_code: v.template_code,
             target_type: v.target_type,
             target_id: v.target_id.map(|id| id.hyphenated().to_string()),
+            order_kind: v.order_kind,
             created_at: ts(v.created_at)?,
             is_read: v.read_at.is_some(),
             read_at: v.read_at.map(ts).transpose()?,

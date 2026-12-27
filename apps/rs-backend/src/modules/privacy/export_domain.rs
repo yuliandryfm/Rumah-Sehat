@@ -160,6 +160,7 @@ pub(super) struct PaymentRecord<'a> {
     pub(super) paid_at: OffsetDateTime,
     pub(super) amount_idr: i64,
     pub(super) method_code: &'a str,
+    pub(super) method_name: &'a str,
 }
 
 /// Satu refund pesanan (status dari sudut pandang pasien).
@@ -270,6 +271,7 @@ fn order(o: &OrderRecord<'_>) -> Result<Value, DocumentError> {
             "paid_at": ts(p.paid_at)?,
             "amount_idr": p.amount_idr,
             "method_code": p.method_code,
+            "method_name": p.method_name,
         }),
         None => Value::Null,
     };
@@ -599,6 +601,7 @@ mod tests {
                         paid_at: at,
                         amount_idr: 110_000,
                         method_code: "QRIS",
+                        method_name: "QRIS Sintetis",
                     }),
                     refunds: vec![RefundRecord {
                         status: "succeeded",
@@ -661,6 +664,7 @@ mod tests {
         assert_eq!(regs[0]["scheduled_start_at"], "2027-03-05T01:00:00Z");
         assert_eq!(regs[0]["payment"]["amount_idr"], 110_000);
         assert_eq!(regs[0]["payment"]["method_code"], "QRIS");
+        assert_eq!(regs[0]["payment"]["method_name"], "QRIS Sintetis");
         assert_eq!(regs[0]["refunds"][0]["status"], "succeeded");
         // Detail yang tidak ditemukan: pesanan tetap disalin dengan nilai kosong.
         assert_eq!(regs[1]["status"], "expired");

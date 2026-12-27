@@ -1260,6 +1260,121 @@ async fn hr_sees_conclusions_only_for_participants_with_active_consent() {
     assert_eq!(subjects(&exported[0]).len(), 5);
 }
 
+// trace: TD-1523 (DEK ekspor dibaca sekaligus; isi berkas, daftar, dan E-12 sama dengan sebelumnya); US-1914 AC5;
+// ADR-013 (satu DEK per baris ringkasan); ADR-028 butir 1 (ekspor perusahaan lain tidak tercampur)
+#[tokio::test]
+async fn export_with_many_keys_is_unchanged_and_stays_within_the_tenant() {
+    let w = world().await;
+    let (c, b, cs) = w.scheduled_order().await;
+    let ani = w.member(&c, b.order, "Ani Batch", Some("EMP-101")).await;
+    let bayu = w.member(&c, b.order, "Bayu Batch", None).await;
+    let citra = w.member(&c, b.order, "Citra Batch", Some("EMP-103")).await;
+    let dodi = w.member(&c, b.order, "Dodi Batch", None).await;
+    for m in [ani, bayu, citra] {
+        let p = w.linked(&c, b.order, m).await;
+        w.consent(&p, b.order, "granted").await;
+    }
+    let _dodi_p = w.linked(&c, b.order, dodi).await; // tanpa persetujuan
+    w.attend(
+        &cs,
+        b.order,
+        &[
+            (ani, "attended"),
+            (bayu, "attended"),
+            (citra, "attended"),
+            (dodi, "attended"),
+        ],
+    )
+    .await;
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path_record(b.order),
+            &json!({"records": [
+                record(ani, "fit"), record(bayu, "fit_with_notes"),
+                record(citra, "temporarily_unfit"), record(dodi, "fit")]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Perusahaan lain dengan ringkasan terbuka sendiri pada saat yang sama.
+    let (oc, ob, ocs) = w.scheduled_order().await;
+    let eka = w.member(&oc, ob.order, "Eka Lain", Some("EMP-901")).await;
+    let eka_p = w.linked(&oc, ob.order, eka).await;
+    w.consent(&eka_p, ob.order, "granted").await;
+    w.attend(&ocs, ob.order, &[(eka, "attended")]).await;
+    let r = w
+        .post(
+            "admin",
+            &ocs,
+            &path_record(ob.order),
+            &json!({"records": [record(eka, "temporarily_unfit")]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // ADR-013: setiap baris ringkasan punya DEK sendiri (fixture multi-DEK).
+    let keys: Vec<(Uuid,)> = sqlx::query_as(
+        "SELECT data_key_id FROM app.corporate_result_summary WHERE corporate_order_id = $1",
+    )
+    .bind(b.order)
+    .fetch_all(&w.app)
+    .await
+    .unwrap();
+    let distinct: std::collections::HashSet<Uuid> = keys.iter().map(|k| k.0).collect();
+    assert_eq!((keys.len(), distinct.len()), (4, 4));
+
+    let r = w.get("korporat", &c.hr, &path_export(b.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["content"].as_str().unwrap(),
+        "\u{FEFF}\"Nama\",\"Nomor induk karyawan\",\"Ringkasan\"\r\n\
+         \"Ani Batch\",\"EMP-101\",\"Fit\"\r\n\
+         \"Bayu Batch\",\"\",\"Fit dengan catatan\"\r\n\
+         \"Citra Batch\",\"EMP-103\",\"Tidak fit sementara\"\r\n\
+         \"Dodi Batch\",\"\",\"Ringkasan tidak tersedia\"\r\n",
+        "{}",
+        r.body
+    );
+    let r = w.get("korporat", &c.hr, &path_list(b.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(conclusion_of(&r, ani), json!("fit"));
+    assert_eq!(conclusion_of(&r, bayu), json!("fit_with_notes"));
+    assert_eq!(conclusion_of(&r, citra), json!("temporarily_unfit"));
+    assert!(conclusion_of(&r, dodi).is_null());
+
+    let r = w.get("korporat", &oc.hr, &path_export(ob.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["content"].as_str().unwrap(),
+        "\u{FEFF}\"Nama\",\"Nomor induk karyawan\",\"Ringkasan\"\r\n\
+         \"Eka Lain\",\"EMP-901\",\"Tidak fit sementara\"\r\n",
+        "{}",
+        r.body
+    );
+
+    // E-12: satu kejadian per ekspor, bertenant, bersubjek semua baris berkas (tidak berubah).
+    let exported = w
+        .events_of(b.order, "corporate_result_summary_exported")
+        .await;
+    assert_eq!(exported.len(), 1, "{exported:?}");
+    audit_support::assert_corporate_events_clean(
+        &exported,
+        &["e_12"],
+        Some(&c.client.to_string()),
+        &["Ani Batch", "fit"],
+    );
+    let mut got = subjects(&exported[0]);
+    got.sort_unstable();
+    let mut want: Vec<String> = [ani, bayu, citra, dodi]
+        .iter()
+        .map(|m| m.participant.to_string())
+        .collect();
+    want.sort_unstable();
+    assert_eq!(got, want);
+}
+
 // trace: US-1914 AC2 (tanpa persetujuan: sama untuk daftar, detail, ekspor), AC3 (tanpa hasil lengkap), AC4 (admin tidak
 // membaca), AC7 (tanpa agregat); ADR-028 butir 1 (tenant); KEPUTUSAN-1789; ADR-011 (realm)
 #[tokio::test]

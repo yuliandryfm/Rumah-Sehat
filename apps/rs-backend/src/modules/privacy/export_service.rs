@@ -332,6 +332,7 @@ fn order_record<'a>(
                 paid_at: c.paid_at,
                 amount_idr: c.amount_idr,
                 method_code: &c.method_code,
+                method_name: &c.method_name,
             }),
         refunds: paid
             .map(|p| {

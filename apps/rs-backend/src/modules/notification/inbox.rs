@@ -9,10 +9,12 @@
 
 use super::error::InboxError;
 use super::repo::{self, InboxRow, RepoError};
+use crate::modules::ordering::api as ordering;
 use authz::Principal;
 use envelope::{FieldError, Meta};
 use foundation::{Clock, Uuid, new_id};
 use sqlx::PgPool;
+use std::collections::HashMap;
 use time::OffsetDateTime;
 
 /// Ukuran halaman bawaan dan maksimum (pola daftar pasien lain, ADR-034 butir 3).
@@ -20,6 +22,8 @@ pub(super) const DEFAULT_PAGE_SIZE: i64 = 20;
 pub(super) const MAX_PAGE_SIZE: i64 = 100;
 /// Batas satu permintaan "tandai semua dibaca"; sisanya ditandai permintaan berikutnya (`has_more`).
 pub(super) const MAX_MARK_ALL: i64 = 1000;
+/// Jenis tujuan pesanan pasien; ID-nya `patient_order.id`, dilengkapi jenis pesanan ([`InboxItem::order_kind`]).
+pub(super) const TARGET_PATIENT_ORDER: &str = "patient_order";
 
 /// Satu notifikasi untuk tampilan. Teks ditampilkan aplikasi dari `template_code` (KEPUTUSAN-42).
 #[derive(Debug, Clone)]
@@ -30,6 +34,9 @@ pub(super) struct InboxItem {
     pub(super) template_code: String,
     pub(super) target_type: Option<String>,
     pub(super) target_id: Option<Uuid>,
+    /// Jenis pesanan tujuan (`consultation`, `clinic_registration`, ...) bila tujuan `patient_order` dan pesanan milik
+    /// akun pemanggil masih terbaca; selain itu `None` (TD-2282).
+    pub(super) order_kind: Option<String>,
     pub(super) read_at: Option<OffsetDateTime>,
 }
 
@@ -42,6 +49,7 @@ impl From<InboxRow> for InboxItem {
             template_code: r.template_code,
             target_type: r.target_type,
             target_id: r.target_id,
+            order_kind: None,
             read_at: r.read_at,
         }
     }
@@ -100,13 +108,56 @@ pub(super) async fn list(
     } else {
         None
     };
+    let mut items: Vec<InboxItem> = rows.into_iter().map(InboxItem::from).collect();
+    attach_order_kinds(pool, principal.account_id(), &mut items).await?;
     Ok((
-        rows.into_iter().map(InboxItem::from).collect(),
+        items,
         Meta {
             next_cursor,
             has_more,
         },
     ))
+}
+
+/// ID pesanan tujuan notifikasi `items` (tujuan [`TARGET_PATIENT_ORDER`]), tanpa duplikat.
+fn order_targets(items: &[InboxItem]) -> Vec<Uuid> {
+    let mut ids: Vec<Uuid> = items
+        .iter()
+        .filter(|i| i.target_type.as_deref() == Some(TARGET_PATIENT_ORDER))
+        .filter_map(|i| i.target_id)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// Melengkapi notifikasi bertujuan pesanan dengan jenis pesanannya (TD-2282), supaya aplikasi tahu layar detail mana
+/// yang dibuka (detail pesanan konsultasi atau detail pendaftaran klinik/lab). Jenis dibaca lewat `ordering::api`
+/// dibatasi pesanan milik akun pemanggil; pesanan yang tidak lagi terbaca dibiarkan tanpa jenis. Satu query per
+/// halaman.
+async fn attach_order_kinds(
+    pool: &PgPool,
+    account_id: Uuid,
+    items: &mut [InboxItem],
+) -> Result<(), InboxError> {
+    let ids = order_targets(items);
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let kinds: HashMap<Uuid, String> = ordering::owned_order_kinds(pool, account_id, &ids)
+        .await
+        .map_err(|e| match e {
+            ordering::OrderingError::Database => InboxError::Unavailable,
+            _ => InboxError::Internal("order_kind"),
+        })?
+        .into_iter()
+        .collect();
+    for item in items.iter_mut() {
+        if item.target_type.as_deref() == Some(TARGET_PATIENT_ORDER) {
+            item.order_kind = item.target_id.and_then(|id| kinds.get(&id).cloned());
+        }
+    }
+    Ok(())
 }
 
 /// Jumlah notifikasi akun pemanggil yang belum dibaca (penanda di beranda).
@@ -234,5 +285,33 @@ mod tests {
         assert!(page_size(Some(0)).is_err());
         assert!(page_size(Some(101)).is_err());
         assert!(page_size(Some(-1)).is_err());
+    }
+
+    fn item(target_type: Option<&str>, target_id: Option<Uuid>) -> InboxItem {
+        InboxItem {
+            id: new_id(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            event_type: "payment_succeeded".into(),
+            template_code: "payment_succeeded".into(),
+            target_type: target_type.map(str::to_owned),
+            target_id,
+            order_kind: None,
+            read_at: None,
+        }
+    }
+
+    // trace: TD-2282 (hanya tujuan pesanan pasien yang dicari jenis pesanannya, tanpa duplikat)
+    #[test]
+    fn only_patient_order_targets_are_looked_up_once() {
+        let (order, other) = (new_id(), new_id());
+        let items = [
+            item(Some(TARGET_PATIENT_ORDER), Some(order)),
+            item(Some(TARGET_PATIENT_ORDER), Some(order)),
+            item(Some("lab_result"), Some(other)),
+            item(Some("corporate_service"), Some(new_id())),
+            item(None, None),
+        ];
+        assert_eq!(order_targets(&items), vec![order]);
+        assert!(order_targets(&[item(Some("complaint_ticket"), Some(other))]).is_empty());
     }
 }

@@ -6,7 +6,7 @@
 //!   DEK (KEPUTUSAN-104, KEPUTUSAN-130, skema fisik §7.1).
 //! - Wadah DEK (`data_key`) dengan KEK di OpenBao Transit dan cache DEK berbatas waktu
 //!   (KEPUTUSAN-79, KEPUTUSAN-106, skema fisik §7.3). Bahan kunci DEK tidak keluar dari crate ini.
-//! - Baris `data_key` di database aplikasi ([`insert_data_key`], [`load_data_key`]; F1-T60) dan keyring
+//! - Baris `data_key` di database aplikasi ([`insert_data_key`], [`load_data_key`], [`load_data_keys`]; F1-T60) dan keyring
 //!   yang dapat dipakai sebagai objek trait ([`DataKeyring`]) oleh service modul bisnis.
 //! - Enkripsi langsung Transit dengan kunci turunan untuk data penyangga berumur pendek ([`TransitCipher`],
 //!   CR-048 B48-T5, pengecualian ADR-013 per ADR-032 butir 12).
@@ -59,7 +59,7 @@ pub use primitives::{
 };
 pub use store::{
     data_key_retention_state, insert_data_key, insert_retention_anchor, load_data_key,
-    unanchored_data_keys,
+    load_data_keys, unanchored_data_keys,
 };
 pub use tls::tls_crypto_provider;
 pub use transit::{GeneratedDek, KEK_REF_SCHEME, KeyEncryptionKey, TransitConfig, TransitKek};

@@ -3294,6 +3294,14 @@ export interface components {
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
             notification_id: string;
             /**
+             * @description Jenis pesanan tujuan bila `target_type` = `patient_order` (TD-2282), penentu layar detail yang dibuka:
+             *     `consultation` (pemesanan konsultasi; `GET /patient/v1/consultation-bookings/{order_id}`), `clinic_registration`
+             *     atau `lab_registration` (detail pendaftaran klinik/lab) (daftar bertambah). `null` bila tujuan bukan pesanan,
+             *     atau pesanan tidak lagi dapat dibaca akun ini.
+             * @example null
+             */
+            order_kind: string | null;
+            /**
              * Format: date-time
              * @description Waktu pertama ditandai dibaca; `null` bila belum.
              * @example null
@@ -3307,7 +3315,7 @@ export interface components {
             target_id: string | null;
             /**
              * @description Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`,
-             *     `patient_order` (pesanan; untuk pendaftaran klinik/lab dibuka lewat detail pendaftaran), atau `corporate_service`
+             *     `patient_order` (pesanan; layar detailnya menurut `order_kind`), atau `corporate_service`
              *     (layanan korporat; ID = `corporate_order_id` di `GET /patient/v1/corporate-services`), atau `lab_result` (hasil
              *     lab; ID = `id` hasil di `GET /patient/v1/lab-results`) (daftar bertambah);
              *     `null` bila tanpa tujuan.

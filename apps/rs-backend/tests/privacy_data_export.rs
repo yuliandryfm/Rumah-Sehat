@@ -734,8 +734,13 @@ async fn open_order(
     (order, number)
 }
 
+/// Nama tampilan tarif metode `code` di fixture (unik per metode, sehingga nama milik pasien lain dapat dicari).
+fn method_name(code: &str) -> String {
+    format!("Metode Sintetis {code}")
+}
+
 /// Pembayaran diterima `total` lewat metode baru (harga terkunci, percobaan, penerimaan, tangkapan); mengembalikan kode
-/// metode.
+/// metode (nama tampilannya [`method_name`]).
 async fn capture(
     owner: &PgPool,
     account_id: Uuid,
@@ -750,12 +755,13 @@ async fn capture(
     sqlx::query(
         "INSERT INTO app.payment_method_fee (id, segment, method_code, display_name, fee_type, charged_to, \
              effective_from) \
-         VALUES ($1, 'patient', $2, 'Fixture', 'none', 'patient', \
+         VALUES ($1, 'patient', $2, $4, 'none', 'patient', \
                  TIMESTAMPTZ '2999-01-01 00:00:00+00' + make_interval(secs => $3))",
     )
     .bind(fee)
     .bind(&code)
     .bind(f64::from(u16::from_le_bytes(offset)))
+    .bind(method_name(&code))
     .execute(owner)
     .await
     .unwrap();
@@ -948,6 +954,11 @@ async fn copy_lists_own_orders_payments_and_notifications_but_never_another_acco
     );
     assert_eq!(paid["payment"]["amount_idr"], 110_000);
     assert_eq!(paid["payment"]["method_code"], method.as_str());
+    // TD-2362: nama tampilan metode dari tarif yang dikunci pada harga terkunci percobaan yang dibayar.
+    assert_eq!(
+        paid["payment"]["method_name"],
+        method_name(&method).as_str()
+    );
     assert!(paid["payment"]["paid_at"].is_string());
     assert_eq!(paid["refunds"], json!([]));
     let unpaid = regs
@@ -976,6 +987,7 @@ async fn copy_lists_own_orders_payments_and_notifications_but_never_another_acco
     for forbidden in [
         foreign_no.clone(),
         foreign_method.clone(),
+        method_name(&foreign_method),
         foreign.to_string(),
         foreign_n.to_string(),
         other.owner_care_recipient_id.to_string(),

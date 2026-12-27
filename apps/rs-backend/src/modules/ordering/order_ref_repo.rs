@@ -68,3 +68,21 @@ pub(super) async fn finance_order_refs(
     .await
     .map_err(map_db)
 }
+
+/// Jenis pesanan `ids` milik pasien `patient_id`: `(id, order_kind)`. ID yang tidak ada atau milik pasien lain tidak
+/// dikembalikan (KU-03).
+pub(super) async fn owned_order_kinds(
+    pool: &PgPool,
+    patient_id: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<(Uuid, String)>, RepoError> {
+    sqlx::query!(
+        "SELECT id, order_kind FROM app.patient_order WHERE id = ANY($1::uuid[]) AND patient_id = $2",
+        ids,
+        patient_id,
+    )
+    .fetch_all(pool)
+    .await
+    .map(|rows| rows.into_iter().map(|r| (r.id, r.order_kind)).collect())
+    .map_err(map_db)
+}

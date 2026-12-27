@@ -121,6 +121,11 @@ describe("antrean dan keputusan", () => {
     expect(within(panel).getByTestId("baru-npwp").textContent).toBe(NPWP_BARU);
     expect(within(panel).getByTestId("baru-legal_name").textContent).toBe("PT Sintetis Makmur");
     expect(within(panel).queryByTestId("baru-nib")).toBeNull();
+    // Ponsel (TD-1701): tabel banding memakai pola tabel ringkas; nilai lama dan baru berlabel di bawah nama data.
+    const banding = within(panel).getByRole("table", { name: "Perubahan yang diajukan" });
+    periksaTabelRingkas(banding, { tetap: ["Data"], sembunyi: ["Saat ini", "Diajukan"], label: ["Saat ini", "Diajukan"] });
+    const ringkasNpwp = [...banding.querySelectorAll("tbody tr")].find((b) => b.querySelector("th")?.textContent.startsWith("NPWP") === true);
+    expect(ringkasNpwp?.querySelector(".rs-ringkas-ponsel")?.textContent).toBe(`Saat ini${NPWP_LAMA}Diajukan${NPWP_BARU}`);
     fireEvent.click(within(panel).getByRole("button", { name: "Setujui perubahan" }));
     expect(await screen.findByText(/Perubahan disetujui/)).toBeTruthy();
     expect(setujui).toHaveBeenCalledWith(ID);

@@ -184,6 +184,26 @@ pub(super) async fn price_lock_fee(
     .map_err(map_db)
 }
 
+/// Tarif metode terkunci per harga terkunci `lock_ids`: `(order_price_lock.id, payment_method_fee_id)`; ID yang tidak
+/// ada tidak dikembalikan.
+pub(super) async fn price_lock_fees(
+    pool: &PgPool,
+    lock_ids: &[Uuid],
+) -> Result<Vec<(Uuid, Uuid)>, RepoError> {
+    sqlx::query!(
+        "SELECT id, payment_method_fee_id FROM app.order_price_lock WHERE id = ANY($1::uuid[])",
+        lock_ids,
+    )
+    .fetch_all(pool)
+    .await
+    .map(|rows| {
+        rows.into_iter()
+            .map(|r| (r.id, r.payment_method_fee_id))
+            .collect()
+    })
+    .map_err(map_db)
+}
+
 /// Pesanan pendaftaran "Menunggu pembayaran" yang penahanan slotnya (PB-07) sudah habis pada `now`, yang paling lama
 /// habis lebih dulu, paling banyak `limit` (job kedaluwarsa PB-07, US-402 AC1, US-802 AC4). Dimulai dari proyeksi status
 /// (`ix_order_state_status_updated_at`): penahanan milik pesanan yang sudah terkonfirmasi tidak dipindai.

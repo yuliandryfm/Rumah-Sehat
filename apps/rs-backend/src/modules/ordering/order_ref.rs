@@ -89,6 +89,29 @@ pub async fn finance_order_refs(
         .collect()
 }
 
+/// Jenis pesanan (`consultation`, `clinic_registration`, `lab_registration`, `home_visit`, `product`) untuk pesanan
+/// `order_ids` milik pasien akun `account_id`, sebagai pasangan `(order_id, order_kind)`. Untuk penanda layar detail di
+/// kotak notifikasi pasien (TD-2282): modul `notification` mengirim ID tujuan notifikasi milik akun penerima. Pesanan
+/// yang tidak ada, milik akun lain, atau akun tanpa data pasien tidak dikembalikan (KU-03). Tidak menulis.
+pub async fn owned_order_kinds(
+    pool: &PgPool,
+    account_id: Uuid,
+    order_ids: &[Uuid],
+) -> Result<Vec<(Uuid, String)>, OrderingError> {
+    if order_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(patient_id) = profile::patient_id_of_account(pool, account_id)
+        .await
+        .map_err(|_| OrderingError::Database)?
+    else {
+        return Ok(Vec::new());
+    };
+    repo::owned_order_kinds(pool, patient_id, order_ids)
+        .await
+        .map_err(repo_err)
+}
+
 /// Akun pasien pemilik pesanan `order_id` di transaksi pemanggil, untuk penerima notifikasi (TD-1603: refund berhasil
 /// atau gagal). `None` bila pesanan tidak ada atau pemiliknya tanpa akun (dihapus/dianonimkan). Tidak menulis.
 pub async fn order_owner_account_in_tx(

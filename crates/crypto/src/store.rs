@@ -60,14 +60,40 @@ pub async fn load_data_key(
     .fetch_optional(conn)
     .await
     .map_err(|_| CryptoError::Store)?;
-    Ok(row.map(|r| DataKeyRecord {
+    Ok(row.map(record_of))
+}
+
+/// Membaca sekaligus baris wadah DEK `data_key_ids` (satu query; TD-1523) untuk [`crate::Keyring::open_data_key`]. ID
+/// yang tidak ada tidak muncul di hasil (pemanggil memeriksa); urutan hasil tidak dijamin. Sama dengan
+/// [`load_data_key`]: wadah yang diharapkan tetap diperiksa keyring saat membuka.
+pub async fn load_data_keys(
+    conn: &mut PgConnection,
+    data_key_ids: &[Uuid],
+) -> Result<Vec<DataKeyRecord>, CryptoError> {
+    if data_key_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query_as!(
+        Row,
+        "SELECT id, container_type, container_id, wrapped_dek, kek_ref, shredded_at \
+         FROM app.data_key WHERE id = ANY($1)",
+        data_key_ids,
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(|_| CryptoError::Store)?;
+    Ok(rows.into_iter().map(record_of).collect())
+}
+
+fn record_of(r: Row) -> DataKeyRecord {
+    DataKeyRecord {
         id: r.id,
         container_type: r.container_type,
         container_id: r.container_id,
         wrapped_dek: r.wrapped_dek.map(Sensitive::new),
         kek_ref: r.kek_ref,
         shredded_at: r.shredded_at,
-    }))
+    }
 }
 
 /// Menulis acuan retensi sekali-isi untuk DEK `data_key_id` (DD A19.10) di transaksi pemanggil. Acuan kedua, atau
