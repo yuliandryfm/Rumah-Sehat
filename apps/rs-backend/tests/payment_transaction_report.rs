@@ -10,7 +10,8 @@
 //! (bukan percobaan lain), pesanan belum dibayar dan kedaluwarsa tidak tampil, periode dalam hari WIB, filter jenis dan
 //! status, paginasi, ringkasan seluruh hasil, tanpa data pasien. Ekspor: CSV dalam amplop JSON dengan formula
 //! dinetralkan, E-12 tercatat tanpa isi baris. Negatif: sub-peran lain dan Super Admin (ekspor) `403`, realm lain `401`,
-//! parameter tidak valid `422`, semuanya tanpa data. Data tidak konsisten `500` (tangkapan tanpa harga terkunci yang cocok)
+//! parameter tidak valid `422`, semuanya tanpa data; ekspor melewati batas per akun atau slot bersamaan penuh `429` tanpa
+//! isi dan tanpa event E-12 (TD-1622). Data tidak konsisten `500` (tangkapan tanpa harga terkunci yang cocok)
 //! diuji sebagai unit di `transaction_report.rs` karena tabel tangkapan dan harga terkunci tidak dapat diubah (ADR-004).
 #![allow(
     clippy::unwrap_used,
@@ -28,6 +29,10 @@ use common::{
 use foundation::{SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
+use rs_backend::modules::payment::api::{
+    PATIENT_TRANSACTION_EXPORT_BUDGET, PatientTransactionExportLimits,
+};
+use rs_backend::rate_limit::RateBudget;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -80,6 +85,11 @@ struct World {
 }
 
 async fn world() -> World {
+    world_with(PatientTransactionExportLimits::standard()).await
+}
+
+/// Seperti [`world`] dengan batas ekspor sendiri (TD-1622).
+async fn world_with(limits: PatientTransactionExportLimits) -> World {
     let app = pool("RS_TEST_DB_APP_URL").await;
     let owner = pool("RS_TEST_DB_OWNER_URL").await;
     let relay = pool("RS_TEST_DB_RELAY_URL").await;
@@ -98,7 +108,8 @@ async fn world() -> World {
             consent_text_limit: common::roomy_limiter(),
             corporate_hr: common::corporate_hr(app.clone()),
         },
-    );
+    )
+    .with_patient_transaction_export_limits(limits);
     let auth = common::auth_state(&keys, Arc::new(SystemClock));
     let directory = common::account_directory(app.clone());
     let addr = common::spawn_app(state, auth, directory.clone(), directory).await;
@@ -1040,4 +1051,124 @@ async fn other_roles_realms_and_bad_parameters_get_nothing() {
         }
     }
     common::assert_gagal("GET", "/backoffice/v1/patient-transactions");
+}
+
+/// Banyak event E-12 ekspor laporan transaksi milik akun `account`.
+async fn export_events(w: &World, account: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM app.audit_outbox \
+          WHERE payload ->> 'action_name' = 'patient_transactions_exported' AND payload::text LIKE $1",
+    )
+    .bind(format!("%{}%", account.hyphenated()))
+    .fetch_one(&w.relay)
+    .await
+    .unwrap()
+}
+
+// trace: US-811 AC3 negatif, TD-1622 (batas laju ekspor per akun; pola acquire_export Audit Log)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn export_over_the_per_account_budget_is_429_without_csv_or_event() {
+    let w = world_with(PatientTransactionExportLimits::new(
+        RateBudget {
+            per_source: 2,
+            global: 100,
+        },
+        2,
+    ))
+    .await;
+    let (finance_id, finance) = w.admin(&["finance"]).await;
+    let (other_id, other) = w.admin(&["finance"]).await;
+    let fx = w.fixture("Klinik Batas Ekspor").await;
+    w.paid(
+        &fx,
+        &spec(
+            "clinic_registration",
+            "confirmed",
+            datetime!(2092-06-01 03:00 UTC),
+        ),
+    )
+    .await;
+    let q = format!("?partner_id={}", fx.partner.hyphenated());
+
+    for _ in 0..2 {
+        let r = w.get(w.bearer(&finance), EXPORT, &q).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+    // Ketiga dalam satu menit: 429 1006, tanpa CSV dan tanpa event; permintaan tidak valid pun dihitung.
+    for query in [q.as_str(), "?from=bukan-tanggal"] {
+        let r = w.get(w.bearer(&finance), EXPORT, query).await;
+        assert_eq!(r.status, 429, "{query}: {}", r.body);
+        assert_eq!(rc(&r), "1006", "{query}");
+        assert_eq!(r.json()["data"], json!({}), "{query}");
+        assert_eq!(r.header("cache-control"), Some("no-store"));
+        assert!(!r.body.contains("nomor_pesanan"), "{}", r.body);
+    }
+    common::assert_gagal("GET", "/backoffice/v1/patient-transactions/export");
+    assert_eq!(export_events(&w, finance_id).await, 2);
+    // Daftar dan ringkasan tidak memakai anggaran ekspor.
+    for path in [REPORT, SUMMARY] {
+        let r = w.get(w.bearer(&finance), path, &q).await;
+        assert_eq!(r.status, 200, "{path}: {}", r.body);
+    }
+    // Akun Keuangan lain punya anggaran sendiri.
+    let r = w.get(w.bearer(&other), EXPORT, &q).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(export_events(&w, other_id).await, 1);
+}
+
+// trace: US-811 AC3 negatif, TD-1622 (slot ekspor bersamaan penuh = 429, tidak menunggu dan tidak membaca database)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn export_without_a_free_slot_is_429_and_super_admin_is_still_403() {
+    let w = world_with(PatientTransactionExportLimits::new(
+        PATIENT_TRANSACTION_EXPORT_BUDGET,
+        0,
+    ))
+    .await;
+    let (finance_id, finance) = w.admin(&["finance"]).await;
+    let r = w.get(w.bearer(&finance), EXPORT, "").await;
+    assert_eq!(r.status, 429, "{}", r.body);
+    assert_eq!(rc(&r), "1006");
+    assert_eq!(r.json()["data"], json!({}));
+    assert_eq!(export_events(&w, finance_id).await, 0);
+    // Kebijakan peran tetap didahulukan: Super Admin tetap 403, bukan 429.
+    let (_, sa) = w.admin(&["super_admin"]).await;
+    let r = w.get(w.bearer(&sa), EXPORT, "").await;
+    assert_eq!(r.status, 403, "{}", r.body);
+}
+
+// trace: US-811 AC3 negatif, TD-1622, review p21 (peran diperiksa sebelum batas: non-Keuangan selalu 403 dan tidak
+// menghabiskan anggaran global milik Keuangan)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn non_finance_exports_are_always_403_and_never_drain_the_finance_budget() {
+    let w = world_with(PatientTransactionExportLimits::new(
+        RateBudget {
+            per_source: 2,
+            global: 3,
+        },
+        2,
+    ))
+    .await;
+    let (_, sa) = w.admin(&["super_admin"]).await;
+    let (_, cs) = w.admin(&["customer_service"]).await;
+    for who in [&sa, &cs] {
+        for i in 0..6 {
+            let r = w.get(w.bearer(who), EXPORT, "").await;
+            assert_eq!(r.status, 403, "percobaan {i}: {}", r.body);
+        }
+    }
+    let (finance_id, finance) = w.admin(&["finance"]).await;
+    let fx = w.fixture("Klinik Peran Ekspor").await;
+    w.paid(
+        &fx,
+        &spec(
+            "clinic_registration",
+            "confirmed",
+            datetime!(2092-06-02 03:00 UTC),
+        ),
+    )
+    .await;
+    let q = format!("?partner_id={}", fx.partner.hyphenated());
+    let r = w.get(w.bearer(&finance), EXPORT, &q).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(export_events(&w, finance_id).await, 1);
 }

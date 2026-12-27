@@ -52,6 +52,10 @@ const PESAN_STATUS: Record<number, string> = {
   503: "Layanan sedang tidak tersedia. Coba lagi nanti.",
 };
 
+/** Ekspor ditolak batas laju atau karena ekspor lain sedang berjalan (`429`, TD-1622). */
+export const PESAN_EKSPOR_DIBATASI =
+  "Ekspor terlalu sering, atau ekspor lain sedang disiapkan. Tunggu sekitar satu menit, lalu coba lagi. Belum ada berkas yang dibuat.";
+
 const PESAN_TERLALU_BANYAK = `Hasil lebih dari ${BATAS_BARIS_EKSPOR.toLocaleString("id-ID")} transaksi. Persempit periode atau saringan.`;
 
 /** Galat dari respons API (ADR-034). Isi galat mentah tidak pernah ditampilkan atau dicatat. */
@@ -123,7 +127,11 @@ export function buatKlienLaporan(csrfToken: string, opsi: OpsiKlien = {}): Klien
         () => c.GET("/backoffice/v1/patient-transactions/export", { params: { query: paramSaringan(s) } }),
         (d) => bacaData(d) as HasilEkspor,
       );
-      return !h.ok && h.status === 403 ? { ...h, pesan: "Ekspor hanya untuk sub-peran Keuangan." } : h;
+      if (h.ok) return h;
+      if (h.status === 403) return { ...h, pesan: "Ekspor hanya untuk sub-peran Keuangan." };
+      // Batas ekspor per akun per menit dan ekspor bersamaan (TD-1622): tidak ada berkas dan tidak tercatat.
+      if (h.kode === RC.terlaluBanyakPermintaan) return { ...h, pesan: PESAN_EKSPOR_DIBATASI };
+      return h;
     },
     rekanan: () =>
       kerjakan(

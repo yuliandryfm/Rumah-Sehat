@@ -3014,7 +3014,8 @@ export interface paths {
         };
         /**
          * Ekspor CSV hasil filter, khusus Keuangan (US-811 AC3). Event E-12 dicatat sebelum isi dikirim; hasil lebih dari
-         *     5.000 transaksi = `422`. Isi CSV ada di `data.csv` (amplop JSON, tanpa endpoint berkas baru).
+         *     5.000 transaksi = `422`; lebih dari 10 ekspor per menit per akun atau dua ekspor lain sedang berjalan = `429` (TD-1622).
+         *     Isi CSV ada di `data.csv` (amplop JSON, tanpa endpoint berkas baru).
          */
         get: operations["patient_transactions_export"];
         put?: never;
@@ -23529,6 +23530,15 @@ export interface operations {
             };
             /** @description 1001: parameter tidak valid, atau hasil melebihi 5.000 transaksi. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1006: lebih dari 10 ekspor per menit dari akun ini, atau dua ekspor lain sedang berjalan; tanpa isi dan tanpa event E-12. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

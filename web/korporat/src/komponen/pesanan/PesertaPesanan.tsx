@@ -1,5 +1,6 @@
 "use client";
 
+import { gabungHalaman } from "@rs/api-client";
 import { Alert, BADGE_SYMBOL, Badge, Button, DataTable, EmptyState, PageHeader, Skeleton } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -170,7 +171,8 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
   };
 
   const pasangHalaman = (h: HalamanPesertaPesanan, tambah: boolean) => {
-    setButir((b) => (tambah ? [...(b ?? []), ...h.items] : h.items));
+    // Peserta yang dihapus di tengah penelusuran muncul lagi tanpa nama; yang lama dibuang (TD-2321).
+    setButir((b) => (tambah ? gabungHalaman(b ?? [], h.items, (p) => p.corporate_participant_id) : h.items));
     setLanjut(h.hasMore ? h.nextCursor : null);
     if (h.ringkasan !== undefined) setRingkasan(h.ringkasan);
   };

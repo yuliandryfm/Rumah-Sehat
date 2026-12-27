@@ -18179,7 +18179,7 @@
         "tags": [
           "payment-report"
         ],
-        "summary": "Ekspor CSV hasil filter, khusus Keuangan (US-811 AC3). Event E-12 dicatat sebelum isi dikirim; hasil lebih dari\n5.000 transaksi = `422`. Isi CSV ada di `data.csv` (amplop JSON, tanpa endpoint berkas baru).",
+        "summary": "Ekspor CSV hasil filter, khusus Keuangan (US-811 AC3). Event E-12 dicatat sebelum isi dikirim; hasil lebih dari\n5.000 transaksi = `422`; lebih dari 10 ekspor per menit per akun atau dua ekspor lain sedang berjalan = `429` (TD-1622).\nIsi CSV ada di `data.csv` (amplop JSON, tanpa endpoint berkas baru).",
         "operationId": "patient_transactions_export",
         "parameters": [
           {
@@ -18270,6 +18270,16 @@
           },
           "422": {
             "description": "1001: parameter tidak valid, atau hasil melebihi 5.000 transaksi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "1006: lebih dari 10 ekspor per menit dari akun ini, atau dua ekspor lain sedang berjalan; tanpa isi dan tanpa event E-12.",
             "content": {
               "application/json": {
                 "schema": {

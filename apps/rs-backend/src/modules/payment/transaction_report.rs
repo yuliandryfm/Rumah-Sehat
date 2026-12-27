@@ -254,6 +254,12 @@ pub(super) fn page_size(limit: Option<i64>) -> Result<i64, E> {
     }
 }
 
+/// Kebijakan peran ekspor (hanya Keuangan), dipanggil handler SEBELUM batas ekspor TD-1622 supaya akun non-Keuangan
+/// selalu `403` dan tidak pernah menghabiskan anggaran per akun maupun global milik Keuangan (review p21).
+pub(super) fn authorize_export(principal: &Principal) -> Result<(), E> {
+    gate(principal, ROUTE_EXPORT, &[AdminSubRole::Finance])
+}
+
 fn gate(principal: &Principal, route: &'static str, allowed: &[AdminSubRole]) -> Result<(), E> {
     if allowed.iter().any(|r| principal.has_sub_role(*r)) {
         Ok(())

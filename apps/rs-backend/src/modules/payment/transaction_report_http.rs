@@ -357,7 +357,8 @@ async fn transaction_summary(
 }
 
 /// Ekspor CSV hasil filter, khusus Keuangan (US-811 AC3). Event E-12 dicatat sebelum isi dikirim; hasil lebih dari
-/// 5.000 transaksi = `422`. Isi CSV ada di `data.csv` (amplop JSON, tanpa endpoint berkas baru).
+/// 5.000 transaksi = `422`; lebih dari 10 ekspor per menit per akun atau dua ekspor lain sedang berjalan = `429` (TD-1622).
+/// Isi CSV ada di `data.csv` (amplop JSON, tanpa endpoint berkas baru).
 #[utoipa::path(
     get,
     path = "/backoffice/v1/patient-transactions/export",
@@ -370,6 +371,7 @@ async fn transaction_summary(
         (status = 401, description = READ_401, body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Bukan Keuangan (termasuk Super Admin).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "1001: parameter tidak valid, atau hasil melebihi 5.000 transaksi.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "1006: lebih dari 10 ekspor per menit dari akun ini, atau dua ekspor lain sedang berjalan; tanpa isi dan tanpa event E-12.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 500, description = "Galat internal, termasuk event E-12 gagal dicatat (tidak ada isi).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
@@ -381,6 +383,13 @@ async fn export_transactions(
     params: Result<Query<ReportFilterParams>, QueryRejection>,
 ) -> Response {
     let r = async {
+        // Kebijakan peran dulu: non-Keuangan selalu 403 dan tidak memakai anggaran ekspor (review p21).
+        service::authorize_export(&principal)?;
+        // Batas ekspor (TD-1622) sebelum filter dan database: setiap permintaan ekspor Keuangan dihitung, slot dipegang
+        // sampai berkas selesai disusun.
+        let _slot = state
+            .patient_transaction_export()
+            .admit(&principal, service::ROUTE_EXPORT)?;
         let Query(q) = params.map_err(|_| query_error())?;
         let filter = service::parse_filter(&q.raw())?;
         service::export(state.pool(), state.clock(), &principal, &filter).await

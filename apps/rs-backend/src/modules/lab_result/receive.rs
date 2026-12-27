@@ -22,7 +22,7 @@
 //! E-17 tidak dicatat: penerimaan bukan pengiriman data pribadi ke pihak luar (PRD §7.1 E-17); pengiriman ke SATUSEHAT
 //! milik RME (ADR-020).
 
-use super::domain::{LAB_RESULT_POLICY, LabPayloadV1, LabTest, PAYLOAD_SCHEMA_VERSION};
+use super::domain::{LAB_RESULT_POLICY, LabTest, PAYLOAD_SCHEMA_VERSION};
 use super::error::ReceiveError;
 use super::repo::{self, NewResult, NewVersion, RepoError};
 use crate::modules::notification::api::{NotificationEvent, notify_patient};
@@ -35,11 +35,12 @@ use audit::{
 };
 use crypto::{
     Container, ContainerType, CryptoError, DataKey, DataKeyRecord, DataKeyring, EncryptionContext,
-    NewDataKey, insert_data_key, load_data_key,
+    NewDataKey, SecretBytes, insert_data_key, load_data_key, secret_bytes,
 };
 use foundation::{FixedClock, Uuid, new_id};
+use serde::Serialize;
 use sqlx::{PgConnection, PgPool};
-use std::fmt;
+use std::{fmt, io};
 use time::OffsetDateTime;
 
 const RECEIVED_ACTION: &str = "lab_result_received";
@@ -147,7 +148,8 @@ enum Plan {
         lab_result_id: Uuid,
         latest_version: i32,
         record: DataKeyRecord,
-        reason: String,
+        /// Alasan koreksi plaintext (TD-1900: dinolkan saat dibuang).
+        reason: SecretBytes,
     },
 }
 
@@ -158,8 +160,9 @@ pub struct PlannedLabResult {
     order_number: String,
     external_result_id: String,
     plan: Plan,
-    /// JSON [`LabPayloadV1`] yang dienkripsi di langkah 1b; `None` bila hanya PDF.
-    payload: Option<Vec<u8>>,
+    /// JSON [`LabPayloadV1`](super::domain::LabPayloadV1) yang dienkripsi di langkah 1b; `None` bila hanya PDF. Plaintext nilai hasil (TD-1900):
+    /// dinolkan saat dibuang, termasuk bila langkah 1b gagal.
+    payload: Option<SecretBytes>,
 }
 
 impl fmt::Debug for PlannedLabResult {
@@ -214,19 +217,11 @@ pub async fn plan_partner_result(
                 lab_result_id: found.id,
                 latest_version: found.latest_version,
                 record,
-                reason: reason.to_owned(),
+                reason: secret_bytes(reason.as_bytes().to_vec()),
             }
         }
     };
-    let payload = input
-        .tests
-        .map(|tests| {
-            serde_json::to_vec(&LabPayloadV1 {
-                tests: tests.to_vec(),
-            })
-        })
-        .transpose()
-        .map_err(|_| ReceiveError::Internal("lab_result_payload"))?;
+    let payload = input.tests.map(payload_json).transpose()?;
     Ok(PlannedLabResult {
         partner_id: input.partner_id,
         order_number: reg.order_number,
@@ -259,7 +254,7 @@ pub async fn seal_partner_result(
                 .await
                 .map_err(crypto_error)?;
             let data_key_id = key.id();
-            let payload_enc = seal_payload(&key, version_id, payload.as_deref())?;
+            let payload_enc = seal_payload(&key, version_id, payload.as_ref())?;
             drop(key);
             Ok(PreparedLabResult {
                 partner_id,
@@ -291,10 +286,10 @@ pub async fn seal_partner_result(
                 .seal(
                     EncryptionContext::LAB_RESULT_VERSION_CORRECTION_REASON,
                     version_id,
-                    reason.as_bytes(),
+                    reason.expose(),
                 )
                 .map_err(crypto_error)?;
-            let payload_enc = seal_payload(&key, version_id, payload.as_deref())?;
+            let payload_enc = seal_payload(&key, version_id, payload.as_ref())?;
             drop(key);
             let version = latest_version
                 .checked_add(1)
@@ -319,18 +314,59 @@ pub async fn seal_partner_result(
 fn seal_payload(
     key: &DataKey,
     version_id: Uuid,
-    payload: Option<&[u8]>,
+    payload: Option<&SecretBytes>,
 ) -> Result<Option<Vec<u8>>, ReceiveError> {
     payload
         .map(|plain| {
             key.seal(
                 EncryptionContext::LAB_RESULT_VERSION_PAYLOAD,
                 version_id,
-                plain,
+                plain.expose(),
             )
         })
         .transpose()
         .map_err(crypto_error)
+}
+
+/// Bentuk serialisasi [`LabPayloadV1`](super::domain::LabPayloadV1) yang meminjam nilai (JSON identik, tanpa salinan `LabTest` yang tidak dinolkan).
+#[derive(Serialize)]
+struct LabPayloadRef<'a> {
+    tests: &'a [LabTest],
+}
+
+/// Penghitung panjang keluaran serialisasi (tanpa menyimpan isi).
+struct ByteCount(usize);
+
+impl io::Write for ByteCount {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_add(buf.len())
+            .ok_or_else(|| io::Error::other("length overflow"))?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// JSON [`LabPayloadV1`](super::domain::LabPayloadV1) nilai hasil sebagai [`SecretBytes`] (TD-1900, pola `DataKey::open`): panjang dihitung dulu
+/// lalu ditulis ke buffer berkapasitas tepat, sehingga tidak ada realokasi yang meninggalkan salinan plaintext tanpa
+/// dinolkan; buffer dibungkus sebelum galat diperiksa sehingga isi parsial pun dinolkan.
+fn payload_json(tests: &[LabTest]) -> Result<SecretBytes, ReceiveError> {
+    let payload = LabPayloadRef { tests };
+    let mut count = ByteCount(0);
+    serde_json::to_writer(&mut count, &payload)
+        .map_err(|_| ReceiveError::Internal("lab_result_payload"))?;
+    let mut buf = Vec::with_capacity(count.0);
+    let written = serde_json::to_writer(&mut buf, &payload);
+    let buf = secret_bytes(buf);
+    written.map_err(|_| ReceiveError::Internal("lab_result_payload"))?;
+    if buf.expose().len() != count.0 {
+        return Err(ReceiveError::Internal("lab_result_payload"));
+    }
+    Ok(buf)
 }
 
 fn code(v: &str) -> Result<Code, ReceiveError> {
@@ -499,4 +535,65 @@ pub async fn record_partner_result_in_tx(
         },
         event,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modules::lab_result::domain::LabPayloadV1;
+
+    fn sample() -> Vec<LabTest> {
+        vec![
+            LabTest {
+                code_system: Some("http://loinc.org".to_owned()),
+                code: Some("718-7".to_owned()),
+                display: "Hemoglobin".to_owned(),
+                value: "13.5".to_owned(),
+                unit: Some("g/dL".to_owned()),
+                reference_range: Some("12.0-16.0".to_owned()),
+            },
+            LabTest {
+                code_system: None,
+                code: None,
+                display: "Catatan \"uji\" é".to_owned(),
+                value: "Negatif".to_owned(),
+                unit: None,
+                reference_range: None,
+            },
+        ]
+    }
+
+    // trace: TD-1900: JSON nilai hasil dari jalur peminjaman identik dengan serialisasi `LabPayloadV1` (skema 1 yang
+    // dibaca `service::version_values`), dibungkus `SecretBytes` (tersamar, dinolkan saat dibuang) dan ditulis ke
+    // buffer berkapasitas tepat (tanpa realokasi).
+    #[test]
+    fn lab_value_json_is_wrapped_and_written_without_reallocation() {
+        let tests = sample();
+        let plain = payload_json(&tests).unwrap();
+        let expected = serde_json::to_vec(&LabPayloadV1 {
+            tests: tests.clone(),
+        })
+        .unwrap();
+        assert_eq!(plain.expose().as_slice(), expected.as_slice());
+        assert_eq!(plain.expose().capacity(), plain.expose().len());
+        assert_eq!(format!("{plain:?}"), "[REDACTED]");
+        let back: LabPayloadV1 = serde_json::from_slice(plain.expose()).unwrap();
+        assert_eq!(back.tests, tests);
+    }
+
+    // trace: TD-1900 negatif: rencana berisi nilai dan alasan koreksi tidak mencetak plaintext lewat `Debug`.
+    #[test]
+    fn planned_result_debug_does_not_print_plaintext() {
+        let planned = PlannedLabResult {
+            partner_id: Uuid::nil(),
+            order_number: "RS-UJI-1".to_owned(),
+            external_result_id: "HSL-UJI".to_owned(),
+            plan: Plan::New,
+            payload: Some(payload_json(&sample()).unwrap()),
+        };
+        let shown = format!("{planned:?}");
+        assert!(!shown.contains("13.5"), "{shown}");
+        assert!(!shown.contains("Hemoglobin"), "{shown}");
+        assert!(shown.contains("values: true"), "{shown}");
+    }
 }

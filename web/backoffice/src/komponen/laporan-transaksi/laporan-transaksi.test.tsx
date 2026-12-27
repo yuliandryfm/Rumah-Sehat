@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import axe from "axe-core";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import {
+  PESAN_EKSPOR_DIBATASI,
   buatKlienLaporan,
   galatLaporan,
   type HasilEkspor,
@@ -19,6 +20,7 @@ import {
   tanggalWib,
   waktuBayar,
 } from "../../lib/laporan-transaksi/model.ts";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 import { LaporanTransaksi } from "./LaporanTransaksi.tsx";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/laporan-transaksi", useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
@@ -186,6 +188,17 @@ describe("klien laporan transaksi", () => {
     const k = buatKlienLaporan("c", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
     const e = await k.ekspor(SARINGAN_KOSONG);
     expect(!e.ok && e.pesan).toBe("Ekspor hanya untuk sub-peran Keuangan.");
+    // Batas ekspor (TD-1622): 429 dari server = pesan tunggu, tanpa berkas.
+    const dibatasi = buatKlienLaporan("c", {
+      fetch: (() => json(429, amplopGalat(RC.terlaluBanyakPermintaan))) as unknown as typeof fetch,
+      basis: "http://bff.invalid/bff",
+    });
+    const d = await dibatasi.ekspor(SARINGAN_KOSONG);
+    expect(!d.ok && d.status).toBe(429);
+    expect(!d.ok && d.pesan).toBe(PESAN_EKSPOR_DIBATASI);
+    // Daftar dan ringkasan tidak memakai pesan ekspor.
+    const daftar429 = await dibatasi.daftar(SARINGAN_KOSONG, null);
+    expect(!daftar429.ok && daftar429.pesan).toBe("Terlalu banyak permintaan. Coba lagi sebentar lagi.");
     const putus = buatKlienLaporan("c", { fetch: (() => Promise.reject(new Error("x"))) as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
     const p = await putus.daftar(SARINGAN_KOSONG, null);
     expect(!p.ok && p.status).toBe(503);
@@ -204,19 +217,36 @@ describe("layar laporan transaksi pasien", () => {
     expect(within(satu).getByText("RS-270301-7K2M9Q")).toBeTruthy();
     expect(within(satu).getByText(/Pendaftaran klinik · Klinik Sehat Sentosa/)).toBeTruthy();
     expect(within(satu).getByText("Status: Terkonfirmasi")).toBeTruthy();
-    expect(within(satu).getByText("SIMULASI")).toBeTruthy();
+    // Desktop dan ringkasan ponsel sama-sama memuat lencana dan nominal sekunder (CSS memilih salah satu per lebar layar).
+    expect(within(satu).getAllByText("SIMULASI")).toHaveLength(2);
     expect(within(satu).getByText("MDR QRIS, dari bagian rekanan")).toBeTruthy();
-    expect(within(satu).getByText("Rp700")).toBeTruthy();
-    expect(within(satu).getByText("Rp99.300")).toBeTruthy();
+    expect(within(satu).getAllByText("Rp700")).toHaveLength(2);
+    expect(within(satu).getAllByText("Rp99.300")).toHaveLength(2);
     expect(within(satu).getByText("Rp110.000")).toBeTruthy();
     expect(within(satu).getByText("1 Mar 2027")).toBeTruthy();
     expect(within(satu).getByText("10.00 WIB")).toBeTruthy();
-    expect(within(dua).getByText(/Virtual account BCA/)).toBeTruthy();
+    expect(within(dua).getAllByText(/Virtual account BCA/)).toHaveLength(2);
     expect(within(dua).queryByText("SIMULASI")).toBeNull();
     expect(within(dua).getByText("Biaya transaksi, dari pasien")).toBeTruthy();
-    expect(within(dua).getByText("Rp4.440")).toBeTruthy();
+    expect(within(dua).getAllByText("Rp4.440")).toHaveLength(2);
     expect(within(dua).getByText("Status: Dibatalkan pasien")).toBeTruthy();
     expect(within(dua).getByText("Rp224.440")).toBeTruthy();
+    // Pola tabel ringkas ponsel (TD-1626): Pesanan dan Total tetap; sisanya berlabel di bawah nomor pesanan.
+    periksaTabelRingkas(tabel, {
+      tetap: ["Pesanan", "Total dibayar"],
+      sembunyi: ["Waktu bayar", "Metode", "Harga rekanan", "Margin", "Biaya metode", "Bagian rekanan"],
+      label: ["Dibayar", "Metode", "Harga rekanan", "Margin", "MDR QRIS", "Bagian rekanan"],
+    });
+    const ponselSatu = satu.querySelector(".rs-ringkas-ponsel");
+    const ponselDua = dua.querySelector(".rs-ringkas-ponsel");
+    if (!(ponselSatu instanceof HTMLElement) || !(ponselDua instanceof HTMLElement)) throw new Error("ringkasan ponsel tidak ada");
+    expect(ponselSatu.textContent).toContain("Dibayar1 Mar 2027, 10.00 WIB");
+    expect(ponselSatu.textContent).toContain("MDR QRISRp700");
+    expect(ponselSatu.textContent).toContain("Bagian rekananRp99.300");
+    // VA: biaya transaksi dibayar pasien, bukan MDR.
+    expect([...ponselDua.querySelectorAll("dt")].map((d) => d.textContent)).toContain("Biaya transaksi pasien");
+    expect(ponselDua.textContent).toContain("Biaya transaksi pasienRp4.440");
+    expect(ponselDua.textContent).not.toContain("MDR QRIS");
     const ringkasan = await screen.findByRole("region", { name: "Ringkasan hasil saringan" });
     expect(within(ringkasan).getByText("Rp334.440")).toBeTruthy();
     expect(within(ringkasan).getByText("Rp30.000")).toBeTruthy();

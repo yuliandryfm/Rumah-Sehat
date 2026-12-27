@@ -4,7 +4,7 @@
 // dibayar dengan harga terkunci lain) dan satu pesanan kedaluwarsa tanpa pembayaran. Keuangan melihat transaksi terbaru
 // dulu dengan komponen harga dari harga terkunci percobaan yang dibayar, ringkasan seluruh hasil, saringan jenis, galat
 // periode di layar, dan mengekspor CSV (tercatat E-12 tanpa isi baris). Super Admin membaca tetapi ekspor ditolak;
-// Verifikator tidak melihat menu dan API menolak (403).
+// Verifikator tidak melihat menu dan API menolak (403). LT-5 (TD-1626): pola tabel ringkas ponsel 390 px.
 //
 // Dijalankan hanya lewat `bash scripts/e2e-korporat.sh backoffice-laporan-transaksi.spec.ts` (stack sekali pakai),
 // bukan oleh vitest atau skrip verifikasi penuh. Mode serial. Cuplikan desktop 1440 dan ponsel 390 hanya bila
@@ -322,6 +322,42 @@ test("LT-3: Keuangan mengekspor CSV sesuai saringan; unduhan tercatat E-12 tanpa
       { timeout: 60_000 },
     )
     .toBe("1");
+});
+
+test("LT-5 (TD-1626): pola tabel ringkas; di 390 px tanpa gulir samping, Pesanan dan Total terlihat, rincian berlabel di bawah nomor; di 1440 delapan kolom", async () => {
+  await keuangan.setViewportSize({ width: 1440, height: 900 });
+  await bukaLaporan(keuangan);
+  await terapkanPeriode(keuangan, true);
+  const tabel = keuangan.getByRole("table", { name: NAMA_TABEL });
+  const baris = tabel.getByRole("row").filter({ hasText: KLINIK });
+  await expect(baris).toHaveCount(3);
+  const sekunder = ["Waktu bayar", "Metode", "Harga rekanan", "Margin", "Biaya metode", "Bagian rekanan"];
+  for (const h of [...sekunder, "Pesanan", "Total dibayar"]) await expect(tabel.getByRole("columnheader", { name: h, exact: true })).toBeVisible();
+  await expect(tabel.locator(".rs-ringkas-ponsel").first()).toBeHidden();
+
+  await keuangan.setViewportSize({ width: 390, height: 844 });
+  await expect(tabel.locator(".rs-ringkas-ponsel").first()).toBeVisible();
+  expect(await keuangan.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  const gulir = await keuangan.locator(".bo-tabel-bungkus").first().evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(gulir, `bungkus tabel bergulir ${String(gulir)} px`).toBeLessThanOrEqual(0);
+  for (const h of sekunder) await expect(tabel.getByRole("columnheader", { name: h, exact: true })).toBeHidden();
+  for (const h of ["Pesanan", "Total dibayar"]) await expect(tabel.getByRole("columnheader", { name: h, exact: true })).toBeVisible();
+  // Baris A (QRIS): total dan rincian berlabel terlihat di dalam layar; MDR berlabel, bukan biaya transaksi.
+  const a = baris.nth(0);
+  const total = a.locator(".bo-sel-total");
+  await expect(total).toBeVisible();
+  await expect(total).toHaveText("Rp110.000");
+  const kotak = await total.boundingBox();
+  expect((kotak?.x ?? 0) + (kotak?.width ?? 999)).toBeLessThanOrEqual(390.5);
+  const ringkas = a.locator(".rs-ringkas-ponsel");
+  await expect(ringkas.locator("dt")).toHaveText(["Dibayar", "Metode", "Harga rekanan", "Margin", "MDR QRIS", "Bagian rekanan"]);
+  await expect(ringkas).toContainText("Rp99.300");
+  await expect(ringkas).toContainText("SIMULASI");
+  // Baris B (virtual account): biaya transaksi dibayar pasien.
+  await expect(baris.nth(1).locator(".rs-ringkas-ponsel dt")).toContainText(["Biaya transaksi pasien"]);
+  await expect(baris.nth(1).locator(".rs-ringkas-ponsel")).toContainText("Rp4.440");
+  await cuplik(keuangan, "laporan-transaksi-03-tabel-ringkas");
+  await keuangan.setViewportSize({ width: 1440, height: 900 });
 });
 
 test("LT-4: Super Admin membaca tetapi ekspor ditolak; Verifikator tidak melihat menu dan API menolak 403", async () => {

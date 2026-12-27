@@ -1,5 +1,6 @@
 "use client";
 
+import { gabungHalaman } from "@rs/api-client";
 import { Alert, Badge, Button, DataTable, Select } from "@rs/ui";
 import { useCallback, useEffect, useState } from "react";
 import type {
@@ -76,7 +77,8 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
       return;
     }
     setDaftar(h.data);
-    setButir((b) => [...b, ...h.data.items]);
+    // Peserta yang dihapus di tengah penelusuran muncul lagi tanpa nama; yang lama dibuang (TD-2321).
+    setButir((b) => gabungHalaman(b, h.data.items, (p) => p.participant_ref));
     setLanjut(h.data.has_more ? h.data.next_cursor : null);
   };
 

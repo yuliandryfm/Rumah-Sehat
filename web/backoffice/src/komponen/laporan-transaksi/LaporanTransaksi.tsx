@@ -1,7 +1,7 @@
 "use client";
 
 import { Alert, Badge, Button, Card, StatTile, TextField } from "@rs/ui";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import {
   buatKlienLaporan,
   type Gagal,
@@ -26,6 +26,7 @@ import {
   type Saringan,
 } from "../../lib/laporan-transaksi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel, type ButirRingkas } from "../RingkasPonsel.tsx";
 
 export interface LaporanTransaksiProps {
   readonly csrfToken: string;
@@ -103,6 +104,33 @@ function BiayaMetode({ t }: { t: Transaksi }) {
       <span className="bo-sub">Biaya transaksi, dari pasien</span>
     </>
   );
+}
+
+/**
+ * Isi kolom sekunder di ponsel (pola tabel ringkas, TD-1626): waktu bayar dan metode lebih dulu, lalu komponen harga
+ * berurutan seperti kolom desktop. Biaya metode diberi label menurut jenisnya (MDR QRIS dipotong dari bagian rekanan,
+ * biaya transaksi dibayar pasien) supaya tidak perlu keterangan tambahan di baris sempit.
+ */
+function ringkasPonsel(t: Transaksi, w: { readonly tanggal: string; readonly jam: string }, lencanaSimulasi: ReactNode): ButirRingkas[] {
+  return [
+    { label: "Dibayar", nilai: `${w.tanggal}, ${w.jam}`, penuh: true },
+    {
+      label: "Metode",
+      penuh: true,
+      nilai: (
+        <>
+          {labelMetode(t.payment_method_code)}
+          {lencanaSimulasi === null ? null : <> {lencanaSimulasi}</>}
+        </>
+      ),
+    },
+    { label: "Harga rekanan", nilai: <span className="bo-angka">{formatRupiah(t.partner_price_idr)}</span> },
+    { label: "Margin", nilai: <span className="bo-angka">{formatRupiah(t.margin_idr)}</span> },
+    t.mdr_idr === null
+      ? { label: "Biaya transaksi pasien", nilai: <span className="bo-angka">{formatRupiah(t.transaction_fee_idr)}</span> }
+      : { label: "MDR QRIS", nilai: <span className="bo-angka">{formatRupiah(t.mdr_idr)}</span> },
+    { label: "Bagian rekanan", nilai: <span className="bo-angka">{formatRupiah(t.partner_share_idr)}</span> },
+  ];
 }
 
 /**
@@ -351,23 +379,27 @@ export function LaporanTransaksi({ csrfToken, klien, sekarang, unduh }: LaporanT
         </Card>
       ) : item === null ? null : (
         <div className="bo-tabel-bungkus">
-          <table className="bo-tabel bo-tabel--kartu bo-tabel--transaksi">
+          <table className="bo-tabel bo-tabel--transaksi rs-tabel-ringkas">
             <caption className="bo-sr">Transaksi pasien yang sudah dibayar, terbaru di atas</caption>
             <thead>
               <tr>
-                <th scope="col">Waktu bayar</th>
+                <th scope="col" className="rs-kol-lebar">
+                  Waktu bayar
+                </th>
                 <th scope="col">Pesanan</th>
-                <th scope="col">Metode</th>
-                <th scope="col" className="bo-kanan">
+                <th scope="col" className="rs-kol-lebar">
+                  Metode
+                </th>
+                <th scope="col" className="bo-kanan rs-kol-lebar">
                   Harga rekanan
                 </th>
-                <th scope="col" className="bo-kanan">
+                <th scope="col" className="bo-kanan rs-kol-lebar">
                   Margin
                 </th>
-                <th scope="col" className="bo-kanan">
+                <th scope="col" className="bo-kanan rs-kol-lebar">
                   Biaya metode
                 </th>
-                <th scope="col" className="bo-kanan">
+                <th scope="col" className="bo-kanan rs-kol-lebar">
                   Bagian rekanan
                 </th>
                 <th scope="col" className="bo-kanan">
@@ -378,42 +410,35 @@ export function LaporanTransaksi({ csrfToken, klien, sekarang, unduh }: LaporanT
             <tbody>
               {item.map((t) => {
                 const w = waktuBayar(t.paid_at);
+                const lencanaSimulasi = simulasi(t.gateway_provider) ? <Badge tone="info">SIMULASI</Badge> : null;
                 return (
                   <tr key={t.order.order_id}>
-                    <td className="bo-sel-waktu">
+                    <td className="bo-sel-waktu rs-kol-lebar">
                       {w.tanggal}
                       <span className="bo-sub">{w.jam}</span>
                     </td>
                     <th scope="row" className="bo-sel-pesanan">
-                      <span className="bo-sel-ref">{t.order.order_number}</span>
+                      <span className="bo-sel-ref bo-nomor-pesanan">{t.order.order_number}</span>
                       <span className="bo-sub">
                         {labelJenisPesanan(t.order.order_kind)} · {t.order.partner_name}
                       </span>
                       <span className="bo-sub">Status: {labelStatusPesanan(t.order.status)}</span>
+                      <RingkasPonsel butir={ringkasPonsel(t, w, lencanaSimulasi)} />
                     </th>
-                    <td className="bo-sel-metode">
+                    <td className="bo-sel-metode rs-kol-lebar">
                       {labelMetode(t.payment_method_code)}
-                      {simulasi(t.gateway_provider) ? (
-                        <>
-                          {" "}
-                          <Badge tone="info">SIMULASI</Badge>
-                        </>
-                      ) : null}
+                      {lencanaSimulasi === null ? null : <> {lencanaSimulasi}</>}
                     </td>
-                    <td className="bo-kanan bo-sel-harga">
-                      <span className="bo-lbl">Harga rekanan</span>
+                    <td className="bo-kanan rs-kol-lebar">
                       <span className="bo-angka">{formatRupiah(t.partner_price_idr)}</span>
                     </td>
-                    <td className="bo-kanan bo-sel-margin">
-                      <span className="bo-lbl">Margin</span>
+                    <td className="bo-kanan rs-kol-lebar">
                       <span className="bo-angka">{formatRupiah(t.margin_idr)}</span>
                     </td>
-                    <td className="bo-kanan bo-sel-biaya">
-                      <span className="bo-lbl">Biaya metode</span>
+                    <td className="bo-kanan bo-sel-biaya rs-kol-lebar">
                       <BiayaMetode t={t} />
                     </td>
-                    <td className="bo-kanan bo-sel-bagian">
-                      <span className="bo-lbl">Bagian rekanan</span>
+                    <td className="bo-kanan rs-kol-lebar">
                       <span className="bo-angka">{formatRupiah(t.partner_share_idr)}</span>
                     </td>
                     <td className="bo-kanan bo-sel-total">

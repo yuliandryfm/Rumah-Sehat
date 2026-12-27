@@ -694,6 +694,35 @@ describe("kehadiran peserta (US-1912, KEPUTUSAN-1788)", () => {
     expect(galatPesanan(403, null).pesan).toBe("Menu ini hanya untuk sub-peran Layanan Pelanggan.");
   });
 
+  // trace: TD-2321 (kursor keyset: peserta yang sudah tampil bisa muncul lagi di halaman berikutnya)
+  test("negatif: peserta yang muncul lagi di halaman berikutnya hanya tampil sekali dengan keadaan terbaru", async () => {
+    const [andi, bunga] = daftarKehadiran().items;
+    if (andi === undefined || bunga === undefined) throw new Error("data uji");
+    const citra = { ...bunga, participant_ref: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a33", full_name: "Citra Ayu" };
+    const kehadiran = vi.fn((_: string, kursor?: string) =>
+      ok(
+        kursor === undefined
+          ? daftarKehadiran({ items: [andi, bunga], next_cursor: "k1", has_more: true })
+          : daftarKehadiran({ items: [citra, { ...bunga, attendance_status: "attended", recorded_by: "partner" }] }),
+      ),
+    );
+    const galatKonsol = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(terjadwal()), kehadiran })} />);
+    const tabel = await screen.findByRole("table", { name: "Kehadiran peserta" });
+    fireEvent.click(within(tabel.closest("section") ?? document.body).getByRole("button", { name: "Tampilkan lebih banyak" }));
+    await waitFor(() => {
+      expect(within(tabel).getByText("Citra Ayu")).toBeTruthy();
+    });
+    expect(kehadiran).toHaveBeenLastCalledWith(ID, "k1");
+    expect(within(tabel).getAllByText("Bunga Lestari")).toHaveLength(1);
+    const namaBaris = within(tabel)
+      .getAllByRole("combobox")
+      .map((c) => c.getAttribute("aria-label"));
+    expect(namaBaris).toEqual(["Kehadiran Andi Pratama", "Kehadiran Citra Ayu", "Kehadiran Bunga Lestari"]);
+    expect(galatKonsol.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+    galatKonsol.mockRestore();
+  });
+
   test("pesanan belum Terjadwal tidak memuat kehadiran", async () => {
     const kehadiran = vi.fn(() => ok(daftarKehadiran()));
     render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(detail()), kehadiran })} />);

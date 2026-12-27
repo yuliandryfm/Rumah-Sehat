@@ -1621,3 +1621,11 @@ Rincian kolom ada di DD A7.8 (TD-1340); bagian ini hanya mencatat pola fisik. Su
 - **Index unik parsial** `uqp_service_type_image_file_id` pada `(image_file_id) WHERE image_file_id IS NOT NULL`: satu berkas hanya dipakai satu jenis layanan dan melayani pencarian "berkas ini gambar jenis layanan mana". Tabel master kecil, jadi `CREATE INDEX` biasa di dalam transaksi.
 - **Hak**: tidak berubah (`rs_app` sudah S/I/U seluruh kolom `service_type`; `rs_privacy_worker` S).
 - **Kunci**: `ADD COLUMN` dan `ADD CONSTRAINT` dua perintah `ALTER` terpisah; usulan penggabungan untuk migrasi berikutnya dicatat di TD-2262.
+
+## 20. Index laporan transaksi pasien (US-811, TD-1622, migrasi `20261226510000_ordering_status_event_reason_code_index.sql`)
+
+Rincian di DD A8.2; bagian ini hanya mencatat pola fisik.
+
+- **Index** `ix_order_status_event_reason_code_created_at ON app.order_status_event (reason_code, created_at)`: melayani saringan `reason_code = 'payment_captured'` + rentang `created_at` dengan pemindaian mundur (`ordering/finance_report_repo.rs`). Bukti EXPLAIN (ANALYZE) data sintetis 935.286 event: halaman pertama 116 ms -> 1,5 ms, satu bulan 85 ms -> 1,3 ms, pindai ekspor 121 ms -> 18 ms; ukuran index 33 MB (tabel 158 MB) [KEPUTUSAN-3520].
+- **Kunci**: `CREATE INDEX` biasa di dalam transaksi sqlx (bukan `CONCURRENTLY`, §11.3) mengambil SHARE; INSERT transisi status tertahan selama index dibangun (`lock_timeout` hanya membatasi waktu menunggu kunci). Tabel masih kecil sebelum go-live; bila sudah besar, terapkan di jendela pemeliharaan NFR-AVL-03 (TD-2441).
+- **Alternatif yang ditimbang**: partial index `(created_at, id) WHERE reason_code = 'payment_captured' AND to_status = 'confirmed'` (sekitar seperlima ukuran, tanpa beban tulis untuk event lain) tidak dipilih agar index juga melayani laporan per `reason_code` lain; ditinjau ulang bila beban tulis `order_status_event` terukur berat.

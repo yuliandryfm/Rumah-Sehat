@@ -2566,9 +2566,10 @@ def cek_sesi_aktif_pekerja(realm, panggil, uid, sid):
     `idp_end_session` dengan token worker IdP (manage-users saja). Worker membaca `GET users/{id}/sessions` menjadi
     potret (idp_worker_client.rs `session_details`: `id`, `ipAddress`, `start`/`lastAccess` milidetik epoch, `clients`
     peta ID internal -> clientId) dan mengakhiri sesi lewat `DELETE sessions/{id}` (`delete_session`: 204; sesi tidak ada
-    = 404 dianggap sudah berakhir). Nilai alamat IP tidak dicetak."""
+    = 404 dianggap sudah berakhir). Nilai alamat IP tidak dicetak. Dijalankan untuk realm `pasien` (aplikasi pasien) dan
+    `admin` (US-110 bagian Back Office, migrasi 20261225430000; TD-1964)."""
     periksa(sid is not None and POLA_ID_AMAN.match(sid) is not None,
-            f"[{realm}] klaim sid token pasien berbentuk ID aman untuk path worker", str(sid is not None))
+            f"[{realm}] klaim sid token {KLIEN[realm]['client_id']} berbentuk ID aman untuk path worker", str(sid is not None))
     r = panggil("GET", f"{realm}/users/{uid}/sessions")
     sesi = r.json() if r.status == 200 else []
     periksa(r.status == 200 and isinstance(sesi, list), f"[{realm}] worker membaca sesi pengguna (200, daftar)", f"HTTP {r.status}")
@@ -2595,7 +2596,7 @@ def cek_sesi_aktif_pekerja(realm, panggil, uid, sid):
     # Sesi yang tidak ada: 404 (worker menganggap sesi sudah berakhir); realm lain ditolak hak (403).
     r = panggil("DELETE", f"{realm}/sessions/{uuid.uuid4()}")
     periksa(r.status == 404, f"[{realm}] worker: DELETE sessions/<tidak ada> = 404", f"HTTP {r.status}")
-    for lain in ("korporat", "admin", "nakes"):
+    for lain in (x for x in ("pasien", "korporat", "admin", "nakes") if x != realm):
         r = panggil("DELETE", f"{lain}/sessions/{sid}")
         periksa(r.status == 403, f"[{realm}] worker realm {realm} tidak dapat mengakhiri sesi di realm {lain} (403)",
                 f"HTTP {r.status}")
@@ -2753,7 +2754,8 @@ def cek_pekerja_idp(realm):
         periksa(r.status == 200 and "password" in jenis,
                 f"[{realm}] worker melihat pengguna berkredensial (prasyarat penolakan email aktivasi/hapus yatim)", str(jenis))
 
-        if realm == "pasien" and tok is not None:
+        # US-110: sesi aktif aplikasi pasien dan Back Office (realm admin, TD-1964).
+        if realm in ("pasien", "admin") and tok is not None:
             cek_sesi_aktif_pekerja(realm, panggil, uid, klaim(tok["access_token"]).get("sid"))
 
         r = panggil("PUT", f"{realm}/users/{uid}", {"enabled": False})

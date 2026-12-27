@@ -2563,3 +2563,181 @@ pub async fn run_idp_worker(worker: IdpWorker, poll_interval: Duration) {
         tokio::time::sleep(poll_interval).await;
     }
 }
+
+// TD-1964 (review DBA p16, US-110 bagian Back Office): niat sesi realm `admin` dan worker IdP versi lama.
+//
+// Realm adalah kolom eksplisit niat (`idp_realm`, diikat FK komposit ke realm akun) dan [`validate`] memeriksanya
+// terhadap [`valid_combination`] versi worker itu SEBELUM panggilan Keycloak apa pun. Kombinasi yang tidak dikenal versi
+// worker = `Err((Some(niat), InvalidIntent))`, yang di [`IdpWorker::handle`] menjadi `Finish::Rejected` (niat `rejected`
+// terminal di transaksi hasil, job tidak dicoba ulang, log `idp_intent_refused` dengan `reason_code`). Worker sebelum
+// migrasi 20261225430000 (commit 8c56d501^) hanya mengizinkan `user_request` di realm `pasien`, jadi niat sesi realm
+// `admin` ditolak terminal di sana: tidak pernah dijalankan di realm lain dan tidak dicoba ulang tanpa akhir.
+#[cfg(test)]
+mod realm_gate_tests {
+    use super::{
+        IdpJobKind, IdpRealm, IntentPurpose, IntentRow, Refusal, valid_combination, validate,
+    };
+    use foundation::new_id;
+
+    const REALMS: [IdpRealm; 4] = [
+        IdpRealm::Pasien,
+        IdpRealm::Nakes,
+        IdpRealm::Admin,
+        IdpRealm::Korporat,
+    ];
+    const SESSION_KINDS: [IdpJobKind; 3] = [
+        IdpJobKind::EndOtherSessions,
+        IdpJobKind::ListSessions,
+        IdpJobKind::EndSession,
+    ];
+
+    fn row(kind: IdpJobKind, realm: &str, account_realm: &str) -> IntentRow {
+        IntentRow {
+            id: new_id(),
+            account_id: new_id(),
+            realm: realm.to_string(),
+            operation: kind.operation().to_string(),
+            purpose: IntentPurpose::UserRequest.as_str().to_string(),
+            origin_intent_id: None,
+            correlation_id: new_id(),
+            status: Some("pending".to_string()),
+            account_status: "active".to_string(),
+            account_realm: account_realm.to_string(),
+            account_deleted: false,
+            idp_subject: Some("kc-uji".to_string()),
+        }
+    }
+
+    /// Salinan apa adanya `valid_combination` worker sebelum migrasi 20261225430000 (commit 8c56d501^,
+    /// `idp_domain.rs`): `user_request` termasuk tujuan pasien, jadi hanya realm `pasien`.
+    fn before_admin_sessions(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRealm) -> bool {
+        use IdpJobKind as K;
+        use IntentPurpose as P;
+        let pair = match kind {
+            K::CreateUser | K::SendActivation => matches!(
+                purpose,
+                P::HrSelfRegistration
+                    | P::HrInvitation
+                    | P::PatientSelfRegistration
+                    | P::AdminInvitation
+                    | P::HealthWorkerSelfRegistration
+            ),
+            K::DisableUser => purpose == P::AccountDeactivation,
+            K::EnableUser => purpose == P::AccountReactivation,
+            K::LogoutUser => purpose == P::SessionRevocation,
+            K::DeleteOrphan => matches!(
+                purpose,
+                P::ProvisioningCompensation
+                    | P::RegistrationExpiry
+                    | P::AdminInvitationCancellation
+            ),
+            K::Reconcile => purpose == P::Reconciliation,
+            K::ResetWaFactor | K::SendWaReenroll => {
+                matches!(purpose, P::HrAccessRecovery | P::PatientFactorReset)
+            }
+            K::UpdateEmail => purpose == P::EmailChange,
+            K::EndOtherSessions => matches!(purpose, P::EmailChange | P::UserRequest),
+            K::ListSessions | K::EndSession => purpose == P::UserRequest,
+        };
+        let hr = matches!(
+            purpose,
+            P::HrSelfRegistration | P::HrInvitation | P::HrAccessRecovery
+        );
+        let patient = matches!(
+            purpose,
+            P::PatientSelfRegistration
+                | P::RegistrationExpiry
+                | P::EmailChange
+                | P::UserRequest
+                | P::PatientFactorReset
+        );
+        let admin = matches!(purpose, P::AdminInvitation | P::AdminInvitationCancellation);
+        let health_worker = purpose == P::HealthWorkerSelfRegistration;
+        pair && (!hr || realm == IdpRealm::Korporat)
+            && (!patient || realm == IdpRealm::Pasien)
+            && (!admin || realm == IdpRealm::Admin)
+            && (!health_worker || realm == IdpRealm::Nakes)
+    }
+
+    // trace: TD-1964, US-110 AC1-AC3 bagian Back Office: niat sesi realm admin dijalankan di realm admin (realm dari
+    // baris niat, bukan dari muatan job atau konfigurasi).
+    #[test]
+    fn admin_session_intent_runs_in_admin_realm_only() {
+        for kind in SESSION_KINDS {
+            let intent = validate(row(kind, "admin", "admin"), kind)
+                .unwrap_or_else(|_| panic!("{kind:?} realm admin ditolak"));
+            assert_eq!(intent.realm, IdpRealm::Admin, "{kind:?}");
+            assert_eq!(intent.purpose, IntentPurpose::UserRequest, "{kind:?}");
+        }
+    }
+
+    // trace: TD-1964 (NEGATIF): niat sesi di realm yang tidak dikenal aturan worker ini ditolak sebagai niat (terminal),
+    // bukan job yang dicoba ulang, dan alasannya relevan keamanan (tercatat di security log).
+    #[test]
+    fn session_intent_in_realm_unknown_to_worker_is_rejected_terminally() {
+        for kind in SESSION_KINDS {
+            for realm in ["korporat", "nakes"] {
+                match validate(row(kind, realm, realm), kind) {
+                    Err((Some(intent), Refusal::InvalidIntent)) => {
+                        assert_eq!(intent.realm.as_str(), realm, "{kind:?}");
+                    }
+                    other => panic!("{kind:?} {realm}: {:?}", other.map(|i| i.realm)),
+                }
+            }
+        }
+        assert!(Refusal::InvalidIntent.is_security_relevant());
+    }
+
+    // trace: TD-1964 (NEGATIF): realm niat yang berbeda dari realm akun, atau realm yang tidak dikenal sama sekali,
+    // tidak pernah membuat worker memanggil realm lain.
+    #[test]
+    fn session_intent_realm_must_match_account_and_be_known() {
+        for kind in SESSION_KINDS {
+            for (realm, account_realm) in [("admin", "pasien"), ("pasien", "admin")] {
+                assert!(
+                    matches!(
+                        validate(row(kind, realm, account_realm), kind),
+                        Err((Some(_), Refusal::InvalidIntent))
+                    ),
+                    "{kind:?} {realm}/{account_realm}"
+                );
+            }
+            for unknown in ["rme", "Admin", ""] {
+                assert!(
+                    matches!(
+                        validate(row(kind, unknown, unknown), kind),
+                        Err((None, Refusal::InvalidIntent))
+                    ),
+                    "{kind:?} {unknown:?}"
+                );
+            }
+        }
+    }
+
+    // trace: TD-1964: satu-satunya kombinasi yang dapat dibuat `api` sekarang tetapi tidak dikenal worker versi sebelum
+    // migrasi 20261225430000 adalah niat sesi `user_request` realm `admin`, dan worker versi itu menolaknya lewat jalur
+    // yang sama dengan test di atas (InvalidIntent, terminal). Bila rilis berikutnya menambah kombinasi, test ini merah:
+    // perbarui `before_admin_sessions` ke aturan versi sebelumnya dan ikuti urutan deploy "worker IdP lebih dulu" di
+    // docs/05-stack.md (checklist deploy).
+    #[test]
+    fn only_admin_session_intents_are_new_since_previous_worker() {
+        let mut new_combinations = Vec::new();
+        for kind in IdpJobKind::ALL {
+            for purpose in IntentPurpose::ALL {
+                for realm in REALMS {
+                    let now = valid_combination(kind, purpose, realm);
+                    let before = before_admin_sessions(kind, purpose, realm);
+                    assert!(!before || now, "{kind:?} {purpose:?} {realm:?} dicabut");
+                    if now && !before {
+                        new_combinations.push((kind, purpose, realm));
+                    }
+                }
+            }
+        }
+        let expected: Vec<_> = SESSION_KINDS
+            .into_iter()
+            .map(|k| (k, IntentPurpose::UserRequest, IdpRealm::Admin))
+            .collect();
+        assert_eq!(new_combinations, expected);
+    }
+}

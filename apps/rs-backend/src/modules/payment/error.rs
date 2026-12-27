@@ -230,6 +230,8 @@ pub enum TransactionReportError {
     Forbidden,
     /// Parameter kueri tidak valid, atau hasil melebihi batas ringkasan/ekspor (422 `1001`).
     Validation(Vec<FieldError>),
+    /// Ekspor melewati anggaran per akun atau slot ekspor bersamaan penuh (429 `1006`, TD-1622).
+    RateLimited,
     /// PostgreSQL tidak tersedia (503 `9003`).
     Database,
     /// Galat tak terduga, termasuk data tidak konsisten dan event E-12 gagal ditulis (500 `9001`).
@@ -241,6 +243,7 @@ impl fmt::Display for TransactionReportError {
         match self {
             Self::Forbidden => f.write_str("tidak diizinkan"),
             Self::Validation(_) => f.write_str("data tidak valid"),
+            Self::RateLimited => f.write_str("terlalu banyak permintaan"),
             Self::Database => f.write_str("database tidak tersedia"),
             Self::Internal(what) => write!(f, "galat internal: {what}"),
         }
@@ -254,6 +257,7 @@ impl ApiError for TransactionReportError {
         match self {
             Self::Forbidden => codes::FORBIDDEN,
             Self::Validation(_) => codes::INVALID,
+            Self::RateLimited => codes::RATE_LIMITED,
             Self::Database => codes::UNAVAILABLE,
             Self::Internal(_) => codes::INTERNAL,
         }

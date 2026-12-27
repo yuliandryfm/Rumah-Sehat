@@ -1,5 +1,6 @@
 "use client";
 
+import { gabungHalaman } from "@rs/api-client";
 import { Alert, Badge, Button, DataTable, Dialog, EmptyState, Icon, PageHeader, Skeleton } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -134,7 +135,8 @@ export function RingkasanHasilPesanan({ csrfToken, id, klien, arahkan, simpan }:
       return;
     }
     setGalat(null);
-    setButir((b) => [...b, ...h.data.items]);
+    // Peserta yang dihapus di tengah penelusuran muncul lagi tanpa nama; yang lama dibuang (TD-2321).
+    setButir((b) => gabungHalaman(b, h.data.items, (p) => p.participant_id));
     setLanjut(h.data.has_more ? h.data.next_cursor : null);
   };
 

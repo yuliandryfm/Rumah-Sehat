@@ -1373,7 +1373,8 @@ async fn a_slot_in_use_by_another_request_is_retryable_not_unknown() {
     // Kiriman identik bersamaan (TD-1483: termasuk yang kalah sesudah pemeriksaan kunci awal tetapi sebelum pemeriksaan
     // versi; TD-2022: termasuk yang kalah saat validasi slot ketika pemenang commit di antara pemeriksaan slot dan kunci):
     // satu versi saja; masing-masing 200 (sama) atau 503 yang lalu berhasil dikirim ulang, tidak pernah 422. Beberapa
-    // putaran supaya urutan yang kalah ikut teruji (jendela TD-2022 sempit: dua kueri berurutan).
+    // putaran supaya urutan yang kalah ikut teruji (jendela TD-2022 sempit: dua kueri berurutan). Urutan kalah di klaim
+    // slot diuji deterministik di `the_losing_slot_claim_gets_503_then_the_stored_answer` (TD-2363).
     for round in 0..12 {
         let slot = w.uploaded(&lab, &pdf(&format!("bersamaan-{round}"))).await;
         let k = key();
@@ -1410,6 +1411,165 @@ async fn a_slot_in_use_by_another_request_is_retryable_not_unknown() {
         .unwrap();
         assert_eq!(versions, 1);
     }
+}
+
+/// Teks pernyataan klaim slot (`platform::repo::claim_slot`) di `pg_stat_activity`.
+const CLAIM_SQL: &str = "UPDATE app.upload_slot SET sanitized_object_key = $3 WHERE%";
+/// Batas tunggu satu titik sinkronisasi (deterministik: gagal jelas, bukan menggantung).
+const LOCK_WAIT_POLLS: usize = 600;
+
+/// Menunggu sampai `want` backend sedang menunggu kunci di pernyataan klaim slot karena `holder` (langsung, atau
+/// karena backend klaim lain yang menunggu `holder`: penunggu kedua mengantre di kunci baris milik penunggu pertama).
+async fn wait_claims_blocked_by(locks: &PgPool, holder: i32, want: i64) {
+    for _ in 0..LOCK_WAIT_POLLS {
+        let n: i64 = sqlx::query_scalar(
+            "WITH first AS (SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))) \
+             SELECT count(*) FROM pg_stat_activity \
+              WHERE query LIKE $2 AND wait_event_type = 'Lock' \
+                AND pg_blocking_pids(pid) && (ARRAY(SELECT pid FROM first) || $1)",
+        )
+        .bind(holder)
+        .bind(CLAIM_SQL)
+        .fetch_one(locks)
+        .await
+        .unwrap();
+        if n >= want {
+            assert_eq!(
+                n, want,
+                "penunggu klaim slot lebih banyak dari yang dikirim"
+            );
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("{want} permintaan tidak pernah menunggu klaim slot");
+}
+
+/// Menunggu sampai transaksi yang sudah memakai slot `slot` (belum commit; `xmax` versi baris = ID transaksinya)
+/// sedang menunggu kunci tabel `app.inbound_idempotency_key` yang dipegang `holder`, yaitu `INSERT` kunci idempotensi
+/// pemenang. Hanya transaksi pemenang yang dapat memegang baris slot ini (test lain memakai slot sendiri).
+async fn wait_winner_at_key_insert(locks: &PgPool, slot: &str, holder: i32) {
+    for _ in 0..LOCK_WAIT_POLLS {
+        let waiting: bool = sqlx::query_scalar(
+            "SELECT EXISTS ( \
+               SELECT 1 FROM app.upload_slot s \
+                 JOIN pg_locks h ON h.locktype = 'transactionid' AND h.transactionid = s.xmax AND h.granted \
+                 JOIN pg_locks k ON k.pid = h.pid AND k.locktype = 'relation' AND NOT k.granted \
+                                AND k.relation = 'app.inbound_idempotency_key'::regclass \
+                WHERE s.id = $1::uuid AND $2 = ANY(pg_blocking_pids(h.pid)))",
+        )
+        .bind(slot)
+        .bind(holder)
+        .fetch_one(locks)
+        .await
+        .unwrap();
+        if waiting {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("pemenang tidak pernah menunggu INSERT kunci idempotensi");
+}
+
+// trace: TD-2363 (menggantikan TD-2302 dan TD-2160; KEPUTUSAN-3444), TD-2022, TD-1483, TD-1108; US-901; ADR-014 butir 4:
+// balapan klaim slot unggah hasil lab dibuat deterministik tanpa kait di kode produksi. Titik tahan: transaksi test A
+// memegang baris slot (`FOR UPDATE`) sehingga dua kiriman identik W lalu L sama-sama menunggu `UPDATE` klaim slot
+// (dipastikan lewat `pg_blocking_pids`); transaksi test B memegang `LOCK TABLE app.inbound_idempotency_key IN EXCLUSIVE
+// MODE` sehingga transaksi W (sesudah memakai slot) tertahan di `INSERT` kunci idempotensi. A dilepas: W menang klaim
+// (antrean kunci baris FIFO), L kalah (klaim 0 baris) dan melihat slot masih terbuka (pemakaian slot W belum commit)
+// = 503 `9003` "kirim ulang", bukan 422. B dilepas: W 200; L kirim ulang kunci dan slot sama = jawaban tersimpan W
+// (200 isi sama); tepat satu versi.
+#[tokio::test]
+async fn the_losing_slot_claim_gets_503_then_the_stored_answer() {
+    let w = world().await;
+    let lab = w.partner("lab").await;
+    let p = w.patient().await;
+    let own = w
+        .order(
+            &lab,
+            &p,
+            p.owner_recipient,
+            "lab_registration",
+            Fate::CheckedIn,
+        )
+        .await;
+    let slot = w.uploaded(&lab, &pdf("balapan-deterministik")).await;
+    let k = key();
+    let body = result_body(&own, "HSL-D1", &slot, None);
+    // Koneksi test sendiri (role runtime yang sama): pool server tidak ikut terpakai.
+    let locks = corporate_documents_support::pool_from("RS_TEST_DB_APP_URL", 3).await;
+
+    let mut key_tx = locks.begin().await.unwrap();
+    let key_holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *key_tx)
+        .await
+        .unwrap();
+    sqlx::query("LOCK TABLE app.inbound_idempotency_key IN EXCLUSIVE MODE")
+        .execute(&mut *key_tx)
+        .await
+        .unwrap();
+    let mut slot_tx = locks.begin().await.unwrap();
+    let slot_holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *slot_tx)
+        .await
+        .unwrap();
+    sqlx::query("SELECT 1 FROM app.upload_slot WHERE id = $1::uuid FOR UPDATE")
+        .bind(&slot)
+        .execute(&mut *slot_tx)
+        .await
+        .unwrap();
+
+    let (winner, loser) = tokio::join!(w.send(&lab, &k, &body), async {
+        // W menunggu klaim lebih dulu, baru L dikirim: urutan antrean kunci baris = W lalu L.
+        wait_claims_blocked_by(&locks, slot_holder, 1).await;
+        let (loser, ()) = tokio::join!(w.send(&lab, &k, &body), async {
+            wait_claims_blocked_by(&locks, slot_holder, 2).await;
+            slot_tx.rollback().await.unwrap();
+        });
+        // L sudah dijawab sementara W tertahan di INSERT kunci (B masih dipegang): belum ada hasil tersimpan.
+        wait_winner_at_key_insert(&locks, &slot, key_holder).await;
+        assert!(w.results_of(own.id).await.is_empty());
+        key_tx.rollback().await.unwrap();
+        loser
+    });
+
+    assert_eq!(
+        (loser.status, rc(&loser).as_str()),
+        (503, "9003"),
+        "{}",
+        loser.body
+    );
+    assert_eq!(
+        (winner.status, rc(&winner).as_str()),
+        (200, "0000"),
+        "{}",
+        winner.body
+    );
+    assert_eq!(winner.json()["data"]["version"], 1);
+    let (_, consumed) = w.slot_state(&slot).await;
+    assert!(consumed, "slot dipakai pemenang");
+
+    // L kirim ulang kunci dan slot sama: jawaban tersimpan pemenang, tanpa versi kedua.
+    let again = w.send(&lab, &k, &body).await;
+    assert_eq!(
+        (again.status, rc(&again).as_str()),
+        (200, "0000"),
+        "{}",
+        again.body
+    );
+    assert_eq!(again.json()["data"], winner.json()["data"]);
+    let results = w.results_of(own.id).await;
+    assert_eq!(results.len(), 1, "{results:?}");
+    let versions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.lab_result_version v JOIN app.lab_result r ON r.id = v.lab_result_id \
+          WHERE r.patient_order_id = $1 AND r.external_result_id = 'HSL-D1'",
+    )
+    .bind(own.id)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(versions, 1);
+    assert_eq!(w.events(results[0].0, "lab_result_received").await.len(), 1);
 }
 
 // trace: TD-1101 (US-902 AC1, AC2): paginasi kursor per hasil, anggota keluarga ikut (juga yang sudah dihapus,

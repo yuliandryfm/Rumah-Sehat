@@ -166,6 +166,12 @@ pub use super::refund_notification::{
     JOB_TYPE as REFUND_NOTIFICATION_JOB_TYPE, retry_refund_notifications,
 };
 pub use super::service::Ingested;
+/// Batas laju dan konkurensi ekspor laporan transaksi pasien (TD-1622), dipasang di `AppState`.
+pub use super::transaction_export_limit::{
+    EXPORT_BUDGET as PATIENT_TRANSACTION_EXPORT_BUDGET,
+    MAX_CONCURRENT_EXPORTS as PATIENT_TRANSACTION_MAX_CONCURRENT_EXPORTS,
+    PatientTransactionExportLimits,
+};
 
 /// Menerima satu notifikasi payment gateway: verifikasi keaslian (penolakan dicatat di security log, tidak
 /// disimpan), lalu simpan idempoten per `gateway_event_id` (US-802 AC2). Kiriman ulang dengan isi sama →

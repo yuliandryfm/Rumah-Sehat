@@ -22,7 +22,9 @@ use crate::modules::notification;
 use crate::modules::ordering;
 use crate::modules::ordering::api::{ConsultationBooking, RegistrationOutbound};
 use crate::modules::payment;
-use crate::modules::payment::api::{PatientPayments, PaymentNotificationServices};
+use crate::modules::payment::api::{
+    PatientPayments, PatientTransactionExportLimits, PaymentNotificationServices,
+};
 use crate::modules::platform;
 use crate::modules::platform::api::{FileStorage, ReadinessCheck};
 use crate::modules::practitioner;
@@ -114,6 +116,7 @@ pub struct AppState {
     patient_registration: Arc<PatientRegistrationGuard>,
     corporate_resubmission_limit: Arc<RateLimiter<Uuid>>,
     participant_import_limit: Arc<RateLimiter<Uuid>>,
+    patient_transaction_export: Arc<PatientTransactionExportLimits>,
     trusted_proxies: Arc<TrustedProxies>,
     complaints: Option<Arc<ComplaintServices>>,
     audit_log: Option<Arc<AuditLogReader>>,
@@ -172,6 +175,7 @@ impl AppState {
             participant_import_limit: Arc::new(RateLimiter::new(
                 CORPORATE_PARTICIPANT_IMPORT_BUDGET,
             )),
+            patient_transaction_export: Arc::new(PatientTransactionExportLimits::standard()),
             trusted_proxies: Arc::new(TrustedProxies::none()),
             complaints: None,
             audit_log: None,
@@ -369,6 +373,17 @@ impl AppState {
         self
     }
 
+    /// Mengganti batas laju dan konkurensi ekspor laporan transaksi pasien (bawaan
+    /// [`PatientTransactionExportLimits::standard`]; test).
+    #[must_use]
+    pub fn with_patient_transaction_export_limits(
+        mut self,
+        limits: PatientTransactionExportLimits,
+    ) -> Self {
+        self.patient_transaction_export = Arc::new(limits);
+        self
+    }
+
     /// Mengganti batas laju dan waktu respons minimum pendaftaran perusahaan (test dan konfigurasi).
     #[must_use]
     pub fn with_registration_guard(mut self, guard: RegistrationGuard) -> Self {
@@ -509,6 +524,11 @@ impl AppState {
     /// Batas laju pratinjau dan konfirmasi impor peserta per akun HR (TD-589).
     pub(crate) fn participant_import_limit(&self) -> &RateLimiter<Uuid> {
         &self.participant_import_limit
+    }
+
+    /// Batas laju dan konkurensi ekspor laporan transaksi pasien (TD-1622).
+    pub(crate) fn patient_transaction_export(&self) -> &PatientTransactionExportLimits {
+        &self.patient_transaction_export
     }
 
     pub(crate) fn consent_text_limit(&self) -> &RateLimiter {

@@ -609,32 +609,195 @@ mod tests {
         serde_json::from_str(&text).expect("JSON realm admin")
     }
 
-    /// US-110 bagian Back Office: pencabutan `user_revoke` sesi admin juga wajib hidup selama sesi Keycloak realm
-    /// admin masih bisa diperbarui. Realm admin memuat peran bawaan `offline_access`, tetapi klien BFF Back Office tidak
-    /// boleh dapat meminta cakupan `offline_access` (tanpa token offline, umur sesi dibatasi `ssoSessionMaxLifespan`).
+    /// Pelanggaran syarat "pencabutan `user_revoke` hidup lebih lama dari sesi Keycloak mana pun di realm ini" (review
+    /// DBA US-110, TD-1964). Kosong = lulus. Syarat:
+    /// - `ssoSessionMaxLifespan` > 0 dan <= [`USER_REVOCATION_TTL`];
+    /// - bila `rememberMe` aktif, `ssoSessionMaxLifespanRememberMe` diset eksplisit > 0 dan <= [`USER_REVOCATION_TTL`];
+    /// - setiap klien yang dapat dipakai login (alur standar, implisit, atau direct grant yang diaktifkan eksplisit, dan
+    ///   tidak `enabled: false`) tidak dapat meminta cakupan `offline_access` (token offline tidak dibatasi umur sesi);
+    /// - klien bawaan yang menurut Keycloak dapat dipakai login tanpa diset (`account-console` alur standar, `admin-cli`
+    ///   direct grant) dimatikan eksplisit.
+    fn revocation_outlives_violations(realm: &serde_json::Value) -> Vec<String> {
+        let ttl = USER_REVOCATION_TTL.whole_seconds();
+        let mut v = Vec::new();
+        let within = |key: &str| realm[key].as_i64().is_some_and(|max| max > 0 && max <= ttl);
+        if !within("ssoSessionMaxLifespan") {
+            v.push("ssoSessionMaxLifespan".to_string());
+        }
+        if realm["rememberMe"].as_bool() == Some(true) && !within("ssoSessionMaxLifespanRememberMe")
+        {
+            v.push("ssoSessionMaxLifespanRememberMe".to_string());
+        }
+        let clients = realm["clients"].as_array().cloned().unwrap_or_default();
+        for c in &clients {
+            let id = c["clientId"].as_str().unwrap_or("?");
+            let enabled = c["enabled"].as_bool() != Some(false);
+            let login = [
+                "standardFlowEnabled",
+                "implicitFlowEnabled",
+                "directAccessGrantsEnabled",
+            ]
+            .iter()
+            .any(|k| c[*k].as_bool() == Some(true));
+            if !enabled || !login {
+                continue;
+            }
+            for key in ["defaultClientScopes", "optionalClientScopes"] {
+                let scopes = c[key].as_array().cloned().unwrap_or_default();
+                if scopes.iter().any(|s| s == "offline_access") {
+                    v.push(format!("{id} {key} offline_access"));
+                }
+            }
+        }
+        let builtin = |id: &str| clients.iter().find(|c| c["clientId"] == id);
+        if builtin("account-console").is_some_and(|c| c["enabled"].as_bool() != Some(false)) {
+            v.push("account-console enabled".to_string());
+        }
+        if builtin("admin-cli")
+            .is_some_and(|c| c["directAccessGrantsEnabled"].as_bool() != Some(false))
+        {
+            v.push("admin-cli directAccessGrantsEnabled".to_string());
+        }
+        v
+    }
+
+    // trace: US-110 AC2-AC3, review DBA US-110, TD-1964: syarat yang sama untuk realm pasien.
+    #[test]
+    fn user_revocation_outlives_every_pasien_session_per_client() {
+        assert_eq!(
+            revocation_outlives_violations(&pasien_realm()),
+            Vec::<String>::new()
+        );
+    }
+
+    /// US-110 bagian Back Office (TD-1964): pencabutan `user_revoke` sesi admin juga wajib hidup selama sesi Keycloak
+    /// realm admin masih bisa diperbarui. Realm admin memuat peran bawaan `offline_access`, tetapi tidak satu pun klien
+    /// login realm admin (BFF Back Office `rs-backoffice-bff` dan BFF portal rekanan `rs-portal-bff`, yang sesinya ikut
+    /// terdaftar di `GET users/{id}/sessions` akun admin) boleh dapat meminta cakupan `offline_access`, dan `rememberMe`
+    /// tidak boleh memperpanjang sesi melewati umur pencabutan.
     #[test]
     fn user_revocation_outlives_every_backoffice_session() {
         let realm = admin_realm();
-        let max = realm["ssoSessionMaxLifespan"]
-            .as_i64()
-            .expect("ssoSessionMaxLifespan");
-        assert!(max > 0);
-        assert!(
-            max <= USER_REVOCATION_TTL.whole_seconds(),
-            "ssoSessionMaxLifespan {max} > USER_REVOCATION_TTL"
-        );
+        assert_eq!(revocation_outlives_violations(&realm), Vec::<String>::new());
+        // Klien login realm admin yang dicakup pemeriksaan di atas (bila nama klien berubah, perbarui test ini).
         let clients = realm["clients"].as_array().expect("clients");
-        let bff = clients
-            .iter()
-            .find(|c| c["clientId"] == "rs-backoffice-bff")
-            .expect("klien rs-backoffice-bff");
-        for key in ["defaultClientScopes", "optionalClientScopes"] {
-            let scopes = bff[key].as_array().cloned().unwrap_or_default();
-            assert!(
-                !scopes.iter().any(|s| s == "offline_access"),
-                "rs-backoffice-bff {key} memuat offline_access"
-            );
+        for id in ["rs-backoffice-bff", "rs-portal-bff"] {
+            let c = clients
+                .iter()
+                .find(|c| c["clientId"] == id)
+                .unwrap_or_else(|| panic!("klien {id}"));
+            assert_eq!(c["standardFlowEnabled"], true, "{id}");
         }
+        assert_eq!(
+            revocation_ttl(RevocationReason::UserRevoke),
+            USER_REVOCATION_TTL
+        );
+    }
+
+    fn with(
+        mut realm: serde_json::Value,
+        edit: impl FnOnce(&mut serde_json::Value),
+    ) -> serde_json::Value {
+        edit(&mut realm);
+        realm
+    }
+
+    fn client_mut<'a>(realm: &'a mut serde_json::Value, id: &str) -> &'a mut serde_json::Value {
+        realm["clients"]
+            .as_array_mut()
+            .expect("clients")
+            .iter_mut()
+            .find(|c| c["clientId"] == id)
+            .unwrap_or_else(|| panic!("klien {id}"))
+    }
+
+    // trace: TD-1964 (NEGATIF): setiap cara sesi realm admin dapat hidup lebih lama dari pencabutan `user_revoke`
+    // tertangkap pemeriksaan (bukan hanya klien Back Office).
+    #[test]
+    fn revocation_outlives_check_rejects_longer_admin_sessions() {
+        let ttl = USER_REVOCATION_TTL.whole_seconds();
+        let base = admin_realm();
+        let cases: Vec<(&str, serde_json::Value)> = vec![
+            (
+                "ssoSessionMaxLifespan",
+                with(base.clone(), |r| {
+                    r["ssoSessionMaxLifespan"] = (ttl + 1).into()
+                }),
+            ),
+            (
+                "ssoSessionMaxLifespan",
+                with(base.clone(), |r| r["ssoSessionMaxLifespan"] = 0.into()),
+            ),
+            (
+                "ssoSessionMaxLifespan",
+                with(base.clone(), |r| {
+                    r.as_object_mut()
+                        .expect("realm")
+                        .remove("ssoSessionMaxLifespan");
+                }),
+            ),
+            (
+                "ssoSessionMaxLifespanRememberMe",
+                with(base.clone(), |r| r["rememberMe"] = true.into()),
+            ),
+            (
+                "ssoSessionMaxLifespanRememberMe",
+                with(base.clone(), |r| {
+                    r["rememberMe"] = true.into();
+                    r["ssoSessionMaxLifespanRememberMe"] = (ttl + 1).into();
+                }),
+            ),
+            (
+                "rs-portal-bff optionalClientScopes offline_access",
+                with(base.clone(), |r| {
+                    client_mut(r, "rs-portal-bff")["optionalClientScopes"] =
+                        serde_json::json!(["offline_access"]);
+                }),
+            ),
+            (
+                "rs-backoffice-bff defaultClientScopes offline_access",
+                with(base.clone(), |r| {
+                    client_mut(r, "rs-backoffice-bff")["defaultClientScopes"] =
+                        serde_json::json!(["basic", "offline_access"]);
+                }),
+            ),
+            (
+                "rs-backend-idp-worker optionalClientScopes offline_access",
+                with(base.clone(), |r| {
+                    let c = client_mut(r, "rs-backend-idp-worker");
+                    c["directAccessGrantsEnabled"] = true.into();
+                    c["optionalClientScopes"] = serde_json::json!(["offline_access"]);
+                }),
+            ),
+            (
+                "account-console enabled",
+                with(base.clone(), |r| {
+                    client_mut(r, "account-console")["enabled"] = true.into();
+                }),
+            ),
+            (
+                "admin-cli directAccessGrantsEnabled",
+                with(base.clone(), |r| {
+                    client_mut(r, "admin-cli")
+                        .as_object_mut()
+                        .expect("admin-cli")
+                        .remove("directAccessGrantsEnabled");
+                }),
+            ),
+        ];
+        for (expected, realm) in cases {
+            let v = revocation_outlives_violations(&realm);
+            assert!(v.iter().any(|x| x == expected), "{expected}: {v:?}");
+        }
+        // Klien layanan (tanpa alur login) dan klien yang dimatikan tidak dinilai.
+        let ok = with(base, |r| {
+            let c = client_mut(r, "rs-backend-event-reader");
+            c["optionalClientScopes"] = serde_json::json!(["offline_access"]);
+            let p = client_mut(r, "rs-portal-bff");
+            p["enabled"] = false.into();
+            p["optionalClientScopes"] = serde_json::json!(["offline_access"]);
+        });
+        assert_eq!(revocation_outlives_violations(&ok), Vec::<String>::new());
     }
 
     #[test]

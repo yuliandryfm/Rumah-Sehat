@@ -1293,6 +1293,8 @@ Catatan implementasi US-402 (migrasi `20261216200000`, modul `ordering`, usulan 
 
 *STD-R* dengan `patient_order_id`, ditambah kolom `order_kind text NOT NULL` (review DBA S05). `to_status` CHECK semua kode di §0.9 (pesanan). `reason_code` memuat kasus refund (`rf_xx`) atau pemicu (misalnya `pb_07_elapsed`, `amount_mismatch`). Keterangan "pasien tidak ada di lokasi" (US-503 AC3) dan alasan pembatalan tenaga kesehatan (US-307 AC4) memakai `reason_code` + `note_enc` (wadah `status_note` pesanan, atau `consultation_chat` untuk konsultasi). Sumber: §3.6, AB-36, E-09, US-1404 AC2.
 
+Index: `ix (reason_code, created_at)` untuk laporan transaksi pasien Keuangan (US-811 AC1 dan AC3: event `payment_captured` per rentang waktu, terbaru dulu; TD-1622, KEPUTUSAN-3520; review DBA 2026-12-27 LULUS).
+
 Constraint:
 - FK komposit `(patient_order_id, order_kind)` → `patient_order (id, order_kind)`, sehingga jenis pesanan di event selalu sama dengan pesanannya.
 - FK komposit `(order_kind, from_status, to_status)` → `order_status_transition (order_kind, from_status, to_status)`: hanya transisi PRD §3.6 yang dapat disimpan. Untuk `version = 1`, `from_status` `NULL` dan baris acuan awal memakai `from_status IS NULL`; perilaku FK komposit dengan kolom `NULL` (baris tidak diperiksa) diverifikasi di Tahap 5, dan transisi awal juga diperiksa pustaka transisi.

@@ -1,5 +1,6 @@
 "use client";
 
+import { gabungHalaman } from "@rs/api-client";
 import { Alert, Badge, Button, DataTable, EmptyState, Icon, type IconName, PageHeader, Skeleton } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -152,7 +153,8 @@ export function KehadiranPesanan({ csrfToken, id, klien, arahkan, simpan }: Keha
     setGalat(null);
     // Jumlah selalu dari respons terbaru (seluruh pesanan), bukan dihitung dari halaman yang sudah dimuat.
     setRekap(h.data);
-    setButir((b) => [...b, ...h.data.items]);
+    // Peserta yang dihapus di tengah penelusuran muncul lagi tanpa nama; yang lama dibuang (TD-2321).
+    setButir((b) => gabungHalaman(b, h.data.items, (p) => p.participant_id));
     setLanjut(h.data.has_more ? h.data.next_cursor : null);
   };
 

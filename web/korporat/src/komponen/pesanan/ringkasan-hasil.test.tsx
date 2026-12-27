@@ -222,6 +222,46 @@ describe("RingkasanHasilPesanan (US-1914)", () => {
     expect(screen.getByText(/Menampilkan/).textContent).toBe("Menampilkan 3 peserta");
   });
 
+  // trace: TD-2321 (kursor keyset: peserta yang dihapus di tengah penelusuran muncul lagi di bagian tidak lagi terdaftar)
+  test("negatif: peserta yang sudah tampil lalu muncul lagi tanpa nama di halaman berikutnya hanya tampil sekali", async () => {
+    const [andi, budi, citra] = daftar().items;
+    if (andi === undefined || budi === undefined || citra === undefined) throw new Error("data uji");
+    const ringkasanHasil = vi.fn((_: string, kursor?: string) =>
+      ok(
+        kursor === undefined
+          ? daftar({ items: [andi, budi], next_cursor: "k1", has_more: true })
+          : daftar({
+              items: [citra, { participant_id: P2, full_name: null, employee_number: null, conclusion: null, registered: false }],
+              next_cursor: null,
+              has_more: false,
+            }),
+      ),
+    );
+    const galatKonsol = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render(<RingkasanHasilPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(terjadwal), ringkasanHasil })} />, dalamMain);
+    expect(await screen.findByText("Budi Santoso")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Tampilkan lebih banyak" }));
+    const tabel = await screen.findByRole("table", { name: "Ringkasan hasil peserta" });
+    await waitFor(() => {
+      expect(within(tabel).getAllByText(TEKS_PESERTA_TIDAK_TERDAFTAR)).toHaveLength(1);
+    });
+    expect(screen.queryByText("Budi Santoso")).toBeNull();
+    // Sel pertama memuat ringkasan ponsel ("Nomor induk ...") setelah nama; yang dibandingkan hanya namanya.
+    const namaBaris = within(tabel)
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => r.querySelector("th, td")?.textContent.replace(/Nomor induk.*$/, ""));
+    expect(namaBaris).toEqual([
+      "Andi Wijaya",
+      "Citra Dewi",
+      TEKS_PESERTA_TIDAK_TERDAFTAR,
+    ]);
+    expect(screen.getByText(/Menampilkan/).textContent).toBe("Menampilkan 3 peserta");
+    // Tanpa peringatan kunci React ganda.
+    expect(galatKonsol.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+    galatKonsol.mockRestore();
+  });
+
   // trace: US-1914 (isolasi tenant: pesanan perusahaan lain = tidak ditemukan)
   // trace: KEPUTUSAN-3106, TD-1908 (peserta dihapus/dianonimkan: tanpa nama, nomor induk, dan tautan detail)
   test("negatif: peserta yang tidak lagi terdaftar tampil tanpa nama, nomor induk, atau tautan detail", async () => {
