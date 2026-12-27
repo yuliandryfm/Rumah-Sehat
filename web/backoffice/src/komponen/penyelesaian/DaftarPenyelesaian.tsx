@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Card, Icon } from "@rs/ui";
+import { Alert, Badge, Card, Icon, RingkasPonsel } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { formatRupiah } from "../../lib/katalog/model.ts";
@@ -8,7 +8,6 @@ import { formatWib } from "../../lib/keluhan/model.ts";
 import { buatKlienPenyelesaian, type Catatan, type Gagal, type Kasus, type KlienPenyelesaian } from "../../lib/penyelesaian/klien.ts";
 import { labelJenisKasus, labelPenilaian, labelPersetujuan, labelPihak } from "../../lib/penyelesaian/model.ts";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface DaftarPenyelesaianProps {
   readonly csrfToken: string;

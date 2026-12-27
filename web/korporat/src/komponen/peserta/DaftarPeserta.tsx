@@ -10,6 +10,7 @@ import {
   EmptyState,
   Icon,
   PageHeader,
+  RingkasPonsel,
   Select,
   Skeleton,
   TwoLineCell,
@@ -393,7 +394,7 @@ export function DaftarPeserta({ csrfToken, dihapus = false, jedaCari = JEDA_CARI
           />
         ) : null}
         {butir !== null && butir.length > 0 ? (
-          <DataTable framed={false} className="rs-tabel-ringkas kp-tabel-ringkas" caption={cari === "" ? "Peserta perusahaan Anda, urut nama" : "Hasil pencarian peserta, urut nama"}>
+          <DataTable framed={false} className="rs-tabel-ringkas" caption={cari === "" ? "Peserta perusahaan Anda, urut nama" : "Hasil pencarian peserta, urut nama"}>
             <thead>
               <tr>
                 <th scope="col">Nama</th>
@@ -435,26 +436,18 @@ export function DaftarPeserta({ csrfToken, dihapus = false, jedaCari = JEDA_CARI
                           }
                         />
                         {/* Ponsel (TD-1140, KEPUTUSAN-2220): kolom sekunder tampil berlabel di bawah nama; CSS menampilkan salah satunya. */}
-                        <dl className="rs-ringkas-ponsel">
-                          <div className="rs-ringkas-ponsel__penuh">
-                            <dt>Email</dt>
-                            <dd>
-                              <SelKontak nilai={p.email_masked} />
-                            </dd>
-                          </div>
-                          <div className="rs-ringkas-ponsel__penuh">
-                            <dt>Nomor HP</dt>
-                            <dd className="kp-angka">
-                              <SelKontak nilai={ada(p.phone_masked) ? tampilNomorTersamar(p.phone_masked) : null} />
-                            </dd>
-                          </div>
-                          <div className="rs-ringkas-ponsel__penuh">
-                            <dt>Grup</dt>
-                            <dd>
-                              <SelGrup groups={p.groups} />
-                            </dd>
-                          </div>
-                        </dl>
+                        <RingkasPonsel
+                          butir={[
+                            { label: "Email", nilai: <SelKontak nilai={p.email_masked} />, penuh: true },
+                            {
+                              label: "Nomor HP",
+                              nilai: <SelKontak nilai={ada(p.phone_masked) ? tampilNomorTersamar(p.phone_masked) : null} />,
+                              penuh: true,
+                              kelasNilai: "kp-angka",
+                            },
+                            { label: "Grup", nilai: <SelGrup groups={p.groups} />, penuh: true },
+                          ]}
+                        />
                       </span>
                     </div>
                   </td>

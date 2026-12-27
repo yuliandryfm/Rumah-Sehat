@@ -1,4 +1,4 @@
-//! SQL modul `payment` untuk salinan data pribadi pasien (US-1604 AC1, TD-1420, TD-2362).
+//! SQL modul `payment` untuk salinan data pribadi pasien (US-1604 AC1, TD-1420, TD-2362, TD-2361, TD-2561).
 
 use foundation::Uuid;
 use sqlx::PgPool;
@@ -59,6 +59,46 @@ pub(super) async fn unpaid_attempts_of_orders(
           WHERE a.patient_order_id = ANY($1::uuid[]) \
             AND NOT EXISTS (SELECT 1 FROM app.payment_receipt r WHERE r.payment_attempt_id = a.id) \
           ORDER BY a.created_at DESC, a.id DESC",
+        order_ids,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Dana diterima yang tidak mengonfirmasi pesanan (TD-2561) beserta refund atas dana itu bila ada.
+pub(super) struct ExportUnconfirmedReceiptRow {
+    pub(super) patient_order_id: Uuid,
+    pub(super) received_at: OffsetDateTime,
+    pub(super) amount_received_idr: i64,
+    pub(super) outcome: String,
+    pub(super) payment_method_code: String,
+    pub(super) order_price_lock_id: Uuid,
+    pub(super) refund_id: Option<Uuid>,
+    pub(super) refund_amount_idr: Option<i64>,
+    pub(super) refund_created_at: Option<OffsetDateTime>,
+    pub(super) refund_status: Option<String>,
+    pub(super) refund_updated_at: Option<OffsetDateTime>,
+}
+
+/// Penerimaan dana pesanan `order_ids` dengan hasil selain `captured` (pembayaran ganda, nominal tidak sesuai,
+/// terlambat), terbaru dulu, beserta refund atas penerimaan itu (paling banyak satu, `uq_refund_payment_receipt_id`).
+/// Tanpa referensi transaksi penyedia, notifikasi, atau kunci idempotensi (KEPUTUSAN-3441).
+pub(super) async fn unconfirmed_receipts_of_orders(
+    pool: &PgPool,
+    order_ids: &[Uuid],
+) -> Result<Vec<ExportUnconfirmedReceiptRow>, sqlx::Error> {
+    sqlx::query_as!(
+        ExportUnconfirmedReceiptRow,
+        r#"SELECT r.patient_order_id, r.received_at, r.amount_received_idr, r.outcome, a.payment_method_code,
+                  a.order_price_lock_id, f.id AS "refund_id?", f.amount_idr AS "refund_amount_idr?",
+                  f.created_at AS "refund_created_at?", fs.status AS "refund_status?",
+                  fs.updated_at AS "refund_updated_at?"
+             FROM app.payment_receipt r
+             JOIN app.payment_attempt a ON a.id = r.payment_attempt_id
+             LEFT JOIN app.refund f ON f.payment_receipt_id = r.id
+             LEFT JOIN app.refund_state fs ON fs.refund_id = f.id
+            WHERE r.patient_order_id = ANY($1::uuid[]) AND r.outcome <> 'captured'
+            ORDER BY r.received_at DESC, r.id DESC"#,
         order_ids,
     )
     .fetch_all(pool)

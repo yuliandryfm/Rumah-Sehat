@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Card } from "@rs/ui";
+import { Alert, Badge, Button, Card, RingkasPonsel } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { buatKlienPesananKorporat, type Gagal, type KlienPesananKorporat, type PesananKorporat } from "../../lib/pesanan-korporat/klien.ts";
@@ -18,7 +18,6 @@ import {
 } from "../../lib/pesanan-korporat/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface DaftarPesananKorporatProps {
   readonly csrfToken: string;

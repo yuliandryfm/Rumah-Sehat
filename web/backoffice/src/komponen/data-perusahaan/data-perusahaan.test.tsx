@@ -8,6 +8,7 @@ import { bisaDitetapkan, nibSah, ringkasField, type DaftarHr, type DetailPerubah
 import { ITEM_NAV, menuUntuk } from "../../lib/navigasi.ts";
 import { PanelDataPerusahaan } from "./PanelDataPerusahaan.tsx";
 import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
+import { pasangLayar } from "../fokus-panel-uji.ts";
 
 const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
 const PT = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c";
@@ -280,5 +281,30 @@ describe("klien", () => {
     await waitFor(() => {
       expect(h.ok && h.data.items.length).toBe(1);
     });
+  });
+});
+
+// trace: TD-2501 (panel detail di bawah tabel di ponsel: digulir ke layar dan fokus ke judul)
+describe("panel detail di ponsel", () => {
+  test("Buka di ponsel: panel Detail pengajuan digulir ke layar dan fokus pindah ke judulnya; desktop tidak", async () => {
+    const ponsel = pasangLayar({ ponsel: true });
+    try {
+      const panel = await bukaPanel(klienUji());
+      await waitFor(() => { expect(ponsel.gulir).toHaveBeenCalledTimes(1); });
+      expect(ponsel.gulir.mock.contexts[0]).toBe(panel);
+      expect(document.activeElement).toBe(within(panel).getByRole("heading", { level: 2 }));
+    } finally {
+      ponsel.pulihkan();
+    }
+    cleanup();
+    const desktop = pasangLayar({ ponsel: false });
+    try {
+      const panel = await bukaPanel(klienUji());
+      await within(panel).findByRole("heading", { level: 2 });
+      expect(desktop.gulir).not.toHaveBeenCalled();
+      expect(panel.contains(document.activeElement)).toBe(false);
+    } finally {
+      desktop.pulihkan();
+    }
   });
 });

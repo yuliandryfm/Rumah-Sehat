@@ -14,7 +14,10 @@
 //! notifikasi hanya milik akun pemohon (salinan anggota keluarga hanya pesanan anggota itu, tanpa notifikasi; TD-1420);
 //! riwayat status pesanan beserta keterangan yang dibuka, percobaan pembayaran tak dibayar, dan jenis pesanan tujuan
 //! notifikasi hanya milik pasien pemohon, keterangan tidak pernah ke log, wadah dimusnahkan = keterangan kosong,
-//! amplop dipindah = galat tanpa paket (TD-2361, TD-2460).
+//! amplop dipindah = galat tanpa paket (TD-2361, TD-2460); dana diterima yang tidak mengonfirmasi pesanan beserta
+//! refundnya hanya milik pasien pemohon, tanpa referensi penyedia (TD-2561); isi keluhan awal konsultasi dibuka hanya
+//! untuk subjek salinan, tidak pernah ke log, wadah dimusnahkan = isi kosong dengan penanda, amplop dirusak atau disegel
+//! kunci wadah lain = galat tanpa paket (TD-2360).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -1523,13 +1526,13 @@ async fn copy_carries_status_history_notes_unpaid_attempts_and_order_kinds_of_ow
         .iter()
         .map(|c| c["category"].as_str().unwrap())
         .collect();
-    for gone in ["order_status_history", "unpaid_payment_attempts"] {
+    for gone in [
+        "order_status_history",
+        "unpaid_payment_attempts",
+        "uncaptured_payment_receipts",
+    ] {
         assert!(!omitted.contains(&gone), "{gone}: {omitted:?}");
     }
-    assert!(
-        omitted.contains(&"uncaptured_payment_receipts"),
-        "{omitted:?}"
-    );
 
     // Negatif: tanpa isi keterangan yang dimusnahkan, keterangan/percobaan/pesanan pasien lain, atau referensi gateway.
     let text = doc.to_string();
@@ -1621,4 +1624,605 @@ async fn tampered_status_note_fails_the_copy_without_partial_file_or_logged_note
     );
     assert!(!logs.contains(NOTE), "{logs}");
     assert!(!logs.contains(&order.to_string()), "{logs}");
+}
+
+// ------------------------------------------------ dana yang tidak mengonfirmasi pesanan (TD-2561)
+
+/// Harga terkunci dan percobaan baru (tarif metode baru) untuk pesanan `order`, lalu penerimaan dana `received` dengan
+/// hasil `outcome` (bukan `captured`) dan, bila `refund` berisi status, refund RF-12/13/14 atas dana itu (riwayat dan
+/// proyeksi status). Mengembalikan kode metode (nama tampilannya [`method_name`]).
+async fn unconfirmed_receipt(
+    owner: &PgPool,
+    account_id: Uuid,
+    order: Uuid,
+    (price, rule): (Uuid, Uuid),
+    received: i64,
+    outcome: &str,
+    refund: Option<&str>,
+) -> String {
+    let (fee, lock, attempt, receipt) = (new_id(), new_id(), new_id(), new_id());
+    let code = format!("VA{}", random_code(6));
+    let mut offset = [0u8; 2];
+    crypto::fill_random(&mut offset).unwrap();
+    sqlx::query(
+        "INSERT INTO app.payment_method_fee (id, segment, method_code, display_name, fee_type, charged_to, \
+             effective_from) \
+         VALUES ($1, 'patient', $2, $4, 'none', 'patient', \
+                 TIMESTAMPTZ '2999-01-01 00:00:00+00' + make_interval(secs => $3))",
+    )
+    .bind(fee)
+    .bind(&code)
+    .bind(f64::from(u16::from_le_bytes(offset)))
+    .bind(method_name(&code))
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.order_price_lock (id, created_by, patient_order_id, partner_service_price_id, \
+             margin_rule_id, margin_type, margin_percent_bp, service_partner_total_idr, service_margin_total_idr, \
+             service_price_total_idr, shipping_fee_idr, payment_method_fee_id, payment_method_code, \
+             transaction_fee_idr, expected_mdr_idr, expected_partner_share_idr, total_idr) \
+         VALUES ($1, $2, $3, $4, $5, 'percent', 1000, 90000, 10000, 100000, 0, $6, $7, 0, NULL, 90000, 100000)",
+    )
+    .bind(lock)
+    .bind(account_id)
+    .bind(order)
+    .bind(price)
+    .bind(rule)
+    .bind(fee)
+    .bind(&code)
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.payment_attempt (id, created_by, patient_order_id, order_price_lock_id, idempotency_key, \
+             gateway_provider, gateway_order_ref, payment_method_code, amount_idr, due_minutes, expires_at) \
+         VALUES ($1, $2, $3, $4, $5, 'doku_simulation', \
+                 'PP-' || to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYMMDD') || '-' || $6, $7, 100000, 60, \
+                 now() + interval '1 hour')",
+    )
+    .bind(attempt)
+    .bind(account_id)
+    .bind(order)
+    .bind(lock)
+    .bind(new_id())
+    .bind(random_code(6))
+    .bind(&code)
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.payment_receipt (id, payment_attempt_id, patient_order_id, gateway_transaction_ref, \
+             amount_received_idr, received_at, outcome) VALUES ($1, $2, $3, $4, $5, now(), $6)",
+    )
+    .bind(receipt)
+    .bind(attempt)
+    .bind(order)
+    .bind(format!("TRX-SINTETIS-{code}"))
+    .bind(received)
+    .bind(outcome)
+    .execute(owner)
+    .await
+    .unwrap();
+    if let Some(status) = refund {
+        let (refund_id, case) = (
+            new_id(),
+            match outcome {
+                "duplicate" => "rf_12",
+                "late_unavailable" => "rf_13",
+                _ => "rf_14",
+            },
+        );
+        sqlx::query(
+            "INSERT INTO app.refund (id, patient_order_id, payment_receipt_id, payment_attempt_id, refund_case, \
+                 liability_group, amount_idr) VALUES ($1, $2, $3, $4, $5, 'platform_cause', $6)",
+        )
+        .bind(refund_id)
+        .bind(order)
+        .bind(receipt)
+        .bind(attempt)
+        .bind(case)
+        .bind(received)
+        .execute(owner)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.refund_status_event (id, refund_id, version, from_status, to_status, actor_type, \
+                 correlation_id) VALUES ($1, $2, 1, NULL, 'processing', 'system', $3)",
+        )
+        .bind(new_id())
+        .bind(refund_id)
+        .bind(new_id())
+        .execute(owner)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.refund_state (refund_id, status, version) VALUES ($1, 'processing', 1)",
+        )
+        .bind(refund_id)
+        .execute(owner)
+        .await
+        .unwrap();
+        if status != "processing" {
+            sqlx::query(
+                "INSERT INTO app.refund_status_event (id, refund_id, version, from_status, to_status, actor_type, \
+                     correlation_id) VALUES ($1, $2, 2, 'processing', $3, 'system', $4)",
+            )
+            .bind(new_id())
+            .bind(refund_id)
+            .bind(status)
+            .bind(new_id())
+            .execute(owner)
+            .await
+            .unwrap();
+            sqlx::query(
+                "UPDATE app.refund_state SET status = $2, version = 2 WHERE refund_id = $1",
+            )
+            .bind(refund_id)
+            .bind(status)
+            .execute(owner)
+            .await
+            .unwrap();
+        }
+    }
+    code
+}
+
+// trace: TD-2561 (dana yang diterima tetapi tidak mengonfirmasi pesanan masuk salinan US-1604 AC1: waktu, nominal, hasil,
+// metode, refund atas dana itu; KEPUTUSAN-3441 isi minimal tanpa referensi penyedia); KU-03 (dana pasien lain tidak
+// pernah ikut)
+#[tokio::test]
+async fn copy_lists_funds_that_did_not_confirm_the_order_with_their_refund_for_own_orders_only() {
+    let f = Fixture::new().await;
+    let owner = owner_pool().await;
+    let p = new_patient(&f.pool).await;
+    let other = new_patient(&f.pool).await;
+    let (partner, price, rule) = order_partner(&f.pool, &owner).await;
+
+    // Pasien: lab dibayar lalu dibayar lagi (pembayaran ganda, refund RF-12 berhasil); klinik dibayar dengan nominal
+    // berbeda (belum ada refund).
+    let (lab, lab_no) = open_order(
+        &f.pool,
+        p.account_id,
+        p.owner_care_recipient_id,
+        partner,
+        "lab_registration",
+    )
+    .await;
+    let paid_method = capture(&owner, p.account_id, lab, (price, rule), 100_000).await;
+    let duplicate_method = unconfirmed_receipt(
+        &owner,
+        p.account_id,
+        lab,
+        (price, rule),
+        100_000,
+        "duplicate",
+        Some("succeeded"),
+    )
+    .await;
+    let (clinic, clinic_no) = open_order(
+        &f.pool,
+        p.account_id,
+        p.owner_care_recipient_id,
+        partner,
+        "clinic_registration",
+    )
+    .await;
+    let mismatch_method = unconfirmed_receipt(
+        &owner,
+        p.account_id,
+        clinic,
+        (price, rule),
+        90_000,
+        "amount_mismatch",
+        None,
+    )
+    .await;
+    // Pasien lain: dana terlambat dengan refund RF-13 sendiri.
+    let (foreign, foreign_no) = open_order(
+        &f.pool,
+        other.account_id,
+        other.owner_care_recipient_id,
+        partner,
+        "clinic_registration",
+    )
+    .await;
+    let foreign_method = unconfirmed_receipt(
+        &owner,
+        other.account_id,
+        foreign,
+        (price, rule),
+        87_654,
+        "late_unavailable",
+        Some("processing"),
+    )
+    .await;
+
+    let doc = copy_of(&f, &p, "access_copy", p.owner_care_recipient_id).await;
+    let lab_doc = order_of(&doc, "clinic_lab_registrations", &lab_no);
+    // Pembayaran yang mengonfirmasi pesanan tetap satu; dana ganda dicantumkan terpisah beserta refundnya.
+    assert_eq!(lab_doc["payment"]["method_code"], paid_method.as_str());
+    let receipts = lab_doc["unconfirmed_payment_receipts"].as_array().unwrap();
+    assert_eq!(receipts.len(), 1, "{lab_doc}");
+    let r = &receipts[0];
+    assert_eq!(r["outcome"], "duplicate");
+    assert_eq!(r["amount_idr"], 100_000);
+    assert_eq!(r["method_code"], duplicate_method.as_str());
+    assert_eq!(r["method_name"], method_name(&duplicate_method).as_str());
+    assert!(r["received_at"].is_string());
+    assert_eq!(r["refund"]["status"], "succeeded");
+    assert_eq!(r["refund"]["amount_idr"], 100_000);
+    // Refund yang sama juga ada di daftar refund pesanan.
+    assert_eq!(lab_doc["refunds"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        lab_doc["refunds"][0]["created_at"],
+        r["refund"]["created_at"]
+    );
+    // Dana yang diterima bukan "percobaan tak dibayar".
+    assert_eq!(lab_doc["unpaid_payment_attempts"], json!([]));
+    let clinic_doc = order_of(&doc, "clinic_lab_registrations", &clinic_no);
+    assert!(clinic_doc["payment"].is_null());
+    assert_eq!(clinic_doc["unpaid_payment_attempts"], json!([]));
+    let r = &clinic_doc["unconfirmed_payment_receipts"][0];
+    assert_eq!(r["outcome"], "amount_mismatch");
+    assert_eq!(r["amount_idr"], 90_000);
+    assert_eq!(r["method_name"], method_name(&mismatch_method).as_str());
+    assert!(r["refund"].is_null());
+    assert_eq!(clinic_doc["refunds"], json!([]));
+    // Minimisasi: hanya isi minimal yang tercantum.
+    let mut keys: Vec<&str> = r.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "amount_idr",
+            "method_code",
+            "method_name",
+            "outcome",
+            "received_at",
+            "refund"
+        ]
+    );
+    let omitted: Vec<&str> = doc["omitted_categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["category"].as_str().unwrap())
+        .collect();
+    assert!(
+        !omitted.contains(&"uncaptured_payment_receipts"),
+        "{omitted:?}"
+    );
+
+    // Negatif: tanpa dana, metode, atau pesanan pasien lain; tanpa referensi transaksi penyedia atau kunci idempotensi.
+    let text = doc.to_string();
+    for forbidden in [
+        foreign_no.clone(),
+        foreign_method.clone(),
+        method_name(&foreign_method),
+        "late_unavailable".to_string(),
+        "TRX-SINTETIS".to_string(),
+        "PP-".to_string(),
+        "idempotency".to_string(),
+        "gateway".to_string(),
+    ] {
+        assert!(!text.contains(&forbidden), "{forbidden}: {text}");
+    }
+
+    // Salinan pasien lain hanya memuat dananya sendiri.
+    let doc = copy_of(&f, &other, "access_copy", other.owner_care_recipient_id).await;
+    let foreign_doc = order_of(&doc, "clinic_lab_registrations", &foreign_no);
+    let r = &foreign_doc["unconfirmed_payment_receipts"][0];
+    assert_eq!(r["outcome"], "late_unavailable");
+    assert_eq!(r["refund"]["status"], "processing");
+    let text = doc.to_string();
+    for forbidden in [
+        lab_no,
+        clinic_no,
+        duplicate_method,
+        mismatch_method,
+        "TRX-SINTETIS".to_string(),
+    ] {
+        assert!(!text.contains(&forbidden), "{forbidden}: {text}");
+    }
+}
+
+// --------------------------------------------------------------- keluhan awal konsultasi (TD-2360)
+
+/// Cara keluhan awal disegel.
+#[derive(Clone, Copy)]
+enum ComplaintSeal {
+    /// DEK chat sesi, AAD = sesi sendiri (benar).
+    Own,
+    /// DEK chat sesi, AAD = sesi lain (amplop dipindah/dirusak).
+    OtherSession,
+    /// DEK wadah chat sesi lain (kunci wadah lain), AAD benar.
+    ForeignKey,
+    /// Benar, tetapi DEK chat sudah dimusnahkan (crypto-shredding).
+    Shredded,
+}
+
+/// Sesi konsultasi untuk pesanan konsultasi `order` (tenaga kesehatan dan slot baru di rekanan `partner`) dengan keluhan
+/// awal opsional. Kedua DEK sesi dibuat keyring uji; DEK chat yang dimusnahkan disisipkan lewat role pemilik skema dalam
+/// keadaan akhir pekerja privasi.
+async fn session_with_complaint(
+    app: &PgPool,
+    owner: &PgPool,
+    order: Uuid,
+    partner: Uuid,
+    complaint: Option<(&str, ComplaintSeal)>,
+) {
+    let (account, hw, slot, session) = (new_id(), new_id(), new_id(), new_id());
+    sqlx::query(
+        "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, \
+                                  full_name) \
+         VALUES ($1, 'health_worker', 'nakes', $2, $3, 'active', now(), 'Nakes Salinan Sintetis')",
+    )
+    .bind(account)
+    .bind(format!("sub-nakes-salinan-{}", account.simple()))
+    .bind(format!("nakes-salinan-{}@contoh.invalid", account.simple()))
+    .execute(app)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.health_worker (id, account_id, partner_id, full_name, profession, verification_status, \
+                                        approved_at) \
+         VALUES ($1, $2, $3, 'Nakes Salinan Sintetis', 'doctor', 'approved', now())",
+    )
+    .bind(hw)
+    .bind(account)
+    .bind(partner)
+    .execute(app)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.consultation_slot (id, health_worker_id, consultation_mode, start_at, end_at) \
+         VALUES ($1, $2, 'chat', date_trunc('minute', now()) + interval '1 day', \
+                 date_trunc('minute', now()) + interval '1 day 30 minutes')",
+    )
+    .bind(slot)
+    .bind(hw)
+    .execute(app)
+    .await
+    .unwrap();
+    let keyring = test_keyring();
+    let (chat_row, chat) = keyring
+        .create_data_key(crypto::Container::new(
+            crypto::ContainerType::ConsultationChat,
+            session,
+        ))
+        .await
+        .unwrap();
+    let (_, foreign_chat) = keyring
+        .create_data_key(crypto::Container::new(
+            crypto::ContainerType::ConsultationChat,
+            new_id(),
+        ))
+        .await
+        .unwrap();
+    let (clinical_row, _) = keyring
+        .create_data_key(crypto::Container::new(
+            crypto::ContainerType::ConsultationClinical,
+            session,
+        ))
+        .await
+        .unwrap();
+    if matches!(complaint, Some((_, ComplaintSeal::Shredded))) {
+        sqlx::query(
+            "INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref, shredded_at, \
+                                       shred_reason) \
+             VALUES ($1, 'consultation_chat', $2, NULL, $3, now(), 'erasure_request')",
+        )
+        .bind(chat_row.id)
+        .bind(session)
+        .bind(&chat_row.kek_ref)
+        .execute(owner)
+        .await
+        .unwrap();
+    } else {
+        let mut conn = app.acquire().await.unwrap();
+        crypto::insert_data_key(&mut conn, &chat_row).await.unwrap();
+    }
+    {
+        let mut conn = app.acquire().await.unwrap();
+        crypto::insert_data_key(&mut conn, &clinical_row)
+            .await
+            .unwrap();
+    }
+    let sealed = complaint.map(|(text, seal)| {
+        let (key, aad) = match seal {
+            ComplaintSeal::Own | ComplaintSeal::Shredded => (&chat, session),
+            ComplaintSeal::OtherSession => (&chat, new_id()),
+            ComplaintSeal::ForeignKey => (&foreign_chat, session),
+        };
+        key.seal(
+            crypto::EncryptionContext::CONSULTATION_SESSION_CHIEF_COMPLAINT,
+            aad,
+            text.as_bytes(),
+        )
+        .unwrap()
+    });
+    sqlx::query(
+        "INSERT INTO app.consultation_session (id, created_by, patient_order_id, order_kind, health_worker_id, \
+             consultation_slot_id, consultation_mode, scheduled_start_at, scheduled_end_at, duration_minutes, \
+             chief_complaint_enc, chat_data_key_id, clinical_data_key_id) \
+         SELECT $1, o.created_by, o.id, 'consultation', $3, s.id, 'chat', s.start_at, s.end_at, 30, $4, $5, $6 \
+           FROM app.patient_order o, app.consultation_slot s WHERE o.id = $2 AND s.id = $7",
+    )
+    .bind(session)
+    .bind(order)
+    .bind(hw)
+    .bind(sealed)
+    .bind(chat_row.id)
+    .bind(clinical_row.id)
+    .bind(slot)
+    .execute(app)
+    .await
+    .unwrap();
+}
+
+// trace: TD-2360 (isi keluhan awal konsultasi masuk salinan US-1604 AC1, dibuka dengan DEK wadah `consultation_chat`
+// sesi hanya untuk subjek salinan); KU-03 / TC-US-1604-2 (keluhan pasien lain dan, di salinan anggota keluarga, keluhan
+// pemilik akun tidak pernah ikut); isi keluhan tidak pernah ke log; wadah dimusnahkan = penanda tetap, isi kosong
+#[tokio::test(flavor = "current_thread")]
+async fn copy_carries_the_subjects_own_chief_complaints_only_and_never_logs_them() {
+    let f = Fixture::new().await;
+    let owner = owner_pool().await;
+    let p = new_patient(&f.pool).await;
+    let family = new_family_member(&f.pool, p.account_id).await;
+    let other = new_patient(&f.pool).await;
+    let (partner, _, _) = order_partner(&f.pool, &owner).await;
+    const MINE: &str = "Keluhan sintetis pusing sejak dua hari";
+    const MEMBER: &str = "Keluhan sintetis anak demam ringan";
+    const SHREDDED: &str = "Keluhan sintetis yang dimusnahkan";
+    const FOREIGN: &str = "Keluhan sintetis pasien lain";
+
+    let mut orders = Vec::new();
+    for (recipient, complaint) in [
+        (p.owner_care_recipient_id, Some((MINE, ComplaintSeal::Own))),
+        (family, Some((MEMBER, ComplaintSeal::Own))),
+        (
+            p.owner_care_recipient_id,
+            Some((SHREDDED, ComplaintSeal::Shredded)),
+        ),
+        (p.owner_care_recipient_id, None),
+    ] {
+        let (order, number) =
+            open_order(&f.pool, p.account_id, recipient, partner, "consultation").await;
+        session_with_complaint(&f.pool, &owner, order, partner, complaint).await;
+        orders.push(number);
+    }
+    let (foreign, foreign_no) = open_order(
+        &f.pool,
+        other.account_id,
+        other.owner_care_recipient_id,
+        partner,
+        "consultation",
+    )
+    .await;
+    session_with_complaint(
+        &f.pool,
+        &owner,
+        foreign,
+        partner,
+        Some((FOREIGN, ComplaintSeal::Own)),
+    )
+    .await;
+
+    let (app_log, sec_log, guard) = capture_logs();
+    let doc = copy_of(&f, &p, "access_copy", p.owner_care_recipient_id).await;
+    let member_doc = copy_of(&f, &p, "portability", family).await;
+    drop(guard);
+
+    let mine = order_of(&doc, "consultation_bookings", &orders[0]);
+    assert_eq!(mine["has_chief_complaint"], true);
+    assert_eq!(mine["chief_complaint"], MINE);
+    // Pemilik akun adalah pemesan pesanan anggota keluarga (cakupan pesanan salinan pemilik akun, KEPUTUSAN-3442).
+    let member = order_of(&doc, "consultation_bookings", &orders[1]);
+    assert_eq!(member["chief_complaint"], MEMBER);
+    let shredded = order_of(&doc, "consultation_bookings", &orders[2]);
+    assert_eq!(shredded["has_chief_complaint"], true);
+    assert!(shredded["chief_complaint"].is_null(), "{shredded}");
+    let none = order_of(&doc, "consultation_bookings", &orders[3]);
+    assert_eq!(none["has_chief_complaint"], false);
+    assert!(none["chief_complaint"].is_null());
+    let omitted: Vec<&str> = doc["omitted_categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["category"].as_str().unwrap())
+        .collect();
+    assert!(
+        !omitted.contains(&"consultation_chief_complaint"),
+        "{omitted:?}"
+    );
+    let text = doc.to_string();
+    for forbidden in [SHREDDED, FOREIGN, foreign_no.as_str()] {
+        assert!(!text.contains(forbidden), "{forbidden}: {text}");
+    }
+
+    // Salinan anggota keluarga: hanya keluhan untuk anggota itu.
+    assert_eq!(
+        order_numbers(&member_doc, "consultation_bookings"),
+        vec![orders[1].clone()]
+    );
+    assert_eq!(
+        member_doc["consultation_bookings"][0]["chief_complaint"],
+        MEMBER
+    );
+    let text = member_doc.to_string();
+    for forbidden in [MINE, FOREIGN] {
+        assert!(!text.contains(forbidden), "{forbidden}: {text}");
+    }
+
+    // Isi keluhan tidak pernah ke application log atau security log.
+    let logs = format!("{}\n{}", app_log.text(), sec_log.text());
+    for secret in [MINE, MEMBER, SHREDDED, FOREIGN] {
+        assert!(!logs.contains(secret), "{secret}: {logs}");
+    }
+
+    // Salinan pasien lain hanya memuat keluhannya sendiri.
+    let doc = copy_of(&f, &other, "access_copy", other.owner_care_recipient_id).await;
+    assert_eq!(
+        order_of(&doc, "consultation_bookings", &foreign_no)["chief_complaint"],
+        FOREIGN
+    );
+    let text = doc.to_string();
+    for forbidden in [MINE, MEMBER] {
+        assert!(!text.contains(forbidden), "{forbidden}: {text}");
+    }
+}
+
+// trace: TD-2360 negatif (keluhan yang amplopnya dipindah dari sesi lain atau disegel DEK wadah sesi lain tidak dapat dibuka:
+// galat internal 9001 tanpa salinan sebagian dan tanpa paket; isi keluhan tidak pernah ke respons atau log)
+#[tokio::test(flavor = "current_thread")]
+async fn tampered_chief_complaint_fails_the_copy_without_partial_file_or_logged_text() {
+    let f = Fixture::new().await;
+    let owner = owner_pool().await;
+    let (partner, _, _) = order_partner(&f.pool, &owner).await;
+    for (seal, text) in [
+        (
+            ComplaintSeal::OtherSession,
+            "Keluhan sintetis yang dipindah",
+        ),
+        (
+            ComplaintSeal::ForeignKey,
+            "Keluhan sintetis kunci wadah lain",
+        ),
+    ] {
+        let p = new_patient(&f.pool).await;
+        let (order, _) = open_order(
+            &f.pool,
+            p.account_id,
+            p.owner_care_recipient_id,
+            partner,
+            "consultation",
+        )
+        .await;
+        session_with_complaint(&f.pool, &owner, order, partner, Some((text, seal))).await;
+        let id = f.submit(&p, "access_copy", p.owner_care_recipient_id).await;
+        f.complete(id, f.t0).await;
+
+        let (app_log, sec_log, guard) = capture_logs();
+        let r = f
+            .post(
+                &download_path(id),
+                &f.fresh(&p),
+                &json!({ "format": "machine_readable" }),
+            )
+            .await;
+        drop(guard);
+        assert_eq!(r.status, 500, "{text}: {}", r.body);
+        assert_eq!(rc(&r), "9001", "{}", r.body);
+        assert!(!r.body.contains(text), "{}", r.body);
+        // Tidak ada paket atau berkas sebagian.
+        assert!(f.packages(id).await.is_empty(), "{text}");
+        let logs = format!("{}\n{}", app_log.text(), sec_log.text());
+        assert!(
+            logs.contains("patient_data_export_chief_complaint_unreadable"),
+            "{logs}"
+        );
+        assert!(!logs.contains(text), "{logs}");
+        assert!(!logs.contains(&order.to_string()), "{logs}");
+    }
 }

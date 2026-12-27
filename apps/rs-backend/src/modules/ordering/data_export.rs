@@ -7,10 +7,15 @@
 //!   tersimpan, bukan tampilan riwayat yang menyembunyikan pesanan tak dibayar, KEPUTUSAN-2810).
 //! - Isi minimal (KEPUTUSAN-3440): nomor dan jenis pesanan, penerima layanan, rekanan (nama tampilan), status terakhir,
 //!   jadwal, nama layanan, harga saat memesan; konsultasi juga mode, durasi, nama dan profesi tenaga kesehatan (yang
-//!   melayani, sudah tampil di riwayat pasien), dan penanda ada/tidaknya keluhan awal. Tidak ikut: kode check-in (kode
-//!   pakai di lokasi rekanan, setara kredensial), ID eksternal dan referensi rekanan, harga rekanan dan margin
-//!   (AB-13), dan isi keluhan awal yang terenkripsi (belum ada jalur baca pasien, KEPUTUSAN-2290; dinyatakan di
-//!   `omitted_categories` salinan).
+//!   melayani, sudah tampil di riwayat pasien), penanda ada/tidaknya keluhan awal, dan isi keluhan awal (TD-2360). Tidak
+//!   ikut: kode check-in (kode pakai di lokasi rekanan, setara kredensial), ID eksternal dan referensi rekanan, harga
+//!   rekanan dan margin (AB-13).
+//! - Isi keluhan awal (TD-2360) dibuka modul `consultation` lewat
+//!   [`consultation::chief_complaints_for_data_subject`] hanya untuk pesanan yang sudah disaring di sini (pesanan
+//!   pasien pemohon, atau anggota keluarga subjek salinan): DEK wadah `consultation_chat` sesi itu, AAD = ID sesi.
+//!   Wadah dimusnahkan = `has_chief_complaint` tetap `true`, isi kosong; wadah atau amplop tidak cocok = galat internal
+//!   tanpa salinan sebagian; keyring belum terpasang sementara ada keluhan = [`OrderingError::Unavailable`]. Isinya
+//!   tidak pernah ke log, audit, atau galat.
 //! - Riwayat status setiap pesanan (TD-2361): versi, status asal dan tujuan, kode alasan, jenis pelaku (tanpa ID akun
 //!   atau rekanan pelaku), waktu, dan keterangan teks bebas `note_enc` yang dibuka dengan DEK wadah `status_note`
 //!   pesanan itu (AAD = ID baris event, [`EncryptionContext::ORDER_STATUS_EVENT_NOTE`]). Keterangan hanya dibuka untuk
@@ -49,7 +54,7 @@ pub struct ExportedRegistration {
 }
 
 /// Detail sesi konsultasi di salinan.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ExportedConsultation {
     /// `chat` | `video`.
     pub consultation_mode: String,
@@ -63,8 +68,10 @@ pub struct ExportedConsultation {
     pub health_worker_name: Option<String>,
     /// Kode profesi tenaga kesehatan; `None` bila tidak dikenal.
     pub health_worker_profession: Option<&'static str>,
-    /// Pasien menulis keluhan awal (isinya tidak ikut).
+    /// Pasien menulis keluhan awal (walau isinya sudah dimusnahkan).
     pub has_chief_complaint: bool,
+    /// Isi keluhan awal (TD-2360); `None` bila tidak diisi atau wadahnya sudah dimusnahkan. Tidak pernah ke log.
+    pub chief_complaint: Option<Sensitive<String>>,
 }
 
 /// Satu baris riwayat status pesanan di salinan (TD-2361). `Debug` tidak pernah memuat isi keterangan.
@@ -176,6 +183,7 @@ pub async fn orders_for_data_export(
                 .collect();
         (sessions, labels)
     };
+    let mut complaints = chief_complaints(pool, keyring, &sessions).await?;
     let order_ids: Vec<Uuid> = rows.iter().map(|r| r.order_id).collect();
     let mut history = status_history(pool, keyring, patient_id, &order_ids).await?;
     let partner_ids = sorted_unique(rows.iter().map(|r| r.partner_id).collect());
@@ -214,6 +222,10 @@ pub async fn orders_for_data_export(
                     health_worker_name: label.map(|l| l.full_name.clone()),
                     health_worker_profession: label.and_then(|l| l.profession).map(|p| p.as_str()),
                     has_chief_complaint: s.has_chief_complaint,
+                    chief_complaint: match complaints.remove(&r.order_id) {
+                        Some(consultation::SubjectChiefComplaint::Text(t)) => Some(t),
+                        Some(consultation::SubjectChiefComplaint::Destroyed) | None => None,
+                    },
                 }
             });
             ExportedOrder {
@@ -233,6 +245,43 @@ pub async fn orders_for_data_export(
             }
         })
         .collect())
+}
+
+/// Isi keluhan awal sesi yang menyimpannya, per pesanan (TD-2360). `sessions` hanya memuat sesi pesanan yang sudah
+/// disaring milik pasien pemohon. Tanpa keluhan = tanpa keyring dan tanpa panggilan ke OpenBao.
+async fn chief_complaints(
+    pool: &PgPool,
+    keyring: Option<&dyn DataKeyring>,
+    sessions: &HashMap<Uuid, consultation::Session>,
+) -> Result<HashMap<Uuid, consultation::SubjectChiefComplaint>, OrderingError> {
+    let with_complaint = sorted_unique(
+        sessions
+            .values()
+            .filter(|s| s.has_chief_complaint)
+            .map(|s| s.order_id)
+            .collect(),
+    );
+    if with_complaint.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let Some(keyring) = keyring else {
+        tracing::error!("patient_data_export_chief_complaint_keyring_missing");
+        return Err(OrderingError::Unavailable);
+    };
+    let out = consultation::chief_complaints_for_data_subject(pool, keyring, &with_complaint)
+        .await
+        .map_err(|e| match e {
+            consultation::ConsultationError::Database => OrderingError::Unavailable,
+            consultation::ConsultationError::Internal(_) => {
+                OrderingError::Internal("chief_complaint")
+            }
+        })?;
+    // Sesi yang menandai keluhan tetapi tidak ada di hasil = data tidak konsisten; tidak disalin sebagian.
+    if with_complaint.iter().any(|id| !out.contains_key(id)) {
+        tracing::error!("patient_data_export_chief_complaint_missing");
+        return Err(OrderingError::Internal("chief_complaint"));
+    }
+    Ok(out)
 }
 
 /// Riwayat status pesanan `order_ids` milik pasien `patient_id` per pesanan, versi naik, dengan keterangan dibuka.

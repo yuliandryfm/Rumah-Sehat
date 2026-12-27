@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Card, Icon } from "@rs/ui";
+import { Alert, Badge, Button, Card, Icon, RingkasPonsel } from "@rs/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -8,7 +8,6 @@ import { buatKlienRekonsiliasi, type Gagal, type KlienRekonsiliasi, type Putaran
 import { labelPemicu, labelPenyedia, ringkasTingkat, ruteRekonsiliasi } from "../../lib/rekonsiliasi/model.ts";
 import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { BatasRekonsiliasi } from "./BatasRekonsiliasi.tsx";
 
 export interface DaftarRekonsiliasiProps {
@@ -99,7 +98,7 @@ export function DaftarRekonsiliasi({ csrfToken, klien, buka }: DaftarRekonsilias
         </Card>
       ) : item === null ? null : (
         <div className="bo-tabel-bungkus">
-          <table className="bo-tabel rs-tabel-ringkas">
+          <table className="bo-tabel rs-tabel-ringkas rs-tabel-ringkas--aksi-bawah bo-tabel--lihat-kanan">
             <caption className="bo-sr">Putaran rekonsiliasi pembayaran korporat, terbaru di atas</caption>
             <thead>
               <tr>
@@ -160,14 +159,14 @@ export function DaftarRekonsiliasi({ csrfToken, klien, buka }: DaftarRekonsilias
                     </td>
                     <td className="bo-kanan bo-angka rs-kol-lebar">{p.checked_attempt_count}</td>
                     <td className="bo-kanan bo-angka rs-kol-lebar">{p.checked_capture_count}</td>
-                    <td>
+                    <td className="rs-sel-status">
                       <Badge tone={t.tone} className="rs-badge--utuh">
                         {t.label}
                       </Badge>
                       {p.truncated ? <span className="bo-sub">Sebagian; sisanya putaran berikutnya</span> : null}
                     </td>
                     <td className="rs-kol-lebar">{formatWib(p.finished_at)}</td>
-                    <td className="bo-kanan">
+                    <td className="bo-kanan rs-sel-aksi">
                       <Link
                         className="bo-tautan-baris"
                         href={ruteRekonsiliasi(p.reconciliation_run_id)}

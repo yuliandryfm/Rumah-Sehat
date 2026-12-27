@@ -1,7 +1,7 @@
 "use client";
 
 import { RC } from "@rs/api-client";
-import { Alert, Button, Card, Checkbox, Icon, TextField } from "@rs/ui";
+import { Alert, Button, Card, Checkbox, Icon, TextField, RingkasPonsel } from "@rs/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -10,7 +10,6 @@ import { buatKlienMutasi, type DetailMutasi, type Gagal, type InvoiceTerbuka, ty
 import { nilaiBaris, pengirimCocok, uraiRupiah, type HasilBaris } from "../../lib/mutasi/model.ts";
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface FormAlokasiProps {
   readonly csrfToken: string;

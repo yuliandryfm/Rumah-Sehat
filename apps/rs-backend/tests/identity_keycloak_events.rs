@@ -20,6 +20,7 @@
 
 mod audit_support;
 mod common;
+mod idp_cursor_support;
 mod valkey_support;
 
 use authn::Realm;
@@ -418,21 +419,21 @@ struct Env {
     addr: SocketAddr,
     /// Penanda jam DB saat `env()` (KEPUTUSAN-3300, TD-2221): outbox dibaca hanya `created_at >= since`.
     since: String,
+    /// Kunci posisi baca test (TD-2300), dilepas saat `Env` dibuang.
+    _cursor: idp_cursor_support::CursorGuard,
 }
 
-/// Mengosongkan posisi baca dan tanda terima (milik pengambil event; dijalankan serial). `audit_outbox` tidak
-/// dihapus: tabel itu dipakai bersama suite lain di DB efemeral, jadi pembacaan dibatasi penanda `since`.
+/// Realm yang posisi baca dan tanda terimanya dipakai suite ini (semua realm pengambil).
+const SUITE_REALMS: &[&str] = &["pasien", "admin", "nakes", "korporat"];
+
+/// Mengosongkan posisi baca dan tanda terima realm suite ini sambil memegang kunci posisi baca test (TD-2300; kunci
+/// dipegang `Env` sampai test selesai, sehingga suite lain di binary paralel menunggu). `audit_outbox` tidak dihapus:
+/// tabel itu dipakai bersama suite lain di DB efemeral, jadi pembacaan dibatasi penanda `since`.
 async fn env() -> Env {
+    let cursor = idp_cursor_support::hold(url("RS_TEST_DB_APP_URL").expose()).await;
     let app = pool("RS_TEST_DB_APP_URL").await;
     let relay = pool("RS_TEST_DB_RELAY_URL").await;
-    sqlx::query!("DELETE FROM app.idp_event_cursor")
-        .execute(&app)
-        .await
-        .unwrap();
-    sqlx::query!("DELETE FROM app.idp_event_receipt")
-        .execute(&app)
-        .await
-        .unwrap();
+    idp_cursor_support::clear_realms(&app, SUITE_REALMS).await;
     let since: String = sqlx::query_scalar("SELECT now()::text")
         .fetch_one(&relay)
         .await
@@ -444,6 +445,7 @@ async fn env() -> Env {
         kc,
         addr,
         since,
+        _cursor: cursor,
     }
 }
 

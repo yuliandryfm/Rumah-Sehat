@@ -74,12 +74,15 @@ pub async fn patient_order_paid_totals(
 ) -> Result<std::collections::HashMap<foundation::Uuid, i64>, PaymentError> {
     super::patient_payment_receipt::paid_totals(pool, order_ids).await
 }
-/// Pembayaran, refund, dan percobaan tak dibayar pesanan pasien untuk salinan data pribadi (US-1604 AC1, TD-1420,
-/// TD-2361).
-pub use super::patient_payment_export::{CapturedPayment, OrderPaymentRecord, UnpaidAttempt};
+/// Pembayaran, refund, percobaan tak dibayar, dan dana yang tidak mengonfirmasi pesanan pasien untuk salinan data
+/// pribadi (US-1604 AC1, TD-1420, TD-2361, TD-2561).
+pub use super::patient_payment_export::{
+    CapturedPayment, OrderPaymentRecord, UnconfirmedReceipt, UnpaidAttempt,
+};
 
-/// Pembayaran yang diterima, refund, dan percobaan pembayaran tanpa dana masuk per pesanan di antara `order_ids` untuk
-/// salinan data pribadi pasien (US-1604 AC1, TD-1420, TD-2361). Pesanan tanpa ketiganya tidak ada di hasil. Tanpa pemeriksaan kepemilikan:
+/// Pembayaran yang diterima, refund, percobaan pembayaran tanpa dana masuk, dan dana diterima yang tidak mengonfirmasi
+/// pesanan per pesanan di antara `order_ids` untuk salinan data pribadi pasien (US-1604 AC1, TD-1420, TD-2361,
+/// TD-2561). Pesanan tanpa semuanya tidak ada di hasil. Tanpa pemeriksaan kepemilikan:
 /// pemanggil (modul `privacy`) hanya mengirim ID pesanan pasien pemohon dari `ordering::api::orders_for_data_export`.
 /// Tidak menulis apa pun; galat apa pun = [`PaymentError::Database`].
 pub async fn patient_order_payments_for_data_export(

@@ -3,16 +3,20 @@
 //!
 //! Keluhan awal (`chief_complaint_enc`) disegel dengan DEK wadah `consultation_chat` sesi dan konteks kolomnya
 //! ([`EncryptionContext::CONSULTATION_SESSION_CHIEF_COMPLAINT`]); teksnya tidak pernah ke log, audit, outbox, atau galat
-//! (ADR-038 butir 5, KEPUTUSAN-2292). Tidak ada jalur baca keluhan untuk tampilan di paket ini: respons hanya memuat
+//! (ADR-038 butir 5, KEPUTUSAN-2292). Tidak ada jalur baca keluhan untuk tampilan: respons hanya memuat
 //! `has_chief_complaint`; [`chief_complaint_matches`] hanya dipakai pembanding kiriman ulang idempoten (KEPUTUSAN-2290).
+//! Satu-satunya jalur buka isi untuk dikeluarkan adalah [`chief_complaints_for_data_subject`]: salinan data pribadi
+//! subjek data (US-1604, TD-2360), dengan pemeriksaan wadah DEK `consultation_chat` sesi yang tidak dapat dilewati.
 
 use super::repo::{self, NewSessionRow};
 use crypto::{
-    Container, ContainerType, DataKey, DataKeyring, EncryptionContext, data_key_retention_state,
-    insert_retention_anchor, load_data_key, unanchored_data_keys,
+    Container, ContainerType, CryptoError, DataKey, DataKeyRecord, DataKeyring, EncryptionContext,
+    data_key_retention_state, insert_retention_anchor, load_data_key, load_data_keys,
+    unanchored_data_keys,
 };
-use foundation::Uuid;
+use foundation::{Sensitive, Uuid};
 use sqlx::{PgConnection, PgPool};
+use std::collections::HashMap;
 use std::fmt;
 use time::OffsetDateTime;
 
@@ -296,6 +300,97 @@ pub async fn chief_complaint_matches(
     } else {
         ComplaintComparison::Different
     })
+}
+
+/// Isi keluhan awal satu sesi di salinan data pribadi subjek (TD-2360). `Debug` tidak pernah memuat isinya.
+#[derive(Debug, Clone)]
+pub enum SubjectChiefComplaint {
+    /// Isi yang sudah dibuka.
+    Text(Sensitive<String>),
+    /// DEK wadah `consultation_chat` sesi sudah dimusnahkan (retensi atau permintaan hapus): isinya tidak lagi ada.
+    Destroyed,
+}
+
+/// Membuka keluhan awal sesi pesanan `order_ids` untuk salinan data pribadi subjek data (US-1604 AC1, TD-2360). Hanya
+/// boleh dipanggil dengan pesanan yang kepemilikannya sudah diperiksa pemanggil (pesanan pasien pemohon, atau pesanan
+/// anggota keluarga subjek salinan); hasil hanya untuk pesanan yang sesinya menyimpan keluhan. Tanpa transaksi terbuka
+/// saat keyring dipanggil (KEPUTUSAN-125); tanpa audit (pemanggil mencatat E-12 unduhan salinan).
+///
+/// Setiap DEK dibuka dengan wadah yang diharapkan = `consultation_chat` sesi itu (`container_id` = ID sesi), lalu
+/// diperiksa ulang sebelum membuka amplop; AAD amplop = ID sesi dan konteks kolom keluhan. Wadah dimusnahkan =
+/// [`SubjectChiefComplaint::Destroyed`]. Wadah tidak cocok, amplop dirusak atau dipindah, atau teks bukan UTF-8 =
+/// [`ConsultationError::Internal`] (salinan gagal seluruhnya, tidak sebagian). OpenBao atau database tidak tersedia =
+/// [`ConsultationError::Database`]. Isi keluhan tidak pernah ke log atau galat.
+pub async fn chief_complaints_for_data_subject(
+    pool: &PgPool,
+    keyring: &dyn DataKeyring,
+    order_ids: &[Uuid],
+) -> Result<HashMap<Uuid, SubjectChiefComplaint>, ConsultationError> {
+    let mut out = HashMap::new();
+    if order_ids.is_empty() {
+        return Ok(out);
+    }
+    let (rows, mut records) = {
+        let mut conn = pool.acquire().await.map_err(db)?;
+        let rows = repo::chief_complaints_of_orders(&mut conn, order_ids)
+            .await
+            .map_err(db)?;
+        let key_ids: Vec<Uuid> = rows.iter().map(|r| r.chat_data_key_id).collect();
+        let records: HashMap<Uuid, DataKeyRecord> = load_data_keys(&mut conn, &key_ids)
+            .await
+            .map_err(complaint_error)?
+            .into_iter()
+            .map(|k| (k.id, k))
+            .collect();
+        (rows, records)
+    };
+    for r in rows {
+        // Lapis DB menjamin DEK ada (FK komposit); tidak ada = data tidak konsisten.
+        let record = records
+            .remove(&r.chat_data_key_id)
+            .ok_or_else(|| complaint_error(CryptoError::ContainerMismatch))?;
+        let expected = session_container(ContainerType::ConsultationChat, r.id);
+        let key = match keyring.open_data_key(&record, expected).await {
+            Ok(key) => key,
+            Err(CryptoError::KeyShredded) => {
+                out.insert(r.patient_order_id, SubjectChiefComplaint::Destroyed);
+                continue;
+            }
+            Err(e) => return Err(complaint_error(e)),
+        };
+        // Lapis kedua: DEK yang dibuka harus wadah chat sesi ini (pemeriksaan wadah tidak bergantung pada keyring saja).
+        if key.container() != expected {
+            return Err(complaint_error(CryptoError::ContainerMismatch));
+        }
+        let plain = key
+            .open(
+                EncryptionContext::CONSULTATION_SESSION_CHIEF_COMPLAINT,
+                r.id,
+                &r.chief_complaint_enc,
+            )
+            .map_err(complaint_error)?;
+        let text = String::from_utf8(plain.expose().to_vec())
+            .map_err(|_| complaint_error(CryptoError::DecryptionFailed))?;
+        out.insert(
+            r.patient_order_id,
+            SubjectChiefComplaint::Text(Sensitive::new(text)),
+        );
+    }
+    Ok(out)
+}
+
+/// Galat membuka keluhan untuk salinan: OpenBao atau database tidak tersedia = [`ConsultationError::Database`]; selain
+/// itu galat internal. Hanya nama kejadian ke log, tanpa ID, amplop, atau isi.
+fn complaint_error(e: CryptoError) -> ConsultationError {
+    match e {
+        CryptoError::KmsUnavailable | CryptoError::KmsTimeout | CryptoError::Store => {
+            ConsultationError::Database
+        }
+        _ => {
+            tracing::error!("patient_data_export_chief_complaint_unreadable");
+            ConsultationError::Internal("chief_complaint_unreadable")
+        }
+    }
 }
 
 /// Menulis acuan retensi `consultation_unpaid` untuk KEDUA DEK sesi (pesanan yang tidak pernah dibayar dan tidak dapat

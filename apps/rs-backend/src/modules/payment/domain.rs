@@ -144,6 +144,17 @@ impl ReceiptOutcome {
             Self::LateUnavailable => "late_unavailable",
         }
     }
+
+    /// Mengurai kode database; kode tidak dikenal = `None` (diperlakukan galat data, bukan hasil baru).
+    pub fn parse(code: &str) -> Option<Self> {
+        match code {
+            "captured" => Some(Self::Captured),
+            "duplicate" => Some(Self::Duplicate),
+            "amount_mismatch" => Some(Self::AmountMismatch),
+            "late_unavailable" => Some(Self::LateUnavailable),
+            _ => None,
+        }
+    }
 }
 
 /// Nominal penerimaan yang tidak sah (penerimaan selalu `> 0`, DD A12.5 CHECK).
@@ -192,6 +203,22 @@ mod tests {
     fn unknown_status_code_is_not_parsed() {
         for code in ["", "PENDING", "paid", "refunded", "succeeded "] {
             assert_eq!(AttemptStatus::parse(code), None, "{code:?}");
+        }
+    }
+
+    // trace: TD-2561 (hasil penerimaan dana dibaca ulang untuk salinan data pribadi; kode tak dikenal = galat data)
+    #[test]
+    fn receipt_outcome_codes_round_trip_and_unknown_codes_are_not_parsed() {
+        for o in [
+            ReceiptOutcome::Captured,
+            ReceiptOutcome::Duplicate,
+            ReceiptOutcome::AmountMismatch,
+            ReceiptOutcome::LateUnavailable,
+        ] {
+            assert_eq!(ReceiptOutcome::parse(o.as_str()), Some(o));
+        }
+        for code in ["", "Captured", "mismatch", "late", "duplicate "] {
+            assert_eq!(ReceiptOutcome::parse(code), None, "{code:?}");
         }
     }
 

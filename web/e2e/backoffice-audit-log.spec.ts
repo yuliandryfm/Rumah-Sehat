@@ -16,6 +16,8 @@
 //         selebar area konten saat detail tertutup (TD-651).
 //   AL-6  US-1503 AC1: Auditor mengekspor hasil filter; CSV berisi tepat baris hasil filter (sama dengan database) tanpa
 //         NIK staf; event E-12 (aktor Auditor, filter, jumlah baris) tercatat di database audit.
+//   AL-7  TD-2542: di ponsel 390 px sepuluh isian filter terlipat di balik tombol Filter yang meringkas filter yang
+//         diterapkan; desktop tetap terbuka; isian salah membuka lagi panel filter (negatif).
 //
 // Dijalankan hanya lewat `bash scripts/e2e-korporat.sh backoffice-audit-log.spec.ts` (stack sekali pakai; KEPUTUSAN-816,
 // KEPUTUSAN-820), bukan oleh vitest atau scripts/verify.sh. Skenario berurutan dan berbagi keadaan, mode serial. Data
@@ -465,4 +467,65 @@ test("AL-6: Auditor mengekspor hasil filter sebagai CSV termasking; E-12 tercata
   expect(Number(sesudah["row_count"])).toBe(harapan.length);
   expect(ev.berubah.split(",")).toContain("object_id");
   expect(ev.sesudah.includes(calon.accountId)).toBe(false);
+});
+
+test("AL-7 (TD-2542): di ponsel 390 px isian filter terlipat di balik tombol Filter yang meringkas filter yang diterapkan; desktop selalu terbuka", async () => {
+  test.setTimeout(120_000);
+  const p = pAuditor;
+  const tabel = p.getByRole("table", { name: "Audit log, terbaru lebih dulu" });
+  const tombol = p.getByRole("button", { name: /^Filter/ });
+  await p.setViewportSize({ width: 1440, height: 900 });
+  const awal = tungguDaftar(p);
+  await p.goto(`${E2E.backoffice()}/audit-log`);
+  await itemDari(await awal);
+  // Desktop tidak berubah: tanpa tombol Filter, kesepuluh isian langsung tampil.
+  await expect(tombol).toBeHidden();
+  await expect(isian(p, "Jenis event")).toBeVisible();
+
+  await p.setViewportSize({ width: 390, height: 844 });
+  await expect(tombol).toBeVisible();
+  await expect(tombol).toHaveAttribute("aria-expanded", "false");
+  await expect(tombol).toContainText("Semua event");
+  await expect(isian(p, "Jenis event")).toBeHidden();
+  expect(await p.evaluate(() => document.documentElement.scrollWidth), "halaman melebar di 390 px").toBeLessThanOrEqual(390);
+  const kotakTombol = await tombol.boundingBox();
+  expect(kotakTombol?.height ?? 0, "tombol Filter terlalu pendek untuk disentuh").toBeGreaterThanOrEqual(44);
+  const atasTerlipat = (await tabel.boundingBox())?.y ?? 0;
+
+  await tombol.click();
+  await expect(tombol).toHaveAttribute("aria-expanded", "true");
+  await expect(isian(p, "Jenis event")).toBeVisible();
+  const atasTerbuka = (await tabel.boundingBox())?.y ?? 0;
+  // Sepuluh isian yang dilipat menghemat ruang yang besar sebelum tabel.
+  expect(atasTerbuka - atasTerlipat, "filter terlipat tidak menghemat ruang").toBeGreaterThan(400);
+  await isian(p, "Jenis event").selectOption("e_11");
+  await isian(p, "Hasil").selectOption("success");
+  const jawaban = tungguDaftar(p);
+  await p.getByRole("button", { name: "Cari", exact: true }).click();
+  const hasil = await itemDari(await jawaban);
+  expect(hasil.length).toBeGreaterThan(0);
+  for (const e of hasil) expect([e.event_code, e.outcome]).toEqual(["e_11", "success"]);
+  await tombol.click();
+  await expect(isian(p, "Jenis event")).toBeHidden();
+  await expect(tombol).toContainText("Event: E-11 Hak akses atau peran · Hasil: Sukses");
+  await expect(barisTabel(p)).toHaveCount(hasil.length);
+  await cuplik(p, "audit-log-filter-terlipat");
+
+  // NEGATIF: isian salah diketik lalu dilipat; Cari membuka lagi panel filter dan pesan galat terlihat, tanpa permintaan.
+  await p.setViewportSize({ width: 390, height: 844 });
+  await tombol.click();
+  await isian(p, "ID akun aktor").fill("bukan-uuid");
+  await tombol.click();
+  await expect(tombol).toHaveAttribute("aria-expanded", "false");
+  let terkirim = false;
+  const pantau = (r: Response): void => {
+    if (new URL(r.url()).pathname === "/bff/backoffice/v1/audit-events") terkirim = true;
+  };
+  p.on("response", pantau);
+  await p.getByRole("button", { name: "Cari", exact: true }).click();
+  await expect(p.getByText("ID akun harus berupa UUID.")).toBeVisible();
+  await expect(tombol).toHaveAttribute("aria-expanded", "true");
+  p.off("response", pantau);
+  expect(terkirim).toBe(false);
+  await p.setViewportSize({ width: 1440, height: 900 });
 });

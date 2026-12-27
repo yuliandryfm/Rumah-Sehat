@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Card } from "@rs/ui";
+import { Alert, Badge, Button, Card, Icon, RingkasPonsel } from "@rs/ui";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import { buatKlienAudit, KODE_CSRF_DITOLAK, type Gagal, type KlienAudit } from "../../lib/audit/klien.ts";
 import {
@@ -18,7 +18,6 @@ import {
 } from "../../lib/audit/model.ts";
 import { LayarTanpaAksesAudit } from "./LayarTanpaAksesAudit.tsx";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface PanelAuditLogProps {
   readonly csrfToken: string;
@@ -207,6 +206,27 @@ function PanelDetail({ d, onTutup }: { d: DetailAudit; onTutup: () => void }) {
   );
 }
 
+/**
+ * Ringkasan filter yang sedang DITERAPKAN pada tabel untuk tombol filter terlipat di ponsel (TD-2542, pola TD-2506):
+ * label isian dan nilainya, urutan sama dengan isian. Kosong berarti semua event.
+ */
+export function ringkasFilterAudit(f: FilterAudit): readonly string[] {
+  const waktu = (v: string) => v.replace("T", " ");
+  const butir: readonly (readonly [string, string])[] = [
+    ["Dari", f.dari === "" ? "" : waktu(f.dari)],
+    ["Sampai", f.sampai === "" ? "" : waktu(f.sampai)],
+    ["Aktor", f.aktor],
+    ["Peran", f.peran],
+    ["Event", f.jenisEvent === "" ? "" : labelEvent(f.jenisEvent)],
+    ["Jenis objek", f.jenisObjek],
+    ["ID objek", f.idObjek],
+    ["Subjek data", f.subjek],
+    ["Hasil", f.hasil === "" ? "" : (LABEL_HASIL[f.hasil] ?? f.hasil)],
+    ["IP", f.ip],
+  ];
+  return butir.filter(([, v]) => v.trim() !== "").map(([l, v]) => `${l}: ${v.trim()}`);
+}
+
 /** Layar Audit Log (D-C10, US-1502): filter, tabel berhalaman urut terbaru, dan panel detail. Tanpa ubah atau hapus. */
 export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramban }: PanelAuditLogProps) {
   const api = useMemo(() => klien ?? buatKlienAudit(csrfToken), [klien, csrfToken]);
@@ -235,6 +255,11 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
   // Sama untuk detail: membuka event B sebelum A selesai dimuat tidak boleh memunculkan detail A di bawah B (F-1).
   const urutanDetail = useRef(0);
   const judulId = useId();
+  // Ponsel (TD-2542): sepuluh isian filter dilipat di balik satu tombol supaya tabel langsung terlihat; desktop selalu
+  // terbuka. Tombol Cari, Atur ulang, dan Ekspor CSV tetap tampil saat terlipat (mencari ulang dan mengekspor filter
+  // yang sedang diterapkan tidak perlu membuka isian).
+  const [filterTerbuka, setFilterTerbuka] = useState(false);
+  const idFilter = useId();
 
   const muat = useCallback(
     async (filter: FilterAudit, cursor?: string) => {
@@ -288,7 +313,11 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
     e.preventDefault();
     const g = periksaFilter(isian);
     setGalatIsian(g);
-    if (Object.keys(g).length > 0) return;
+    if (Object.keys(g).length > 0) {
+      // Isian salah tidak boleh tersembunyi di balik filter terlipat (ponsel): panel dibuka agar pesannya terlihat.
+      setFilterTerbuka(true);
+      return;
+    }
     setTerapan(isian);
     urutanDetail.current++;
     setBukaId(null);
@@ -345,6 +374,8 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
     setDetail(h.data);
   };
 
+  const ringkasTerapan = ringkasFilterAudit(terapan);
+
   return (
     <Halaman
       judul="Audit log" judulId={judulId}
@@ -357,7 +388,20 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
       }
     >
       <form onSubmit={cari} aria-labelledby={judulId} noValidate>
-        <div className="bo-filter-baris" role="group" aria-label="Saring audit log">
+        <button
+          type="button"
+          className="bo-filter-lipat"
+          aria-expanded={filterTerbuka}
+          aria-controls={idFilter}
+          onClick={() => { setFilterTerbuka((b) => !b); }}
+        >
+          <span className="bo-filter-lipat__teks">
+            <strong>Filter</strong>
+            <span className="bo-sub">{ringkasTerapan.length === 0 ? "Semua event" : ringkasTerapan.join(" · ")}</span>
+          </span>
+          <Icon name="chevron_right" size={20} className="bo-filter-lipat__panah" />
+        </button>
+        <div id={idFilter} className="bo-filter-baris bo-filter-baris--lipat" data-terbuka={filterTerbuka ? "" : undefined} role="group" aria-label="Saring audit log">
           <Isian label="Dari (WIB)" type="datetime-local" nilai={isian.dari} galat={galatIsian.dari} onUbah={ubah("dari")} />
           <Isian label="Sampai (WIB)" type="datetime-local" nilai={isian.sampai} galat={galatIsian.sampai} onUbah={ubah("sampai")} />
           <Isian label="ID akun aktor" nilai={isian.aktor} galat={galatIsian.aktor} onUbah={ubah("aktor")} />

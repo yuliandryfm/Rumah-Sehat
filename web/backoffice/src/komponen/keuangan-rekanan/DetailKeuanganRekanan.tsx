@@ -1,7 +1,7 @@
 "use client";
 
 import { RC } from "@rs/api-client";
-import { Alert, Badge, Button, Card, Checkbox, FileInput, Icon, TextField } from "@rs/ui";
+import { Alert, Badge, Button, Card, Checkbox, FileInput, Icon, TextField, RingkasPonsel } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
@@ -38,7 +38,6 @@ import {
 } from "../../lib/keuangan-rekanan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { PilihAlasan } from "../mutasi/bersama.tsx";
 import { RiwayatJadwal, type BarisJadwal } from "./RiwayatJadwal.tsx";
 import { useAntrean } from "../PenyediaAntrean.tsx";

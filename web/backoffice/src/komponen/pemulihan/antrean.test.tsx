@@ -7,6 +7,7 @@ import * as halaman from "../../app/(terautentikasi)/pemulihan-akses/page.tsx";
 import { menuUntuk } from "../../lib/navigasi.ts";
 import { AntreanPemulihan } from "./AntreanPemulihan.tsx";
 import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
+import { pasangLayar } from "../fokus-panel-uji.ts";
 import { ID, ID_2, NOMOR_KANTOR, SEKARANG, detail, gagal, isianTerlarang, item, klienUji, ok, pelanggaranA11y } from "./testing/data.ts";
 
 const LP = ["Layanan Pelanggan"] as const;
@@ -256,5 +257,22 @@ describe("formulir catat permintaan (P8a)", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Catat permintaan" }));
     await within(form).findByText("Pilih kanal.");
     expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+});
+
+// trace: TD-2501 (panel detail di bawah tabel di ponsel: digulir ke layar dan fokus ke judul)
+describe("panel detail di ponsel", () => {
+  test("Buka di ponsel: panel Detail permintaan digulir ke layar dan fokus pindah ke judul permintaan", async () => {
+    const { gulir, pulihkan } = pasangLayar({ ponsel: true });
+    try {
+      tampil();
+      const panel = await bukaDetail();
+      const judul = await within(panel).findByRole("heading", { level: 2, name: /^Permintaan / });
+      expect(gulir).toHaveBeenCalledTimes(1);
+      expect(gulir.mock.contexts[0]).toBe(panel);
+      expect(document.activeElement).toBe(judul);
+    } finally {
+      pulihkan();
+    }
   });
 });

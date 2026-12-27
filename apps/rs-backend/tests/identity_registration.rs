@@ -22,6 +22,7 @@
 
 mod audit_support;
 mod common;
+mod idp_cursor_support;
 mod valkey_support;
 
 use common::Resp;
@@ -1368,6 +1369,12 @@ async fn sweeper_pauses_while_the_event_reader_is_unhealthy_and_resumes_when_it_
         batch: 1000,
         max_event_lag: Duration::from_secs(120),
     };
+    // Kunci posisi baca test (TD-2300) dipegang sejak membaca kursor `pasien` sampai kursor dipulihkan, supaya suite
+    // pengambil event di binary paralel tidak mengubah atau menghapus kursor di tengah skenario.
+    let cursor_url = EnvSource::from_process()
+        .required_secret("RS_TEST_DB_APP_URL")
+        .unwrap();
+    let _cursor = idp_cursor_support::hold(cursor_url.expose()).await;
     let saved: Option<(i64, Option<time::OffsetDateTime>)> = sqlx::query_as(
         "SELECT position_ms, last_pulled_at FROM app.idp_event_cursor WHERE idp_realm = 'pasien'",
     )

@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button, Card, Icon, TextField } from "@rs/ui";
+import { Alert, Button, Card, Icon, TextField, RingkasPonsel } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { jamWib } from "../../lib/beranda/ringkas.ts";
@@ -8,7 +8,6 @@ import { formatRupiah } from "../../lib/katalog/model.ts";
 import { buatKlienMutasi, type Gagal, type KlienMutasi, type Mutasi, type Ringkasan, type StatusCatatan } from "../../lib/mutasi/klien.ts";
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
 import { DataDiperbarui, Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { PenandaMutasi } from "./bersama.tsx";
 
 export interface DaftarMutasiProps {

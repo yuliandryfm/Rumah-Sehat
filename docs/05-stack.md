@@ -505,10 +505,71 @@ Alertmanager mengirim peringatan ke email tim teknis lewat SES `[KEPUTUSAN-80]`.
 
 Ambang lain (jeda relay, umur outbox, umur backup, jeda replikasi, disk, sertifikat, node OpenBao tersegel) ditetapkan Tahap 8 `[KEPUTUSAN-80]`.
 
+Peringatan yang dipicu nama event log aplikasi dan security log tertentu dicatat di satu tempat: §4.5.
+
 ### 4.4 Pemeriksa ketersediaan dan laporan crash
 
 - **Pemeriksa ketersediaan dari luar** berjalan di host Hostinger dan memeriksa endpoint kesehatan di Biznet Gio. Endpoint kesehatan tidak memuat data pribadi. Ketersediaan bulanan (NFR-AVL-01) diukur dari pemeriksa ini. Perangkatnya diverifikasi Tahap 8, dan peringatannya dikirim langsung dari host Hostinger supaya tetap berfungsi bila Biznet Gio padam `[KEPUTUSAN-80]` `[DOK: adr/ADR-010-pemisahan-tiga-jenis-log.md]`.
 - **Laporan crash** aplikasi mobile dan galat backend/web dikirim ke GlitchTip yang dijalankan sendiri `[SRC-150]`, tanpa data pribadi. Endpoint GlitchTip masuk daftar izin host tujuan aplikasi mobile (ADR-021 butir 2) `[KEPUTUSAN-80]`.
+
+### 4.5 Kontrak aturan peringatan event log
+
+Sumber tunggal nama event log yang dipakai aturan peringatan (TD-240, TD-2220; menggabungkan TD-240, TD-253 butir 3, TD-279 butir 2, TD-2162, TD-2301). Nama event = pesan `tracing` (field `message` di JSON) untuk application log, atau field `event_type` untuk security log (`target` security, `crates/observability/src/security.rs`). Level dan arti dibaca dari kode di `apps/rs-backend/src` pada saat bagian ini ditulis `[DOK: kode apps/rs-backend/src]`. Kolom "Kondisi peringatan usulan" berisi ambang yang sudah diputuskan dokumen; selain itu `[TIDAK DIKETAHUI]`, ditetapkan Tahap 12 (pre-deploy) bersama aturan Alertmanager. Kontrak ini wajib terpasang sebelum flag `CORPORATE_RECOVERY_ENABLED` dinyalakan di luar `local` (TD-240, TD-253, TD-279).
+
+Penjaga: test `crates/arch-check` (aturan `alert-contract`, `crates/arch-check/src/alert_contract.rs`) gagal bila nama di kolom pertama tabel di bawah tidak lagi ada sebagai literal string di kode non-test `apps/rs-backend/src` atau `crates/observability/src`. Baris berstatus `tertunda` tidak diperiksa. Mengganti nama event di kode wajib memperbarui tabel ini di commit yang sama.
+
+| Event | Level | Arti | Kondisi peringatan usulan | Status |
+| --- | --- | --- | --- | --- |
+| `account_session_failed` | error | Daftar atau pengakhiran sesi akun (pasien dan Back Office) gagal di tahap `stage` (DB/Valkey/Keycloak); jawaban 503 (KEPUTUSAN-3242, TD-1962) | Laju per 5 menit `[TIDAK DIKETAHUI]`, Tahap 12 | aktif |
+| `account_session_revocation_publish_deferred` | warn | Pencabutan sesi oleh pengguna sudah tercatat di PostgreSQL, salinan ke Valkey gagal dan dicoba ulang di latar belakang (KEPUTUSAN-3242) | Berulang terus-menerus = Valkey bermasalah; ambang `[TIDAK DIKETAHUI]`, Tahap 12 | aktif |
+| `idp_session_revocation_publish_deferred` | warn | Sama, dari worker IdP saat mengakhiri sesi atas permintaan pengguna atau sesudah ubah email (niat `intent_id`) (KEPUTUSAN-3242) | Seperti baris di atas | aktif |
+| `idp_session_revocation_not_published` | warn | Worker IdP dirakit tanpa direktori pencabutan; pencabutan hanya di PostgreSQL (salah rakit) (KEPUTUSAN-3242) | Setiap kejadian di luar `local` (salah konfigurasi) | aktif |
+| `idp_revocation_publish_deferred` | warn | Salinan pencabutan ke Valkey gagal saat worker IdP menonaktifkan akun (`AccountDeactivated`) | Seperti `account_session_revocation_publish_deferred` | aktif |
+| `idp_revocation_not_published` | warn | Worker IdP tanpa direktori pencabutan saat menonaktifkan akun | Setiap kejadian di luar `local` | aktif |
+| `keycloak_logout_revocation_publish_deferred` | warn | Salinan pencabutan dari event logout Keycloak ke Valkey gagal | Seperti `account_session_revocation_publish_deferred` | aktif |
+| `keycloak_logout_revocation_not_published` | warn | Penarik event Keycloak tanpa direktori pencabutan | Setiap kejadian di luar `local` | aktif |
+| `revocation_cache_not_loaded_db_fallback` | warn | Penanda salinan pencabutan lengkap di Valkey tidak ada; pemeriksaan sesi jatuh ke PostgreSQL dan salinan dibangun ulang | Bertahan lebih dari `[TIDAK DIKETAHUI]` menit, Tahap 12 | aktif |
+| `keycloak_activation_cache_refresh_deferred` | warn | Penyegaran cache aktivasi akun dari Keycloak gagal; entri lama dipertahankan (KEPUTUSAN-860) | `[TIDAK DIKETAHUI]`, Tahap 12 | aktif |
+| `keycloak_activation_cache_not_refreshed` | warn | Cache aktivasi tidak disegarkan karena direktori tidak dirakit | Setiap kejadian di luar `local` | aktif |
+| `idp_session_list_stale` | warn (security, `event_type`) | Entri potret daftar sesi aktif tertahan, penyapu worker IdP berhenti (TD-700) | Entri tertua > 30 menit (§4.3) | aktif |
+| `idp_event_pull_delayed` | warn (security, `event_type`) | Pengambilan event Keycloak satu realm terlambat | > 5 menit (§4.3, ADR-011 butir 10) | aktif |
+| `idp_session_list_watch_failed` | warn | Pengawas umur daftar sesi gagal membaca DB | Berulang `[TIDAK DIKETAHUI]` kali, Tahap 12 | aktif |
+| `idp_worker_round_failed` | warn | Satu putaran worker IdP gagal | Berulang `[TIDAK DIKETAHUI]` kali, Tahap 12 | aktif |
+| `idp_job_refused` | warn | Job IdP ditolak tanpa menyentuh niat. Alasan (`reason_code`) termasuk `recovery_not_executed`, `recovery_link_mismatch`, `idp_binding_mismatch`, `reset_pending_conflict`, `intent_replayed`, `stale_execution`, `reset_lost_update`, `reenroll_pending_mismatch`, `wa_phone_present` (TD-279 butir 2) | Setiap kejadian dengan `security_relevant=true`; selain itu `[TIDAK DIKETAHUI]`, Tahap 12 | aktif |
+| `idp_wa_reset_daily_limit` | warn | Batas harian reset faktor WhatsApp lapis IdP (5 per hari, `WA_RESET_DAILY_LIMIT`) tercapai; job ditunda (KEPUTUSAN-1051) | Setiap kejadian | aktif |
+| `idp_wa_reset_writes_unavailable` | info | Prasyarat reset lulus tetapi sakelar tulis reset mati; job ditunda, niat tetap `pending` (KEPUTUSAN-1049, KEPUTUSAN-1190) | Setiap kejadian di luar `local` bila flag pemulihan hidup | aktif |
+| `idp_wa_reenroll_writes_unavailable` | info | Sakelar tulis mati untuk kirim ulang pendaftaran WhatsApp; job ditunda (KEPUTUSAN-1190) | Seperti baris di atas | aktif |
+| `idp_reset_lost_update` | warn (`security_relevant=true`) | Diff sesudah urutan tulis reset menemukan perubahan di luar rencana; job gagal permanen | Setiap kejadian | aktif |
+| `idp_wa_reset_sessions_remaining` | warn (`security_relevant=true`) | Sesi Keycloak masih ada sesudah logout pada percobaan ke-3 atau sesudahnya (`SESSIONS_REMAINING_ALERT_ATTEMPT`) | Setiap kejadian | aktif |
+| `idp_wa_reset_logout_failed` | warn | Logout sesi Keycloak pada reset faktor gagal (percobaan `attempt`) | Berulang `[TIDAK DIKETAHUI]` kali, Tahap 12 | aktif |
+| `idp_wa_reset_revocation_publish_deferred` | warn | Salinan pencabutan sesi reset ke Valkey gagal | Seperti `account_session_revocation_publish_deferred` | aktif |
+| `idp_wa_reset_revocation_not_published` | warn | Worker reset tanpa direktori pencabutan | Setiap kejadian di luar `local` | aktif |
+| `idp_email_change_lost_update` | warn (`security_relevant=true`) | GET sesudah PUT ubah email menemukan keadaan di luar rencana; gagal permanen | Setiap kejadian | aktif |
+| `idp_email_change_settle_deferred` | info | Hasil akhir ubah email belum dapat dipastikan (GET pengguna gagal); job ditunda | Berulang `[TIDAK DIKETAHUI]` kali, Tahap 12 | aktif |
+| `corporate_recovery_public_error` | error | Galat sesudah percabangan akun pada pengajuan pemulihan akses HR publik (jawaban tetap 202, KEPUTUSAN-939) | Setiap kejadian `[TIDAK DIKETAHUI]` atau laju, Tahap 12 | aktif |
+| `corporate_recovery_public_failed` | error | Galat 500 handler pengajuan publik | Setiap kejadian `[TIDAK DIKETAHUI]` atau laju, Tahap 12 | aktif |
+| `corporate_recovery_refusal_audit_failed` | error | E-04 penolakan pengajuan gagal ditulis sesudah percobaan ulang | Setiap kejadian (jejak audit hilang, ADR-005) | aktif |
+| `corporate_recovery_peer_refusal_audit_failed` | error | E-04 penolakan oleh rekan HR gagal ditulis | Setiap kejadian | aktif |
+| `corporate_recovery_staff_refusal_audit_failed` | error | E-04 penolakan oleh petugas gagal ditulis | Setiap kejadian | aktif |
+| `corporate_recovery_crypto_failed` | warn | Transit OpenBao gagal membuat DEK atau mengenkripsi (jawaban 503) | Setiap kejadian `[TIDAK DIKETAHUI]` atau laju, Tahap 12 | aktif |
+| `corporate_recovery_owner_cancelled` | info | Pemilik membatalkan lewat token "Bukan saya, batalkan" (rancangan F18: tanda selidiki) | Setiap kejadian | aktif |
+| `corporate_recovery_flag_recorded` | info | Status flag pemulihan proses worker tercatat (`enabled`); dipakai runbook mematikan eksekusi (TD-253 butir 1) | Bukan peringatan; dipakai memastikan semua instance mencatat `enabled=false` | aktif |
+| `corporate_recovery_flag_record_failed` | warn | Pencatatan status flag gagal | Setiap kejadian bila flag hidup | aktif |
+| `corporate_recovery_execute_skipped` | warn | Eksekusi dilewati; alasan `flag_state_unknown` = flag hidup tetapi pencatatan status gagal (periksa hak dan koneksi DB, TD-253 butir 3, KEPUTUSAN-981), atau `owner_notice_unsent` | Setiap kejadian `reason=flag_state_unknown` | aktif |
+| `corporate_recovery_execute_daily_limit` | warn | Batas harian eksekusi pemulihan (5, `DAILY_EXECUTION_LIMIT`) tercapai; job ditunda 1 jam | Setiap kejadian (TD-240: eksekusi tertahan atau mendekati batas harian 5) | aktif |
+| `corporate_recovery_execute_precondition_failed` | warn | Prasyarat eksekusi tidak terpenuhi (`reason`) | `[TIDAK DIKETAHUI]`, Tahap 12 | aktif |
+| `corporate_recovery_execute_failed` | warn | Eksekusi pemulihan gagal (galat DB atau lain) | Setiap kejadian `[TIDAK DIKETAHUI]` atau laju, Tahap 12 | aktif |
+| `corporate_recovery_round_failed` | warn | Satu putaran worker pemulihan gagal | Berulang `[TIDAK DIKETAHUI]` kali, Tahap 12 | aktif |
+| `failed_outcome_audit_not_written` | error | Audit hasil gagal tidak tertulis sesudah semua percobaan (beberapa modul) | Setiap kejadian (jejak audit hilang, ADR-005) | aktif |
+| `notification_mail_not_handed_over` | warn | Email notifikasi tidak dapat diserahkan ke penyedia (`provider`, `error_kind`) | Laju `[TIDAK DIKETAHUI]`, Tahap 12 | aktif |
+| `consultation_unpaid_anchor_cursor_stalled` | warn | Kursor penyapu pesanan konsultasi belum dibayar tertahan oleh pesanan yang sesinya sudah berakhir lebih lama dari `stall_alert` (TD-2200, KEPUTUSAN-3381, TD-2301) | Setiap kejadian; log sendiri baru muncul sesudah > 24 jam (KEPUTUSAN-3382), sekali per putaran 15 menit | aktif |
+| `consultation_reminder_scan` | info | Metrik pemantauan pemindai pengingat konsultasi: `pages`, `candidates`, `duration_ms` (TD-2521, `ordering/reminder.rs`) | Pemicu tinjau ulang > 50 halaman atau > 1 detik per putaran (TD-2521); bukan peringatan halaman jaga | aktif |
+
+Kondisi peringatan TD-240 tanpa event log khusus (tidak diperiksa penjaga):
+- lonjakan permintaan pemulihan publik: jumlah jawaban `rate_limited` rute pemulihan dan jumlah E-04 `corporate_access_recovery_requested` di audit trail; ambang `[TIDAK DIKETAHUI]`, Tahap 12;
+- penolakan oleh rekan HR (E-04) dan lonjakan E-05 per staf (A26); ambang `[TIDAK DIKETAHUI]`, Tahap 12;
+- permintaan pemulihan terbuka lebih dari 48 jam tanpa tindakan petugas (TD-240): kueri atau metrik, belum ada event log;
+- galat handler umum (`*_request_failed`, level error) ditangani metrik laju galat per rute (§4.2), tidak per nama event.
 
 ---
 

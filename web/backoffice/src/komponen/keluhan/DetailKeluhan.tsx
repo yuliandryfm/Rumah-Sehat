@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Card, Icon } from "@rs/ui";
+import { Alert, Badge, Button, Card, Icon, RingkasPonsel } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { buatKlienKeluhan, type Gagal, type Hasil, type KlienKeluhan } from "../../lib/keluhan/klien.ts";
@@ -19,7 +19,6 @@ import {
 } from "../../lib/keluhan/model.ts";
 import { LayarTanpaAksesKeluhan } from "./LayarTanpaAksesKeluhan.tsx";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface DetailKeluhanProps {
   readonly csrfToken: string;

@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button, Card, Icon, StatTile } from "@rs/ui";
+import { Alert, Button, Card, Icon, StatTile, RingkasPonsel } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { labelStatusInvoice } from "../../lib/invoice/model.ts";
@@ -11,7 +11,6 @@ import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
 import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
 import { Penanda, PenandaMutasi, PilihAlasan } from "./bersama.tsx";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface DetailMutasiProps {
   readonly csrfToken: string;

@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Card, Icon, StatTile } from "@rs/ui";
+import { Alert, Card, Icon, StatTile, RingkasPonsel } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { KlienFaktur } from "../../lib/invoice/faktur.ts";
@@ -11,7 +11,6 @@ import { labelProgresBayar, labelStatusCatatan, labelStatusPesanan } from "../..
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
 import { Penanda } from "../mutasi/bersama.tsx";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { FakturPajakInvoice } from "./FakturPajakInvoice.tsx";
 
 export interface DetailInvoiceKorporatProps {

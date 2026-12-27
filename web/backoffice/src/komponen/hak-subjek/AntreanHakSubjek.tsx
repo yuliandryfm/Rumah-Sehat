@@ -1,7 +1,7 @@
 "use client";
 
 import { RC } from "@rs/api-client";
-import { Alert, Badge, Button, Card, StatTile } from "@rs/ui";
+import { Alert, Badge, Button, Card, StatTile, RingkasPonsel } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import { buatKlienHakSubjek, type Gagal, type KlienHakSubjek, type Saringan } from "../../lib/hak-subjek/klien.ts";
@@ -23,7 +23,6 @@ import {
   type TandaBatas,
 } from "../../lib/hak-subjek/model.ts";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { LayarTanpaAksesHakSubjek } from "./LayarTanpaAksesHakSubjek.tsx";
 
 export interface AntreanHakSubjekProps {

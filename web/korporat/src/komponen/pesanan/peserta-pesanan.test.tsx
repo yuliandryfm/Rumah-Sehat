@@ -331,3 +331,43 @@ describe("Tab Peserta: peserta yang tidak lagi terdaftar (KEPUTUSAN-3106)", () =
     expect(await pelanggaranA11y(container)).toEqual([]);
   });
 });
+
+// trace: TD-2321, TD-2420 (kursor keyset: peserta yang dihapus di tengah penelusuran muncul lagi tanpa nama di halaman berikutnya)
+describe("Tab Peserta: muat lagi tanpa peserta ganda (TD-2321)", () => {
+  test("negatif: peserta yang sudah tampil lalu muncul lagi tanpa nama di halaman berikutnya hanya tampil sekali, tanpa aksi", async () => {
+    const BUDI = peserta(P2, "Budi Santoso", "send_failed", true);
+    // Budi dihapus sesudah halaman pertama: halaman berikutnya memuatnya lagi tanpa nama dan kontak.
+    const budiTerhapus: Peserta = { ...BUDI, full_name: null, email_masked: null, phone_masked: null, employee_number: null, registered: false };
+    const halaman = vi.fn((_: string, cursor?: string) =>
+      ok({
+        items: cursor === undefined ? [ANDI, BUDI] : [CITRA, budiTerhapus],
+        hasMore: cursor === undefined,
+        nextCursor: cursor === undefined ? "k1" : null,
+        ringkasan: RINGKASAN,
+      }),
+    );
+    const galatKonsol = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render(<PesertaPesanan csrfToken="c" id={PESANAN} klien={pesanan({ peserta: halaman })} />, dalamMain);
+    const tabel = await screen.findByRole("table", { name: "Peserta pesanan" });
+    expect(within(tabel).getByRole("button", { name: "Kirim ulang untuk Budi Santoso" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Tampilkan lebih banyak" }));
+    await waitFor(() => {
+      expect(within(tabel).getByText("Citra Dewi")).toBeTruthy();
+    });
+    expect(halaman).toHaveBeenLastCalledWith(PESANAN, "k1");
+    expect(within(tabel).queryByText("Budi Santoso")).toBeNull();
+    expect(within(tabel).queryByRole("button", { name: /untuk Budi Santoso/ })).toBeNull();
+    expect(within(tabel).getAllByText("Peserta tidak lagi terdaftar")).toHaveLength(1);
+    const namaBaris = within(tabel)
+      .getAllByRole("rowheader")
+      .map((r) => r.firstElementChild?.textContent);
+    expect(namaBaris).toEqual(["Andi Wijaya", "Citra Dewi", "Peserta tidak lagi terdaftar"]);
+    const hilang = within(tabel).getByRole("row", { name: /Peserta tidak lagi terdaftar/ });
+    expect(within(hilang).queryByRole("button")).toBeNull();
+    expect(screen.getByText(/Menampilkan/).textContent).toBe("Menampilkan 3 dari 6 peserta");
+    expect(screen.queryByRole("button", { name: "Tampilkan lebih banyak" })).toBeNull();
+    // Tanpa peringatan kunci React ganda.
+    expect(galatKonsol.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+    galatKonsol.mockRestore();
+  });
+});

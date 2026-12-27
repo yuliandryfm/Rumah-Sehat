@@ -10,14 +10,19 @@
 //!
 //! Percobaan pembayaran yang tidak dibayar (TD-2361) = percobaan tanpa penerimaan dana (`payment_receipt`) sama sekali:
 //! waktu dibuat, kode dan nama metode, nominal, batas bayar (`expires_at`), dan status terakhir (`pending`, `failed`,
-//! `expired`, `cancelled`). Percobaan yang dananya diterima tetapi tidak mengonfirmasi pesanan (pembayaran ganda,
-//! nominal tidak sesuai, terlambat) bukan "tidak dibayar" dan dinyatakan di `omitted_categories` salinan.
+//! `expired`, `cancelled`). Percobaan yang dananya diterima tetapi tidak mengonfirmasi pesanan bukan "tidak dibayar".
+//!
+//! Dana diterima yang tidak mengonfirmasi pesanan (TD-2561) = `payment_receipt` dengan hasil `duplicate` (pembayaran
+//! ganda), `amount_mismatch` (nominal tidak sesuai), atau `late_unavailable` (terlambat, slot/stok tidak tersedia):
+//! waktu dana diterima, nominal yang diterima, kode hasil, kode dan nama metode, dan refund atas dana itu bila ada
+//! (status sudut pandang pasien, nominal, waktu; refund yang sama juga tercantum di daftar refund pesanan). Pola isi
+//! minimal KEPUTUSAN-3441: tanpa referensi transaksi penyedia, notifikasi, atau kunci idempotensi.
 //!
 //! Nama metode = `display_name` tarif yang dikunci pada harga terkunci percobaan yang dibayar (sama dengan "Metode" di
 //! bukti pembayaran, KEPUTUSAN-1806): ID tarif dibaca dari `order_price_lock` lewat `ordering::api` (tanpa SQL lintas
 //! modul), nama dari tarif milik modul ini.
 
-use super::domain::AttemptStatus;
+use super::domain::{AttemptStatus, ReceiptOutcome};
 use super::error::PaymentError;
 use super::patient_payment_export_repo as repo;
 use super::refund::{PatientRefundStatus, PatientRefundSummary};
@@ -61,6 +66,23 @@ pub struct UnpaidAttempt {
     pub status_updated_at: OffsetDateTime,
 }
 
+/// Dana diterima yang tidak mengonfirmasi pesanan (TD-2561).
+#[derive(Debug, Clone)]
+pub struct UnconfirmedReceipt {
+    /// Waktu dana diterima menurut penyedia.
+    pub received_at: OffsetDateTime,
+    /// Nominal yang diterima.
+    pub amount_idr: i64,
+    /// Kode hasil penerimaan: `duplicate` | `amount_mismatch` | `late_unavailable`.
+    pub outcome: &'static str,
+    /// Kode metode percobaan yang menerima dana.
+    pub method_code: String,
+    /// Nama tampilan metode: tarif yang dikunci pada harga terkunci percobaan itu.
+    pub method_name: String,
+    /// Refund atas dana ini; `None` bila belum ada.
+    pub refund: Option<PatientRefundSummary>,
+}
+
 /// Pembayaran dan refund satu pesanan di salinan.
 #[derive(Debug, Clone, Default)]
 pub struct OrderPaymentRecord {
@@ -70,11 +92,14 @@ pub struct OrderPaymentRecord {
     pub refunds: Vec<PatientRefundSummary>,
     /// Percobaan pembayaran tanpa dana masuk, terbaru dulu (TD-2361).
     pub unpaid_attempts: Vec<UnpaidAttempt>,
+    /// Dana diterima yang tidak mengonfirmasi pesanan, terbaru dulu (TD-2561).
+    pub unconfirmed_receipts: Vec<UnconfirmedReceipt>,
 }
 
-/// Pembayaran, refund, dan percobaan tak dibayar pesanan `order_ids`. Pesanan tanpa ketiganya tidak ada di hasil. Kode
-/// status refund atau percobaan yang tidak dikenal, atau nama metode yang tidak ditemukan = [`PaymentError::Database`]
-/// (data tidak konsisten; tidak disalin sebagian).
+/// Pembayaran, refund, percobaan tak dibayar, dan dana yang tidak mengonfirmasi pesanan `order_ids`. Pesanan tanpa
+/// semuanya tidak ada di hasil. Kode status refund, status percobaan, atau hasil penerimaan yang tidak dikenal, refund
+/// tanpa status, atau nama metode yang tidak ditemukan = [`PaymentError::Database`] (data tidak konsisten; tidak disalin
+/// sebagian).
 pub(super) async fn order_payments(
     pool: &PgPool,
     order_ids: &[Uuid],
@@ -85,10 +110,12 @@ pub(super) async fn order_payments(
     }
     let captures = repo::captures_of_orders(pool, order_ids).await?;
     let unpaid = repo::unpaid_attempts_of_orders(pool, order_ids).await?;
+    let unconfirmed = repo::unconfirmed_receipts_of_orders(pool, order_ids).await?;
     let lock_ids = captures
         .iter()
         .map(|c| c.order_price_lock_id)
         .chain(unpaid.iter().map(|a| a.order_price_lock_id))
+        .chain(unconfirmed.iter().map(|r| r.order_price_lock_id))
         .collect();
     let names = method_names(pool, lock_ids).await?;
     for c in captures {
@@ -127,6 +154,52 @@ pub(super) async fn order_payments(
                 status_updated_at: a.status_updated_at,
             });
     }
+    for r in unconfirmed {
+        let Some(method_name) = names.get(&r.order_price_lock_id) else {
+            tracing::error!("patient_data_export_payment_method_missing");
+            return Err(PaymentError::Database);
+        };
+        let outcome = match ReceiptOutcome::parse(&r.outcome) {
+            Some(o) if o != ReceiptOutcome::Captured => o,
+            _ => {
+                tracing::error!("patient_data_export_receipt_outcome_unknown");
+                return Err(PaymentError::Database);
+            }
+        };
+        let refund = match (
+            r.refund_id,
+            r.refund_amount_idr,
+            r.refund_created_at,
+            r.refund_status.as_deref().map(RefundStatus::parse),
+            r.refund_updated_at,
+        ) {
+            (None, ..) => None,
+            (Some(_), Some(amount_idr), Some(created_at), Some(Some(status)), Some(updated_at)) => {
+                Some(PatientRefundSummary {
+                    status: PatientRefundStatus::of(status),
+                    amount_idr,
+                    created_at,
+                    updated_at,
+                })
+            }
+            // Refund tanpa proyeksi status atau dengan kode tidak dikenal: data tidak konsisten.
+            _ => {
+                tracing::error!("patient_data_export_refund_status_unknown");
+                return Err(PaymentError::Database);
+            }
+        };
+        out.entry(r.patient_order_id)
+            .or_default()
+            .unconfirmed_receipts
+            .push(UnconfirmedReceipt {
+                received_at: r.received_at,
+                amount_idr: r.amount_received_idr,
+                outcome: outcome.as_str(),
+                method_code: r.payment_method_code,
+                method_name: method_name.clone(),
+                refund,
+            });
+    }
     for r in refund_repo::refunds_of_orders(pool, order_ids).await? {
         let Some(status) = RefundStatus::parse(&r.status) else {
             tracing::error!("patient_data_export_refund_status_unknown");
@@ -145,7 +218,8 @@ pub(super) async fn order_payments(
     Ok(out)
 }
 
-/// Nama tampilan metode per harga terkunci `lock_ids` (tangkapan dan percobaan tak dibayar): ID tarif dari
+/// Nama tampilan metode per harga terkunci `lock_ids` (tangkapan, percobaan tak dibayar, dan dana yang tidak
+/// mengonfirmasi pesanan): ID tarif dari
 /// `order_price_lock` lewat `ordering::api`, nama dari tarif milik modul ini. Harga terkunci atau tarif yang tidak
 /// ditemukan tidak ada di hasil.
 async fn method_names(

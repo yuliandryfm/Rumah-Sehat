@@ -230,7 +230,7 @@ fn posts_journal(code: &str) -> bool {
 }
 
 /// Mengosongkan item yang diberi `#[cfg(test)]` (modul/fungsi berbadan `{}` atau item diakhiri `;`).
-fn strip_cfg_test(code: &str) -> String {
+pub(crate) fn strip_cfg_test(code: &str) -> String {
     let mut out = code.as_bytes().to_vec();
     for off in find_tokens(code, "#[cfg(test)]") {
         let start = off;

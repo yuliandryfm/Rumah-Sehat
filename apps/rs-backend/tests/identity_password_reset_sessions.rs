@@ -26,6 +26,7 @@
     clippy::indexing_slicing
 )]
 
+mod idp_cursor_support;
 mod valkey_support;
 
 use authn::testing::{StaticJwks, TestRealmKey, jwks_document};
@@ -300,17 +301,15 @@ async fn lock() -> SingletonLock {
     panic!("kunci 7001002 dipegang sesi lain");
 }
 
-/// Posisi baca dan tanda terima dikosongkan supaya event berwaktu sekarang terbaca (test lain di berkas
-/// berbeda memakai waktu tetap 2027).
-async fn reset_cursor(app: &PgPool) {
-    sqlx::query!("DELETE FROM app.idp_event_cursor")
-        .execute(app)
-        .await
-        .unwrap();
-    sqlx::query!("DELETE FROM app.idp_event_receipt")
-        .execute(app)
-        .await
-        .unwrap();
+/// Posisi baca dan tanda terima realm `pasien` (satu-satunya realm suite ini) dikosongkan supaya event berwaktu
+/// sekarang terbaca (test lain di berkas berbeda memakai waktu tetap 2027). Kunci posisi baca test (TD-2300) yang
+/// dikembalikan wajib dipegang sampai akhir test, supaya suite lain di binary paralel tidak menghapus atau memajukan
+/// posisi baca di tengah jalan.
+#[must_use = "kunci posisi baca test wajib dipegang sampai akhir test"]
+async fn reset_cursor(app: &PgPool) -> idp_cursor_support::CursorGuard {
+    let guard = idp_cursor_support::hold(url("RS_TEST_DB_APP_URL").expose()).await;
+    idp_cursor_support::clear_realms(app, &["pasien"]).await;
+    guard
 }
 
 fn random_hex(n: usize) -> String {
@@ -489,7 +488,7 @@ async fn password_reset_ends_all_old_sessions_within_one_puller_round() {
     let _serial = SERIAL.lock().await;
     let app = pool("RS_TEST_DB_APP_URL").await;
     let relay = pool("RS_TEST_DB_RELAY_URL").await;
-    reset_cursor(&app).await;
+    let _cursor = reset_cursor(&app).await;
     let vk = ValkeyContainer::start();
     let key = TestRealmKey::generate("pasien-td27").unwrap();
     // Proses api: salinan Valkey lengkap (penanda terpasang), sehingga penolakan harus datang dari salinan
@@ -617,7 +616,7 @@ async fn valkey_down_still_rejects_old_sessions_from_postgres() {
     // trace: US-103 AC4d, RT-18 (Valkey mati → PostgreSQL), ADR-011 butir 8
     let _serial = SERIAL.lock().await;
     let app = pool("RS_TEST_DB_APP_URL").await;
-    reset_cursor(&app).await;
+    let _cursor = reset_cursor(&app).await;
     let key = TestRealmKey::generate("pasien-td27-vk").unwrap();
     let addr = spawn_api(&key, directory(app.clone(), dead_valkey())).await;
     let (_, sub) = new_patient(&app).await;
@@ -643,7 +642,7 @@ async fn ignored_logout_events_do_not_revoke() {
     // mungkin berlaku
     let _serial = SERIAL.lock().await;
     let app = pool("RS_TEST_DB_APP_URL").await;
-    reset_cursor(&app).await;
+    let _cursor = reset_cursor(&app).await;
     let (patient, sub) = new_patient(&app).await;
     let (kc, kc_addr) = start_fake().await;
     let now = ms(SystemClock.now());
@@ -697,7 +696,7 @@ async fn worker_start_copies_committed_but_unpublished_revocations() {
     // trace: TD-24 (jalur pengambil event), US-103 AC4d, ADR-011 butir 8
     let _serial = SERIAL.lock().await;
     let app = pool("RS_TEST_DB_APP_URL").await;
-    reset_cursor(&app).await;
+    let _cursor = reset_cursor(&app).await;
     let vk = ValkeyContainer::start();
     let key = TestRealmKey::generate("pasien-td27-rs").unwrap();
     let api = directory(app.clone(), vk.client(OP));

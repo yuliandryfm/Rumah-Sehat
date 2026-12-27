@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Card } from "@rs/ui";
+import { Alert, Badge, Button, Card, RingkasPonsel } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { buatKlienInvoice, type AlasanBatal, type Gagal, type InvoiceKorporat, type KlienInvoice, type SaringanStatusInvoice } from "../../lib/invoice/klien.ts";
@@ -9,7 +9,6 @@ import { formatRupiah } from "../../lib/katalog/model.ts";
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
 import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface DaftarInvoiceKorporatProps {
   readonly csrfToken: string;

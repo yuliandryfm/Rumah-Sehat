@@ -11,6 +11,7 @@ export { FileInput, formatUkuranBerkas, type FileInputProps } from "./FileInput.
 export { Icon, JALUR_IKON, type IconName, type IconProps } from "./Icon.tsx";
 export { BrandLogo, BrandWatermark, JALUR_LOGO, WARNA_LOGO, type BrandLogoProps } from "./Logo.tsx";
 export { PageHeader, type PageHeaderProps } from "./PageHeader.tsx";
+export { RingkasPonsel, type ButirRingkas, type RingkasPonselProps } from "./RingkasPonsel.tsx";
 export { RadioCard, RadioCardGroup, type RadioCardGroupProps, type RadioCardProps } from "./RadioCard.tsx";
 export { Select, type SelectOption, type SelectProps } from "./Select.tsx";
 export { Skeleton, type SkeletonProps } from "./Skeleton.tsx";

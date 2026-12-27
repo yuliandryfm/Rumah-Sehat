@@ -1,7 +1,7 @@
 "use client";
 
 import { gabungHalaman } from "@rs/api-client";
-import { Alert, Button, DataTable, Select } from "@rs/ui";
+import { Alert, Button, DataTable, Select, RingkasPonsel } from "@rs/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   KODE_ISIAN_TIDAK_HADIR,
@@ -13,7 +13,6 @@ import {
 } from "../../lib/pesanan-korporat/klien.ts";
 import { labelKesimpulanHasil, PILIHAN_KESIMPULAN_HASIL } from "../../lib/pesanan-korporat/model.ts";
 import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 /** Batas catatan per permintaan (server: 1-50). */
 const MAKS_PER_KIRIM = 50;

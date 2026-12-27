@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button, DataTable, Dialog, EmptyState, Icon, PageHeader, Skeleton, TextField, TwoLineCell } from "@rs/ui";
+import { Alert, Button, DataTable, Dialog, EmptyState, Icon, PageHeader, RingkasPonsel, Skeleton, TextField, TwoLineCell } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
@@ -420,7 +420,7 @@ export function DetailGrup({ csrfToken, id, klien, klienPeserta, arahkan, jedaCa
             />
           ) : null}
           {anggota !== null && anggota.length > 0 ? (
-            <DataTable framed={false} className="rs-tabel-ringkas kp-tabel-ringkas" caption={`Anggota grup ${grup.name}, urut nama`}>
+            <DataTable framed={false} className="rs-tabel-ringkas" caption={`Anggota grup ${grup.name}, urut nama`}>
               <thead>
                 <tr>
                   <th scope="col" className="kp-kol-centang">
@@ -500,20 +500,13 @@ export function DetailGrup({ csrfToken, id, klien, klienPeserta, arahkan, jedaCa
                           }
                         />
                         {/* Ponsel (TD-1140, KEPUTUSAN-2220): kolom sekunder tampil berlabel di bawah nama; CSS menampilkan salah satunya. */}
-                        <dl className="rs-ringkas-ponsel">
-                          <div className="rs-ringkas-ponsel__penuh">
-                            <dt>Email</dt>
-                            <dd>{email}</dd>
-                          </div>
-                          <div className="rs-ringkas-ponsel__penuh">
-                            <dt>Nomor HP</dt>
-                            <dd className="kp-angka">{hp}</dd>
-                          </div>
-                          <div className="rs-ringkas-ponsel__penuh">
-                            <dt>Juga di grup</dt>
-                            <dd>{grupLainnya()}</dd>
-                          </div>
-                        </dl>
+                        <RingkasPonsel
+                          butir={[
+                            { label: "Email", nilai: email, penuh: true },
+                            { label: "Nomor HP", nilai: hp, penuh: true, kelasNilai: "kp-angka" },
+                            { label: "Juga di grup", nilai: grupLainnya(), penuh: true },
+                          ]}
+                        />
                       </td>
                       <td className="rs-kol-lebar">{email}</td>
                       <td className="kp-angka rs-kol-lebar">{hp}</td>

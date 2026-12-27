@@ -664,17 +664,18 @@ h1, h2, h3 { font-family: var(--f-heading); }
 }
 /* TD-1020 (kehadiran), TD-1120 (hasil impor), TD-1140: tabel ringkas di ponsel (KEPUTUSAN-2220). Pola umumnya dipindah ke
    @rs/ui (tabel-ringkas.css: .rs-tabel-ringkas, .rs-kol-lebar, .rs-ringkas-ponsel; TD-1501) dan dipakai juga Back Office.
-   Tabel korporat membawa .rs-tabel-ringkas dan .kp-tabel-ringkas; di sini hanya aturan khusus korporat. */
+   Tabel korporat hanya membawa .rs-tabel-ringkas (hook .kp-tabel-ringkas dihapus, TD-1543); di sini hanya aturan khusus
+   korporat yang menumpang pada kelas bersama itu. */
 /* US-1914 (ringkasan hasil, KR-39): kesimpulan sebagai teks netral tanpa warna atau ikon penilaian kesehatan; keterangan
    persetujuan di bawahnya memakai .kp-catatan (K2). */
 .kp-kesimpulan { display: block; font-weight: 700; }
 .kp-kesimpulan__ket { display: block; margin-top: var(--s1); }
 @media (max-width: 599px) {
-  .kp-tabel-ringkas .kp-undangan { min-width: 0; } /* Peserta pesanan: kolom Undangan berbagi lebar dengan Nama */
+  .rs-tabel-ringkas .kp-undangan { min-width: 0; } /* Peserta pesanan: kolom Undangan berbagi lebar dengan Nama */
 }
 /* TD-1140: daftar grup di ponsel: ikon kategori (hiasan, aria-hidden) disembunyikan seperti avatar daftar peserta, supaya
    nama dan ringkasan sejajar dan "Terakhir diubah" muat satu baris. */
-@media (max-width: 599px) { .kp-tabel-ringkas .kp-nama-ava > .kp-titik-grup { display: none; } }
+@media (max-width: 599px) { .rs-tabel-ringkas .kp-nama-ava > .kp-titik-grup { display: none; } }
 .kp-ubin__satuan { font-family: var(--f-sans); font-size: 15px; line-height: 22px; font-weight: 500; letter-spacing: 0; color: var(--c-text-secondary); } /* K2 */
 .kp-ubin__detail { color: var(--c-text-secondary); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); } /* K2 */
 .kp-ubin__tautan { display: inline-flex; align-items: center; gap: 2px; min-height: 32px; margin-top: var(--s1); align-self: flex-start; font-weight: 700; text-decoration: none; } /* K6 */

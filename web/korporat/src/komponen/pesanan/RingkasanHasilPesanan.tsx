@@ -1,7 +1,7 @@
 "use client";
 
 import { gabungHalaman } from "@rs/api-client";
-import { Alert, Badge, Button, DataTable, Dialog, EmptyState, Icon, PageHeader, Skeleton } from "@rs/ui";
+import { Alert, Badge, Button, DataTable, Dialog, EmptyState, Icon, PageHeader, RingkasPonsel, Skeleton } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
@@ -222,7 +222,7 @@ export function RingkasanHasilPesanan({ csrfToken, id, klien, arahkan, simpan }:
           ) : (
             <>
               {/* Ponsel (< 600 px): dua kolom (Nama, Ringkasan); nomor induk berlabel di bawah nama (pola TD-1020). */}
-              <DataTable caption="Ringkasan hasil peserta" className="rs-tabel-ringkas kp-tabel-ringkas">
+              <DataTable caption="Ringkasan hasil peserta" className="rs-tabel-ringkas">
                 <thead>
                   <tr>
                     <th scope="col">Nama</th>
@@ -248,12 +248,7 @@ export function RingkasanHasilPesanan({ csrfToken, id, klien, arahkan, simpan }:
                           ) : (
                             <span>{p.full_name}</span>
                           )}
-                          <dl className="rs-ringkas-ponsel">
-                            <div>
-                              <dt>Nomor induk</dt>
-                              <dd>{terdaftar ? (p.employee_number ?? "-") : "-"}</dd>
-                            </div>
-                          </dl>
+                          <RingkasPonsel butir={[{ label: "Nomor induk", nilai: terdaftar ? (p.employee_number ?? "-") : "-" }]} />
                         </th>
                         <td className="rs-kol-lebar">{terdaftar && p.employee_number !== null ? p.employee_number : <span className="kp-tanpa-nilai">-</span>}</td>
                         <td>

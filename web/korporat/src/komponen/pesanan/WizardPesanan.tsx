@@ -11,6 +11,7 @@ import {
   PageHeader,
   RadioCard,
   RadioCardGroup,
+  RingkasPonsel,
   Skeleton,
   Stepper,
   TextField,
@@ -879,7 +880,7 @@ function LangkahPeserta({
                 {data.groups.length === 0 ? "Semua peserta aktif" : `Dari ${String(data.groups.length)} grup`}
               </span>
             </div>
-            <DataTable caption="Pratinjau peserta pesanan" className="kp-tabel-pratinjau rs-tabel-ringkas kp-tabel-ringkas">
+            <DataTable caption="Pratinjau peserta pesanan" className="kp-tabel-pratinjau rs-tabel-ringkas">
               <thead>
                 <tr>
                   <th scope="col">Nama</th>
@@ -915,20 +916,13 @@ function LangkahPeserta({
                       <th scope="row">
                         {p.full_name}
                         {/* Ponsel (TD-1140, KEPUTUSAN-2220): kolom sekunder berlabel di bawah nama; CSS menampilkan salah satunya. */}
-                        <dl className="rs-ringkas-ponsel">
-                          <div className="rs-ringkas-ponsel__penuh">
-                            <dt>Email</dt>
-                            <dd>{email}</dd>
-                          </div>
-                          <div className="rs-ringkas-ponsel__penuh">
-                            <dt>Nomor HP</dt>
-                            <dd>{hp}</dd>
-                          </div>
-                          <div className="rs-ringkas-ponsel__penuh">
-                            <dt>Grup</dt>
-                            <dd>{grupP}</dd>
-                          </div>
-                        </dl>
+                        <RingkasPonsel
+                          butir={[
+                            { label: "Email", nilai: email, penuh: true },
+                            { label: "Nomor HP", nilai: hp, penuh: true },
+                            { label: "Grup", nilai: grupP, penuh: true },
+                          ]}
+                        />
                       </th>
                       <td className="rs-kol-lebar">{email}</td>
                       <td className="rs-kol-lebar">{hp}</td>

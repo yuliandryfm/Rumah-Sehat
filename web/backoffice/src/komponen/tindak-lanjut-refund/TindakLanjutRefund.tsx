@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Card } from "@rs/ui";
+import { Alert, Badge, Button, Card, RingkasPonsel } from "@rs/ui";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { buatKlienTindakLanjut, type Gagal, type HasilRefund, type KlienTindakLanjut, type RefundTindakLanjut } from "../../lib/tindak-lanjut-refund/klien.ts";
 import {
@@ -17,7 +17,6 @@ import {
 } from "../../lib/tindak-lanjut-refund/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { DialogKirimUlang, DialogTransferManual } from "./DialogTindakLanjut.tsx";
 
 export interface TindakLanjutRefundProps {

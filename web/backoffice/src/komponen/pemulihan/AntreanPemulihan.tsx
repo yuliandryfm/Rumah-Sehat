@@ -1,7 +1,7 @@
 "use client";
 
 import { RC } from "@rs/api-client";
-import { Alert, Badge, Button, Card } from "@rs/ui";
+import { Alert, Badge, Button, Card, RingkasPonsel } from "@rs/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buatKlienPemulihan, type Gagal, type KlienPemulihan } from "../../lib/pemulihan/klien.ts";
 import {
@@ -22,7 +22,7 @@ import { AksiPemulihan } from "./AksiPemulihan.tsx";
 import { DetailPemulihan } from "./DetailPemulihan.tsx";
 import { FormCatatPermintaan } from "./FormCatatPermintaan.tsx";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
+import { useFokusPanelDetail } from "../useFokusPanelDetail.ts";
 
 const JAM_SISTEM = (): number => Date.now();
 
@@ -56,6 +56,8 @@ export function AntreanPemulihan({ csrfToken, subPeran, klien, jam }: AntreanPem
   const [detail, setDetail] = useState<Detail | null>(null);
   const [galatDetail, setGalatDetail] = useState<Gagal | null>(null);
   const [sibukDetail, setSibukDetail] = useState(false);
+  // Panel detail di bawah tabel (ponsel): digulir ke awal dan fokus ke judulnya setelah isi tiba (TD-2501).
+  const panelRef = useFokusPanelDetail(detail !== null || galatDetail !== null ? bukaId : null);
   /** Nomor permintaan antrean terakhir: jawaban terlambat (tab sudah berganti) dibuang. */
   const urutan = useRef(0);
   /** Nomor permintaan detail terakhir: detail baris lama yang datang terlambat dibuang. */
@@ -247,7 +249,7 @@ export function AntreanPemulihan({ csrfToken, subPeran, klien, jam }: AntreanPem
         </section>
 
         {bukaId === null ? null : (
-          <section aria-label="Detail permintaan" className="bo-verif-detail">
+          <section ref={panelRef} aria-label="Detail permintaan" className="bo-verif-detail">
             {detail === null && galatDetail === null ? <Card loading aria-label="Memuat detail" /> : null}
             {detail === null ? null : (
               <DetailPemulihan detail={detail}>

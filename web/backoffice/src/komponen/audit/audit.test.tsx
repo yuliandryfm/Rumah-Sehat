@@ -15,7 +15,7 @@ import {
   type ItemAudit,
 } from "../../lib/audit/model.ts";
 import { ITEM_NAV, menuUntuk } from "../../lib/navigasi.ts";
-import { PanelAuditLog } from "./PanelAuditLog.tsx";
+import { PanelAuditLog, ringkasFilterAudit } from "./PanelAuditLog.tsx";
 import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 
 const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
@@ -214,6 +214,63 @@ describe("daftar audit log", () => {
     expect(screen.getByText(/Peran berupa kode/)).toBeTruthy();
     expect(daftar).toHaveBeenCalledTimes(1);
     expect(screen.getByRole<HTMLInputElement>("textbox", { name: "ID akun aktor" }).getAttribute("aria-invalid")).toBe("true");
+  });
+});
+
+// trace: TD-2542 (filter Audit log terlipat di ponsel, pola TD-2506; CSS media query dibuktikan E2E AL-2)
+describe("filter terlipat di ponsel", () => {
+  test("tombol Filter mengendalikan grup isian dan meringkas filter yang DITERAPKAN, bukan isian yang belum dicari", async () => {
+    const daftar = vi.fn(() => ok({ items: [item()], hasMore: false, nextCursor: null }));
+    render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ daftar })} />);
+    await screen.findByText("E-07 Verifikasi identitas");
+    const tombol = screen.getByRole("button", { name: /^Filter/ });
+    const grup = screen.getByRole("group", { name: "Saring audit log" });
+    expect(tombol.getAttribute("aria-expanded")).toBe("false");
+    expect(tombol.getAttribute("aria-controls")).toBe(grup.id);
+    expect(grup.classList.contains("bo-filter-baris--lipat")).toBe(true);
+    expect(grup.hasAttribute("data-terbuka")).toBe(false);
+    expect(tombol.textContent).toContain("Semua event");
+    fireEvent.click(tombol);
+    expect(tombol.getAttribute("aria-expanded")).toBe("true");
+    expect(grup.hasAttribute("data-terbuka")).toBe(true);
+    fireEvent.change(within(grup).getByLabelText("Jenis event"), { target: { value: "e_07" } });
+    fireEvent.change(within(grup).getByLabelText("Hasil"), { target: { value: "failure" } });
+    // Belum dicari: ringkasan tetap menyebut filter yang sedang berlaku pada tabel.
+    expect(tombol.textContent).toContain("Semua event");
+    fireEvent.click(screen.getByRole("button", { name: "Cari" }));
+    await waitFor(() => { expect(daftar).toHaveBeenCalledTimes(2); });
+    expect(tombol.textContent).toContain("Event: E-07 Verifikasi identitas · Hasil: Gagal");
+    fireEvent.click(tombol);
+    expect(tombol.getAttribute("aria-expanded")).toBe("false");
+    // Cari dan Atur ulang tetap dapat ditekan saat terlipat; Atur ulang mengembalikan ringkasan.
+    fireEvent.click(screen.getByRole("button", { name: "Atur ulang" }));
+    await waitFor(() => { expect(daftar).toHaveBeenCalledTimes(3); });
+    expect(tombol.textContent).toContain("Semua event");
+  });
+
+  test("negatif: isian salah saat filter terlipat membuka panel filter agar pesan galat terlihat, tanpa mencari", async () => {
+    const daftar = vi.fn(() => ok({ items: [item()], hasMore: false, nextCursor: null }));
+    render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ daftar })} />);
+    await screen.findByText("E-07 Verifikasi identitas");
+    const tombol = screen.getByRole("button", { name: /^Filter/ });
+    fireEvent.click(tombol);
+    fireEvent.change(screen.getByLabelText("ID akun aktor"), { target: { value: "bukan-uuid" } });
+    fireEvent.click(tombol);
+    expect(tombol.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Cari" }));
+    expect(await screen.findByText("ID akun harus berupa UUID.")).toBeTruthy();
+    expect(tombol.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("group", { name: "Saring audit log" }).hasAttribute("data-terbuka")).toBe(true);
+    expect(daftar).toHaveBeenCalledTimes(1);
+  });
+
+  test("ringkasFilterAudit: label dan nilai berurutan, nilai kosong dan spasi dilewati", () => {
+    expect(ringkasFilterAudit(FILTER_KOSONG)).toEqual([]);
+    expect(ringkasFilterAudit({ ...FILTER_KOSONG, dari: "2027-03-01T08:00", peran: "  ", ip: " 198.51.100.1 ", hasil: "success" })).toEqual([
+      "Dari: 2027-03-01 08:00",
+      "Hasil: Sukses",
+      "IP: 198.51.100.1",
+    ]);
   });
 });
 

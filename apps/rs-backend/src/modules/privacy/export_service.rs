@@ -5,14 +5,14 @@
 //!   Selesai; masa unduh 7 hari sejak Selesai.
 //! - URL unduh ([`download_url`]): autentikasi ulang `auth_time` ≤ 5 menit (`401` `2008` tanpa efek, US-1604 AC2 seperti
 //!   US-1602 AC1). Unduhan pertama menyusun salinan dari modul pemilik datanya (lewat `api.rs` masing-masing: `profile`,
-//!   `ordering`, `payment`, `notification`; TD-1420; keterangan riwayat status pesanan dibuka modul `ordering` dengan
-//!   keyring DEK, TD-2361), menulis
+//!   `ordering`, `payment`, `notification`; TD-1420; keterangan riwayat status pesanan dan isi keluhan awal konsultasi
+//!   dibuka lewat modul `ordering` dengan keyring DEK, TD-2361, TD-2360), menulis
 //!   objek ke bucket `export` di luar transaksi, lalu `stored_file`, `data_export_package`, dan event E-12 di satu
 //!   `audit::in_audited_tx`. Unduhan berikutnya hanya menulis E-12. Setiap unduhan menerbitkan URL baru berumur
 //!   pendek (`DOWNLOAD_URL_TTL`, ADR-018 butir 3) setelah E-12 di-commit; berkas hanya dapat dibuka akun pemohon
 //!   (`FileAccess::Owner`).
 //!
-//! Tidak pernah mencatat isi salinan (termasuk keterangan riwayat status yang sudah dibuka), URL, nomor permintaan, atau
+//! Tidak pernah mencatat isi salinan (termasuk keterangan riwayat status dan keluhan awal yang sudah dibuka), URL, nomor permintaan, atau
 //! ID subjek di application log.
 
 use super::dsr_domain::{DataSubjectRequestType, RequestStatus};
@@ -20,8 +20,8 @@ use super::dsr_repo::{self, RepoError, RequestHeader};
 use super::export_domain::{
     AccountContact, AddressRecord, ConsultationDetail, DocumentInput, ExportFormat, IdentityRecord,
     NotificationRecord, OrderDetail, OrderRecord, PaymentRecord, PersonRecord, RefundRecord,
-    RegistrationDetail, StatusEventRecord, UnpaidAttemptRecord, available_until, build_document,
-    produces_copy, still_downloadable,
+    RegistrationDetail, StatusEventRecord, UnconfirmedReceiptRecord, UnpaidAttemptRecord,
+    available_until, build_document, produces_copy, still_downloadable,
 };
 use super::export_repo::{self as repo, NewPackage};
 use crate::modules::corporate::api as corporate;
@@ -164,8 +164,8 @@ pub(super) struct Ctx<'a> {
     pub(super) clock: &'a dyn Clock,
     pub(super) storage: &'a FileStorage,
     pub(super) identity: &'a IdentityServices,
-    /// Keyring DEK untuk membuka keterangan riwayat status pesanan (TD-2361); `None` = belum terpasang (salinan yang
-    /// memuat keterangan dijawab `503`, bukan disalin tanpa isi).
+    /// Keyring DEK untuk membuka keterangan riwayat status pesanan (TD-2361) dan keluhan awal konsultasi (TD-2360);
+    /// `None` = belum terpasang (salinan yang memuat keterangan atau keluhan dijawab `503`, bukan disalin tanpa isi).
     pub(super) keyring: Option<&'a dyn crypto::DataKeyring>,
 }
 
@@ -298,6 +298,15 @@ fn person(r: &profile::CareRecipientRecord) -> PersonRecord<'_> {
     }
 }
 
+fn refund_record(r: &payment::PatientRefundSummary) -> RefundRecord {
+    RefundRecord {
+        status: r.status.as_str(),
+        amount_idr: r.amount_idr,
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+    }
+}
+
 fn order_record<'a>(
     o: &'a ExportedOrder,
     payments: &'a HashMap<Uuid, OrderPaymentRecord>,
@@ -312,6 +321,7 @@ fn order_record<'a>(
             health_worker_name: c.health_worker_name.as_deref(),
             health_worker_profession: c.health_worker_profession,
             has_chief_complaint: c.has_chief_complaint,
+            chief_complaint: c.chief_complaint.as_ref().map(|t| t.expose().as_str()),
         }))
     } else {
         OrderDetail::Registration(o.registration.as_ref().map(|r| RegistrationDetail {
@@ -341,14 +351,19 @@ fn order_record<'a>(
                 method_name: &c.method_name,
             }),
         refunds: paid
+            .map(|p| p.refunds.iter().map(refund_record).collect())
+            .unwrap_or_default(),
+        unconfirmed_payment_receipts: paid
             .map(|p| {
-                p.refunds
+                p.unconfirmed_receipts
                     .iter()
-                    .map(|r| RefundRecord {
-                        status: r.status.as_str(),
+                    .map(|r| UnconfirmedReceiptRecord {
+                        received_at: r.received_at,
                         amount_idr: r.amount_idr,
-                        created_at: r.created_at,
-                        updated_at: r.updated_at,
+                        outcome: r.outcome,
+                        method_code: &r.method_code,
+                        method_name: &r.method_name,
+                        refund: r.refund.as_ref().map(refund_record),
                     })
                     .collect()
             })

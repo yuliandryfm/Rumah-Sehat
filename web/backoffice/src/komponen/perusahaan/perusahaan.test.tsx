@@ -13,6 +13,7 @@ import {
 import * as halaman from "../../app/(terautentikasi)/verifikasi-perusahaan/page.tsx";
 import { PanelPerusahaan } from "./PanelPerusahaan.tsx";
 import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
+import { pasangLayar } from "../fokus-panel-uji.ts";
 
 const NIB = "9120000000099";
 const NPWP = "012345678901234";
@@ -593,5 +594,34 @@ describe("Buat perusahaan (US-1903)", () => {
       expect(c.bff.some((x) => x.url.endsWith("/corporate-clients"))).toBe(false);
       expect(JSON.stringify(g3)).not.toContain("X-Sig");
     });
+  });
+});
+
+// trace: TD-2501 (panel detail di bawah tabel di ponsel: digulir ke layar dan fokus ke judul)
+describe("panel detail di ponsel", () => {
+  test("Buka di ponsel: panel Detail perusahaan digulir ke layar dan fokus pindah ke nama perusahaan", async () => {
+    const { gulir, pulihkan } = pasangLayar({ ponsel: true });
+    try {
+      await bukaPanel(klienUji());
+      const panel = screen.getByRole("region", { name: "Detail perusahaan" });
+      expect(gulir).toHaveBeenCalledTimes(1);
+      expect(gulir.mock.contexts[0]).toBe(panel);
+      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "PT Sintetis Sejahtera" }));
+    } finally {
+      pulihkan();
+    }
+  });
+
+  test("negatif: detail gagal dimuat di ponsel: panel tetap digulir dan menerima fokus agar galatnya terbaca", async () => {
+    const { gulir, pulihkan } = pasangLayar({ ponsel: true });
+    try {
+      render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ detail: () => gagal(500) })} />);
+      fireEvent.click(await screen.findByRole("button", { name: /Buka\s*pengajuan/ }));
+      const panel = await screen.findByRole("region", { name: "Detail perusahaan" });
+      await waitFor(() => { expect(gulir).toHaveBeenCalledTimes(1); });
+      expect(document.activeElement).toBe(panel);
+    } finally {
+      pulihkan();
+    }
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, DataTable, Icon, PageHeader, Select, Stepper, type IconName } from "@rs/ui";
+import { Alert, Badge, Button, DataTable, Icon, PageHeader, RingkasPonsel, Select, Stepper, type IconName } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { buatKlienGrup, type KlienGrup } from "../../lib/grup/klien.ts";
@@ -582,7 +582,7 @@ function LangkahPeriksa({
           </div>
         )}
       </div>
-      <DataTable caption="Hasil pemeriksaan per baris berkas" className="kp-impor__tabel rs-tabel-ringkas kp-tabel-ringkas">
+      <DataTable caption="Hasil pemeriksaan per baris berkas" className="kp-impor__tabel rs-tabel-ringkas">
         <thead>
           <tr>
             <th scope="col" className="rs-dt__num">
@@ -648,32 +648,29 @@ function BarisPratinjau({ r, adaGrup }: { r: BarisImpor; adaGrup: boolean }) {
         {r.full_name === null ? kosong : <span>{r.full_name}</span>}
         {/* TD-1120 ponsel (<600 px): status, keterangan, email, dan nomor HP berlabel di bawah nama (pola KEPUTUSAN-1882),
             tanpa gulir menyamping yang menyembunyikan alasan penolakan. */}
-        <dl className="rs-ringkas-ponsel">
-          <div>
-            <dt>Status</dt>
-            <dd>{lencana}</dd>
-          </div>
-          {ket.length === 0 ? null : (
-            <div className="rs-ringkas-ponsel__penuh kp-impor__ket">
-              <dt>Keterangan</dt>
-              <dd>
-                <ul>
-                  {ket.map((k) => (
-                    <li key={k}>{k}</li>
-                  ))}
-                </ul>
-              </dd>
-            </div>
-          )}
-          <div className="rs-ringkas-ponsel__penuh">
-            <dt>Email</dt>
-            <dd>{r.email_masked ?? "-"}</dd>
-          </div>
-          <div className="rs-ringkas-ponsel__penuh">
-            <dt>Nomor HP</dt>
-            <dd>{r.phone_masked ?? "-"}</dd>
-          </div>
-        </dl>
+        <RingkasPonsel
+          butir={[
+            { label: "Status", nilai: lencana },
+            ...(ket.length === 0
+              ? []
+              : [
+                  {
+                    label: "Keterangan",
+                    penuh: true,
+                    kelas: "kp-impor__ket",
+                    nilai: (
+                      <ul>
+                        {ket.map((k) => (
+                          <li key={k}>{k}</li>
+                        ))}
+                      </ul>
+                    ),
+                  },
+                ]),
+            { label: "Email", nilai: r.email_masked ?? "-", penuh: true },
+            { label: "Nomor HP", nilai: r.phone_masked ?? "-", penuh: true },
+          ]}
+        />
       </td>
       <td className="rs-kol-lebar">{r.email_masked ?? kosong}</td>
       <td className="rs-kol-lebar">{r.phone_masked ?? kosong}</td>

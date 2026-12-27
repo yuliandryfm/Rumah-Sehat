@@ -10,6 +10,7 @@ import {
   EmptyState,
   Icon,
   PageHeader,
+  RingkasPonsel,
   Skeleton,
 } from "@rs/ui";
 import Link from "next/link";
@@ -150,7 +151,7 @@ export function DaftarGrup({ csrfToken, dihapus = false, klien, arahkan, buatId 
           />
         ) : null}
         {butir !== null && butir.length > 0 ? (
-          <DataTable framed={false} className="rs-tabel-ringkas kp-tabel-ringkas" caption="Grup peserta perusahaan Anda, urut nama">
+          <DataTable framed={false} className="rs-tabel-ringkas" caption="Grup peserta perusahaan Anda, urut nama">
             <thead>
               <tr>
                 <th scope="col">Nama grup</th>
@@ -176,16 +177,12 @@ export function DaftarGrup({ csrfToken, dihapus = false, klien, arahkan, buatId 
                       </Link>
                     </span>
                     {/* Ponsel (TD-1140, KEPUTUSAN-2220): anggota dan waktu ubah berlabel di bawah nama grup. */}
-                    <dl className="rs-ringkas-ponsel">
-                      <div>
-                        <dt>Anggota</dt>
-                        <dd className="kp-angka">{g.member_count} peserta</dd>
-                      </div>
-                      <div className="rs-ringkas-ponsel__penuh">
-                        <dt>Terakhir diubah</dt>
-                        <dd className="kp-angka">{formatWib(g.updated_at)}</dd>
-                      </div>
-                    </dl>
+                    <RingkasPonsel
+                      butir={[
+                        { label: "Anggota", nilai: `${String(g.member_count)} peserta`, kelasNilai: "kp-angka" },
+                        { label: "Terakhir diubah", nilai: formatWib(g.updated_at), penuh: true, kelasNilai: "kp-angka" },
+                      ]}
+                    />
                   </td>
                   <td className="kp-angka rs-kol-lebar">{g.member_count} peserta</td>
                   <td className="kp-angka rs-kol-lebar">{formatWib(g.updated_at)}</td>

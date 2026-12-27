@@ -139,7 +139,7 @@ describe("model dan klien rekonsiliasi pembayaran", () => {
 });
 
 describe("layar rekonsiliasi pembayaran", () => {
-  // trace: TD-1542 (daftar rekonsiliasi di ponsel 390 px: Tanggal bisnis dan Temuan tetap, sisanya berlabel)
+  // trace: TD-1542 (daftar rekonsiliasi di ponsel 390 px: Tanggal bisnis dan Temuan tetap, sisanya berlabel), TD-2540 (Lihat di bawah lencana)
   test("daftar menampilkan putaran, temuan, label SIMULASI, dan batas laporan; Jalankan sekarang membuka hasil", async () => {
     const buka = vi.fn();
     const jalankan = vi.fn(() => ok(detail({ run: putaran({ trigger_kind: "manual" }) })));
@@ -162,7 +162,12 @@ describe("layar rekonsiliasi pembayaran", () => {
       tetap: ["Tanggal bisnis", "Temuan", "Aksi"],
       sembunyi: ["Jenis", "Percobaan dicek", "Pelunasan dibandingkan", "Selesai"],
       label: ["Jenis", "Percobaan dicek", "Pelunasan dibandingkan", "Selesai"],
+      aksiBawah: true,
     });
+    // TD-2540: di ponsel lencana temuan kanan atas dan "Lihat ›" tepat di bawahnya (kisi `bo-tabel--lihat-kanan`).
+    expect(tabel.classList.contains("bo-tabel--lihat-kanan")).toBe(true);
+    expect(within(tabel).getByText("1 tinggi").closest("td")?.classList.contains("rs-sel-status")).toBe(true);
+    expect(tautan[0]?.closest("td")?.classList.contains("rs-sel-aksi")).toBe(true);
     expect(screen.getByText(/Pencocokan pelunasan dengan jurnal/)).toBeTruthy();
     expect(screen.getByText(/sumber laporan dari payment gateway belum ditetapkan/)).toBeTruthy();
     expect(await pelanggaranA11y(container)).toEqual([]);

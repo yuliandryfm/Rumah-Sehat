@@ -1,7 +1,7 @@
 "use client";
 
 import { RC } from "@rs/api-client";
-import { Alert, Badge, Button, Card, Icon, TextField } from "@rs/ui";
+import { Alert, Badge, Button, Card, Icon, TextField, RingkasPonsel } from "@rs/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -10,7 +10,6 @@ import { labelStatusPesanan } from "../../lib/mutasi/model.ts";
 import { buatKlienPenyelesaian, type Gagal, type KlienPenyelesaian, type Penutupan } from "../../lib/penyelesaian/klien.ts";
 import { labelPersetujuan, periksaTeks } from "../../lib/penyelesaian/model.ts";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { IsianTeks } from "./bersama.tsx";
 
 export interface DaftarPenutupanProps {
@@ -144,7 +143,7 @@ export function DaftarPenutupan({ csrfToken, klien, onTerkirim }: DaftarPenutupa
           <p className="bo-bantu">Belum ada pengajuan penutupan.</p>
         ) : item === null ? null : (
           <div className="bo-tabel-bungkus">
-            <table className="bo-tabel rs-tabel-ringkas">
+            <table className="bo-tabel rs-tabel-ringkas rs-tabel-ringkas--aksi-bawah bo-tabel--lihat-kanan">
               <caption className="bo-sr">Pengajuan penutupan</caption>
               <thead>
                 <tr>
@@ -181,10 +180,10 @@ export function DaftarPenutupan({ csrfToken, klien, onTerkirim }: DaftarPenutupa
                       <td className="rs-kol-lebar">
                         <Badge tone={o.tone}>{o.label}</Badge>
                       </td>
-                      <td>
+                      <td className="rs-sel-status">
                         <Badge tone={s.tone}>{s.label}</Badge>
                       </td>
-                      <td className="bo-kanan">
+                      <td className="bo-kanan rs-sel-aksi">
                         <Link className="bo-tautan-baris" href={`/penutupan-pesanan/${p.id}`} prefetch={false} aria-label={`Buka pengajuan ${p.invoice_number ?? p.id}`}>
                           Lihat
                           <Icon name="chevron_right" size={16} />

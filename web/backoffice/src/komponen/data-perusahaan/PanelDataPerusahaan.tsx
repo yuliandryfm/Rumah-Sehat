@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Card } from "@rs/ui";
+import { Alert, Badge, Button, Card, RingkasPonsel } from "@rs/ui";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
   buatKlienDataPerusahaan,
@@ -20,7 +20,7 @@ import {
 import { LABEL_DOKUMEN_PERUSAHAAN, type AlasanTolakPerusahaan, type DokumenUrl, type JenisDokumen } from "../../lib/perusahaan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
+import { useFokusPanelDetail } from "../useFokusPanelDetail.ts";
 import { DokumenView } from "../perusahaan/PanelPerusahaan.tsx";
 import { FormTetapkanSuperAdmin } from "./FormTetapkanSuperAdmin.tsx";
 
@@ -63,6 +63,8 @@ export function PanelDataPerusahaan({ csrfToken, klien }: PanelDataPerusahaanPro
   const [terkunci, setTerkunci] = useState(false);
   const [formTetapkan, setFormTetapkan] = useState(false);
   const uid = useId();
+  // Panel detail di bawah tabel (ponsel): digulir ke awal dan fokus ke judulnya setelah isi tiba (TD-2501).
+  const panelRef = useFokusPanelDetail(detail !== null || galatPanel !== null ? bukaId : null);
 
   const tutupPanel = useCallback(() => {
     // Data sensitif (NIB/NPWP lengkap, URL dokumen) dibuang dari memori saat panel ditutup.
@@ -282,7 +284,7 @@ export function PanelDataPerusahaan({ csrfToken, klien }: PanelDataPerusahaanPro
         </section>
 
         {bukaId === null ? null : (
-          <section aria-label="Detail pengajuan" className="bo-verif-detail">
+          <section ref={panelRef} aria-label="Detail pengajuan" className="bo-verif-detail">
             {detail === null && galatPanel === null ? <Card loading aria-label="Memuat detail" /> : null}
             {detail === null ? null : (
               <>

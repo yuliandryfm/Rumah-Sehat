@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Card, StatTile, TextField } from "@rs/ui";
+import { Alert, Badge, Button, Card, StatTile, TextField, RingkasPonsel, type ButirRingkas } from "@rs/ui";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import {
   buatKlienLaporan,
@@ -26,7 +26,6 @@ import {
   type Saringan,
 } from "../../lib/laporan-transaksi/model.ts";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel, type ButirRingkas } from "../RingkasPonsel.tsx";
 
 export interface LaporanTransaksiProps {
   readonly csrfToken: string;

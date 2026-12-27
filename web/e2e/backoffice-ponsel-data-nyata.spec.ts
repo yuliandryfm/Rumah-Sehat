@@ -20,6 +20,10 @@
 //   DN-8  konten: draf berjudul panjang, konten tayang, dan konten terhapus; daftar aktif (varian aksi-bawah) dan filter
 //         Terhapus di 390 px; konten dibuat dan ditayangkan dari editor di 390 px.
 //
+// Tambahan TD-2501 (DN-5, DN-6, DN-7): panel detail antrean di 390 px tergulir ke layar dan judulnya menerima fokus.
+// TD-2540 (DN-2, DN-3): "Lihat ›" tepat di bawah lencana status dan tinggi baris dibatasi. TD-2504 (DN-6): NPWP lama dan
+// baru di tabel banding panel desktop 1440 masing-masing satu baris.
+//
 // Dijalankan hanya lewat `bash scripts/e2e-korporat.sh backoffice-ponsel-data-nyata.spec.ts` (stack sekali pakai).
 // Cuplikan tinjauan visual 1440 dan 390 px hanya bila E2E_CUPLIKAN_TD1701=<direktori lokal> diisi.
 
@@ -110,6 +114,39 @@ async function terjangkau(aksi: Locator, nama: string, tautanTeks = false): Prom
   }
   // WCAG 2.2 SC 2.5.8 (ukuran target minimum 24 x 24 px CSS).
   expect(k?.height ?? 0, `${nama}: target sentuh terlalu pendek`).toBeGreaterThanOrEqual(24);
+}
+
+/**
+ * TD-2540: di daftar yang aksinya hanya "Lihat ›" (rekonsiliasi, penutupan), tautan berada di kolom kanan tepat di
+ * bawah lencana status (kisi `bo-tabel--lihat-kanan`), bukan kolom sendiri yang menyempitkan sel utama; tinggi baris di
+ * 390 px dibatasi supaya ringkasan tidak kembali memanjang.
+ */
+async function lihatDiBawahLencana(baris: Locator, lencana: Locator, lihat: Locator, nama: string, maksTinggi: number): Promise<void> {
+  const [b, l, t] = await Promise.all([baris.boundingBox(), lencana.boundingBox(), lihat.boundingBox()]);
+  expect(b !== null && l !== null && t !== null, nama).toBe(true);
+  if (b === null || l === null || t === null) return;
+  expect(t.y, `${nama}: Lihat tidak di bawah lencana`).toBeGreaterThanOrEqual(l.y + l.height - 1);
+  expect(t.y - (l.y + l.height), `${nama}: Lihat jauh dari lencana`).toBeLessThanOrEqual(16);
+  // Rata kanan dengan lencana (tautan memakai margin negatif 8 px sebesar padding-nya).
+  expect(Math.abs(t.x + t.width - (l.x + l.width)), `${nama}: Lihat tidak rata kanan dengan lencana`).toBeLessThanOrEqual(12);
+  test.info().annotations.push({ type: "baris", description: `${nama}: tinggi baris ${String(Math.round(b.height))} px di 390 px` });
+  expect(b.height, `${nama}: baris terlalu tinggi di 390 px`).toBeLessThanOrEqual(maksTinggi);
+}
+
+/** TD-2501: panel detail antrean di 390 px digulir ke layar dan fokus pindah ke judulnya setelah Buka. */
+async function panelDifokus(panel: Locator, nama: string): Promise<void> {
+  const judul = panel.getByRole("heading", { level: 2 });
+  await expect(judul, `${nama}: judul panel tidak menerima fokus`).toBeFocused();
+  await expect(judul, `${nama}: judul panel tidak tergulir ke layar`).toBeInViewport({ ratio: 1 });
+}
+
+/** Jumlah baris teks yang dipakai isi sebuah elemen (kotak baris dari Range, bukan tinggi sel yang berpadding). */
+async function jumlahBarisTeks(el: Locator): Promise<number> {
+  return el.evaluate((e) => {
+    const r = document.createRange();
+    r.selectNodeContents(e);
+    return new Set([...r.getClientRects()].map((k) => Math.round(k.top))).size;
+  });
 }
 
 test.beforeAll(async ({ browser }) => {
@@ -251,6 +288,7 @@ test("DN-2: penutupan pesanan: invoice salah ditolak di isian; invoice Lunas dia
   await expect(baris.locator(".rs-badge", { hasText: "Disetujui" })).toBeVisible();
   await expect(baris.locator(".rs-ringkas-ponsel")).toContainText("Status pesanan");
   await terjangkau(baris.getByRole("link", { name: `Buka pengajuan ${invTutup.nomor}` }), "Lihat pengajuan");
+  await lihatDiBawahLencana(baris, baris.locator(".rs-sel-status .rs-badge"), baris.getByRole("link", { name: `Buka pengajuan ${invTutup.nomor}` }), "pengajuan penutupan", 180);
   await keuangan.setViewportSize(DESKTOP);
   await keuangan2.setViewportSize(DESKTOP);
 });
@@ -298,6 +336,7 @@ test("DN-3 (TD-2000): daftar rekonsiliasi: putaran job harian dan Jalankan sekar
   const lihat = baris.nth(1).getByRole("link", { name: /^Buka putaran .+, Job harian, selesai / });
   await expect(lihat).toHaveText("Lihat");
   await terjangkau(lihat, "Lihat putaran kemarin");
+  await lihatDiBawahLencana(baris.nth(1), sel, lihat, "putaran kemarin", 180);
   await lihat.click();
   await keuangan.waitForURL(`**/rekonsiliasi-pembayaran/${putaranKemarin}`);
   await expect(keuangan.getByText(/^Job harian · /)).toBeVisible();
@@ -359,6 +398,7 @@ test("DN-5: verifikasi perusahaan: antrean dua pendaftaran sungguhan di 390 px; 
   await buka.click();
   const detail = verifikator.getByRole("region", { name: "Detail perusahaan" });
   await expect(detail.getByRole("heading", { level: 2 })).toBeVisible();
+  await panelDifokus(detail, "detail verifikasi perusahaan");
   await tidakMelebar(verifikator, "detail verifikasi perusahaan");
   await foto(verifikator, "dn5-detail-ponsel");
   const setujui = detail.getByRole("button", { name: "Setujui" });
@@ -399,12 +439,16 @@ test("DN-6: perubahan data perusahaan: pengajuan HR sungguhan; antrean dan tabel
   const panel = verifikator.getByRole("region", { name: "Detail pengajuan" });
   const banding = panel.getByRole("table", { name: "Perubahan yang diajukan" });
   await expect(banding.getByTestId("baru-legal_name")).toHaveText(namaBaru);
+  await panelDifokus(panel, "detail perubahan data");
   await expect(banding.getByTestId("baru-npwp")).toHaveText(npwpBaru);
   await tidakMelebar(verifikator, "detail perubahan data");
   // Tabel banding pola tabel ringkas (TD-1701): di ponsel hanya kolom Data; nilai lama dan baru berlabel satu baris
   // penuh di bawahnya. NPWP baru (16 digit) tidak terpecah: satu baris teks.
   const hb = { nama: "dn6-banding", sembunyi: ["Saat ini", "Diajukan"], kunci: ["Data"] };
   await periksaDesktop(verifikator, banding, hb);
+  // TD-2504: di panel desktop 1440 NPWP lama dan baru masing-masing satu baris (tidak dipecah overflow-wrap).
+  expect(await jumlahBarisTeks(banding.getByTestId("lama-npwp")), "NPWP lama terpecah di desktop").toBe(1);
+  expect(await jumlahBarisTeks(banding.getByTestId("baru-npwp")), "NPWP baru terpecah di desktop").toBe(1);
   await periksaPonsel(verifikator, banding, hb);
   const npwp = banding.locator("tbody tr").filter({ hasText: "NPWP" }).locator(".rs-ringkas-ponsel dd strong");
   await expect(npwp).toHaveText(npwpBaru);
@@ -442,6 +486,7 @@ test("DN-7: pemulihan akses HR: permintaan publik sungguhan; antrean di 390 px d
   await buka.click();
   const detail = layanan.getByRole("region", { name: "Detail permintaan" });
   await expect(detail.getByRole("heading", { level: 2 })).toBeVisible();
+  await panelDifokus(detail, "detail pemulihan");
   await tidakMelebar(layanan, "detail pemulihan");
   await foto(layanan, "dn7-detail-ponsel");
   const ambil = detail.getByRole("button", { name: "Ambil" });

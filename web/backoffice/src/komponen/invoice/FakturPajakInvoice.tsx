@@ -1,13 +1,12 @@
 "use client";
 
 import { RC } from "@rs/api-client";
-import { Alert, Badge, Button, TextField } from "@rs/ui";
+import { Alert, Badge, Button, TextField, RingkasPonsel } from "@rs/ui";
 import { useMemo, useRef, useState } from "react";
 import { buatKlienFaktur, POLA_NOMOR_FAKTUR, type FakturPajak, type GagalFaktur, type KlienFaktur } from "../../lib/invoice/faktur.ts";
 import { hariIniWib } from "../../lib/mutasi/model.ts";
 import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
 import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface FakturPajakInvoiceProps {
   readonly csrfToken: string;

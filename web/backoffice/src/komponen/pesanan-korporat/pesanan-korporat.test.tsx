@@ -937,6 +937,48 @@ describe("ringkasan hasil peserta (US-1914, KEPUTUSAN-2600)", () => {
     });
   });
 
+  // trace: TD-2321, TD-2420 (kursor keyset: peserta yang sudah tampil bisa muncul lagi di halaman berikutnya)
+  test("negatif: peserta yang muncul lagi di halaman berikutnya hanya tampil sekali dengan keadaan terbaru", async () => {
+    const [andi, bunga] = daftarKehadiran().items;
+    if (andi === undefined || bunga === undefined) throw new Error("data uji");
+    const citra = { ...andi, participant_ref: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a33", full_name: "Citra Ayu", employee_number: "EMP-003" };
+    // Kehadiran Bunga dicatat sesudah halaman pertama dimuat: halaman berikutnya memuatnya lagi sebagai Hadir.
+    const bungaHadir = { ...bunga, attendance_status: "attended" as const, recorded_by: "partner" as const, recorded_at: "2027-01-20T03:00:00Z" };
+    const kehadiran = vi.fn((_: string, kursor?: string) =>
+      ok(
+        kursor === undefined
+          ? daftarKehadiran({ items: [andi, bunga], next_cursor: "k1", has_more: true })
+          : daftarKehadiran({ items: [citra, bungaHadir] }),
+      ),
+    );
+    const catatRingkasan = vi.fn(() => ok({ recorded_count: 1 }));
+    const galatKonsol = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(terjadwal()), kehadiran, catatRingkasan })} />);
+    const tabel = await screen.findByRole("table", { name: "Ringkasan hasil peserta" });
+    expect(within(tabel).queryByRole("combobox", { name: "Kesimpulan Bunga Lestari" })).toBeNull();
+    fireEvent.click(within(tabel.closest("section") ?? document.body).getByRole("button", { name: "Tampilkan lebih banyak" }));
+    await waitFor(() => {
+      expect(within(tabel).getByText("Citra Ayu")).toBeTruthy();
+    });
+    expect(kehadiran).toHaveBeenLastCalledWith(ID, "k1");
+    expect(within(tabel).getAllByText("Bunga Lestari")).toHaveLength(1);
+    const namaBaris = within(tabel)
+      .getAllByRole("rowheader")
+      .map((r) => r.firstChild?.textContent);
+    expect(namaBaris).toEqual(["Andi Pratama", "Citra Ayu", "Bunga Lestari"]);
+    // Keadaan terbaru dipakai: Bunga kini Hadir sehingga dapat diberi kesimpulan, sekali saja.
+    expect(within(tabel).getAllByRole("combobox", { name: "Kesimpulan Bunga Lestari" })).toHaveLength(1);
+    expect(within(tabel).queryByText(/Kehadiran belum dicatat/)).toBeNull();
+    pilihKesimpulan("Bunga Lestari", "Fit");
+    fireEvent.click(screen.getByRole("button", { name: "Tinjau ringkasan (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Catat ringkasan" }));
+    await waitFor(() => {
+      expect(catatRingkasan).toHaveBeenCalledWith(ID, [{ participant_ref: REF_B, conclusion: "fit" }]);
+    });
+    expect(galatKonsol.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+    galatKonsol.mockRestore();
+  });
+
   test("negatif: tanpa peserta Hadir tampil petunjuk mencatat kehadiran, tanpa tombol tinjau", async () => {
     const d = daftarKehadiran();
     const belum = { ...d, items: d.items.map((p) => ({ ...p, attendance_status: "not_recorded" as const, recorded_by: null, recorded_at: null })) };

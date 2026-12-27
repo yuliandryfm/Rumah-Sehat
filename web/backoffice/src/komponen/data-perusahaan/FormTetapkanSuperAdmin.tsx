@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, FileInput, TextField } from "@rs/ui";
+import { Alert, Badge, Button, FileInput, TextField, RingkasPonsel } from "@rs/ui";
 import { useId, useState, type SyntheticEvent } from "react";
 import type { Gagal, KlienDataPerusahaan } from "../../lib/data-perusahaan/klien.ts";
 import {
@@ -13,7 +13,6 @@ import {
   type PerusahaanRingkas,
 } from "../../lib/data-perusahaan/model.ts";
 import { LABEL_STATUS_PERUSAHAAN } from "../../lib/perusahaan/model.ts";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 /** Salinan objek tanpa satu kunci (untuk membersihkan galat per isian). */
 function tanpa<T extends object>(o: T, k: keyof T): T {

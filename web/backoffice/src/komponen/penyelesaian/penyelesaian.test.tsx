@@ -272,6 +272,7 @@ describe("tabel penyelesaian dan penutupan di ponsel", () => {
     expect(kedua?.querySelector(".rs-ringkas-ponsel")?.textContent).toContain("InvoiceTanpa invoice");
   });
 
+  // trace: TD-2540
   test("pengajuan penutupan: Invoice, Pengajuan, dan Lihat tetap; status pesanan dan waktu diajukan berlabel", async () => {
     const { container } = render(<DaftarPenutupan csrfToken="t" klien={klienUji()} />);
     const tabel = await screen.findByRole("table", { name: "Pengajuan penutupan" });
@@ -279,8 +280,14 @@ describe("tabel penyelesaian dan penutupan di ponsel", () => {
       tetap: ["Invoice", "Pengajuan", "Aksi"],
       sembunyi: ["Diajukan", "Status pesanan"],
       label: ["Status pesanan", "Diajukan"],
+      aksiBawah: true,
     });
     expect(tabel.querySelector(".rs-ringkas-ponsel")?.textContent).toMatch(/Status pesanan.?Terjadwal/);
+    // TD-2540: pola ponsel sama dengan daftar rekonsiliasi: status kanan atas, "Lihat ›" tepat di bawahnya.
+    expect(tabel.classList.contains("bo-tabel--lihat-kanan")).toBe(true);
+    const baris = tabel.querySelector("tbody tr");
+    expect(baris?.querySelector(":scope > .rs-sel-status .rs-badge")).toBeTruthy();
+    expect(baris?.querySelector(":scope > .rs-sel-aksi a.bo-tautan-baris")?.textContent).toBe("Lihat");
     expect(await pelanggaranA11y(container)).toEqual([]);
   });
 });

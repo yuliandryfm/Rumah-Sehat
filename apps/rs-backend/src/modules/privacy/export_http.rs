@@ -50,7 +50,7 @@ fn ctx(state: &AppState) -> Ctx<'_> {
         storage: state.files(),
         identity: state.identity(),
         // Keyring DEK yang sama dengan permintaan hak subjek data (satu keyring proses, `cli.rs`); dipakai membuka
-        // keterangan riwayat status pesanan di salinan (TD-2361).
+        // keterangan riwayat status pesanan (TD-2361) dan keluhan awal konsultasi (TD-2360) di salinan.
         keyring: state.data_subject_request_keyring(),
     }
 }

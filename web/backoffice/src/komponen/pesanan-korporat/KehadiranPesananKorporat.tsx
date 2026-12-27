@@ -1,7 +1,7 @@
 "use client";
 
 import { gabungHalaman } from "@rs/api-client";
-import { Alert, Badge, Button, DataTable, Select } from "@rs/ui";
+import { Alert, Badge, Button, DataTable, Select, RingkasPonsel } from "@rs/ui";
 import { useCallback, useEffect, useState } from "react";
 import type {
   DaftarKehadiran,
@@ -12,7 +12,6 @@ import type {
 } from "../../lib/pesanan-korporat/klien.ts";
 import { labelPencatatKehadiran, labelStatusKehadiran } from "../../lib/pesanan-korporat/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 /** Batas catatan per permintaan (server: 1-100). */
 const MAKS_PER_KIRIM = 100;

@@ -8,13 +8,14 @@
 //!   (bentuknya belum ditetapkan dokumen; PDF butuh dependensi baru, HTML butuh perluasan CHECK `mime_type`): belum
 //!   dibuat dan tidak ada di kontrak.
 //! - Isi: profil, identitas, dan anggota keluarga dari modul `profile`; pendaftaran klinik/lab dan pemesanan konsultasi
-//!   beserta riwayat statusnya (dengan keterangan yang dibuka, TD-2361) dari modul `ordering`, pembayaran yang
-//!   diterima, percobaan pembayaran yang tidak dibayar (TD-2361), dan refundnya dari modul `payment`; isi kotak
+//!   beserta riwayat statusnya (dengan keterangan yang dibuka, TD-2361) dan isi keluhan awal konsultasi yang dibuka
+//!   (TD-2360) dari modul `ordering`, pembayaran yang diterima, percobaan pembayaran yang tidak dibayar (TD-2361), dana
+//!   diterima yang tidak mengonfirmasi pesanan (TD-2561), dan refundnya dari modul `payment`; isi kotak
 //!   notifikasi di dalam aplikasi beserta jenis pesanan tujuannya (TD-2460) dari modul `notification` (TD-1420,
 //!   KEPUTUSAN-3440..3443). Kategori lain di US-1604 AC1 (isi chat, catatan konsultasi, resep) belum ada di sistem
 //!   sehingga tidak ada datanya. Data yang sudah ada di modul lain tetapi belum disusun (tiket keluhan, riwayat
-//!   persetujuan, berkas dokumen identitas, kepesertaan program perusahaan, isi keluhan awal konsultasi, dana yang
-//!   diterima tanpa mengonfirmasi pesanan, hasil lab) dan rekam jejak pemrosesan dari audit dinyatakan terang di
+//!   persetujuan, berkas dokumen identitas, kepesertaan program perusahaan, hasil lab) dan rekam jejak pemrosesan dari
+//!   audit dinyatakan terang di
 //!   `omitted_categories` ([`OMITTED_CATEGORIES`],
 //!   usulan TD US-1604-A; KEPUTUSAN-1752, KEPUTUSAN-2502). Setiap kategori baru yang mulai tersimpan di sistem wajib
 //!   masuk salinan atau daftar ini.
@@ -57,16 +58,6 @@ pub(super) const OMITTED_CATEGORIES: &[(&str, &str, &str)] = &[
         "corporate_program_participation",
         "not_yet_included",
         "Data kepesertaan program perusahaan dan pesanan perusahaan yang memuat Anda belum disertakan di salinan ini.",
-    ),
-    (
-        "consultation_chief_complaint",
-        "not_yet_included",
-        "Isi keluhan awal yang Anda tulis saat memesan konsultasi tersimpan terenkripsi dan belum disertakan; salinan hanya menandai ada atau tidaknya keluhan awal.",
-    ),
-    (
-        "uncaptured_payment_receipts",
-        "not_yet_included",
-        "Dana yang diterima tetapi tidak mengonfirmasi pesanan (misalnya pembayaran ganda, nominal tidak sesuai, atau pembayaran terlambat) belum disertakan sebagai pembayaran; refund atas dana itu, bila ada, tercantum di refund pesanannya.",
     ),
     (
         "lab_results",
@@ -183,6 +174,17 @@ pub(super) struct StatusEventRecord<'a> {
     pub(super) note: Option<&'a str>,
 }
 
+/// Dana diterima yang tidak mengonfirmasi pesanan (TD-2561); `refund` = refund atas dana itu bila ada (juga tercantum
+/// di daftar refund pesanan).
+pub(super) struct UnconfirmedReceiptRecord<'a> {
+    pub(super) received_at: OffsetDateTime,
+    pub(super) amount_idr: i64,
+    pub(super) outcome: &'a str,
+    pub(super) method_code: &'a str,
+    pub(super) method_name: &'a str,
+    pub(super) refund: Option<RefundRecord>,
+}
+
 /// Satu refund pesanan (status dari sudut pandang pasien).
 pub(super) struct RefundRecord {
     pub(super) status: &'static str,
@@ -208,6 +210,9 @@ pub(super) struct ConsultationDetail<'a> {
     pub(super) health_worker_name: Option<&'a str>,
     pub(super) health_worker_profession: Option<&'a str>,
     pub(super) has_chief_complaint: bool,
+    /// Isi keluhan awal yang sudah dibuka (TD-2360); `None` bila tidak diisi atau wadahnya sudah dimusnahkan. Tidak
+    /// pernah ke log.
+    pub(super) chief_complaint: Option<&'a str>,
 }
 
 /// Detail per jenis pesanan; `None` = detail tidak ditemukan (pesanannya tetap disalin).
@@ -232,6 +237,8 @@ pub(super) struct OrderRecord<'a> {
     pub(super) refunds: Vec<RefundRecord>,
     /// Percobaan pembayaran tanpa dana masuk, terbaru dulu (TD-2361).
     pub(super) unpaid_payment_attempts: Vec<UnpaidAttemptRecord<'a>>,
+    /// Dana diterima yang tidak mengonfirmasi pesanan, terbaru dulu (TD-2561).
+    pub(super) unconfirmed_payment_receipts: Vec<UnconfirmedReceiptRecord<'a>>,
     /// Riwayat status, versi naik (TD-2361).
     pub(super) status_history: Vec<StatusEventRecord<'a>>,
 }
@@ -291,6 +298,15 @@ fn opt_ts(t: Option<OffsetDateTime>) -> Result<Value, DocumentError> {
     Ok(json!(t.map(ts).transpose()?))
 }
 
+fn refund(r: &RefundRecord) -> Result<Value, DocumentError> {
+    Ok(json!({
+        "status": r.status,
+        "amount_idr": r.amount_idr,
+        "created_at": ts(r.created_at)?,
+        "updated_at": ts(r.updated_at)?,
+    }))
+}
+
 fn order(o: &OrderRecord<'_>) -> Result<Value, DocumentError> {
     let payment = match &o.payment {
         Some(p) => json!({
@@ -304,12 +320,19 @@ fn order(o: &OrderRecord<'_>) -> Result<Value, DocumentError> {
     let refunds = o
         .refunds
         .iter()
+        .map(refund)
+        .collect::<Result<Vec<_>, DocumentError>>()?;
+    let unconfirmed = o
+        .unconfirmed_payment_receipts
+        .iter()
         .map(|r| {
             Ok(json!({
-                "status": r.status,
+                "received_at": ts(r.received_at)?,
                 "amount_idr": r.amount_idr,
-                "created_at": ts(r.created_at)?,
-                "updated_at": ts(r.updated_at)?,
+                "outcome": r.outcome,
+                "method_code": r.method_code,
+                "method_name": r.method_name,
+                "refund": r.refund.as_ref().map(refund).transpose()?,
             }))
         })
         .collect::<Result<Vec<_>, DocumentError>>()?;
@@ -356,6 +379,7 @@ fn order(o: &OrderRecord<'_>) -> Result<Value, DocumentError> {
         "quoted_price_idr": o.quoted_price_idr,
         "payment": payment,
         "unpaid_payment_attempts": unpaid,
+        "unconfirmed_payment_receipts": unconfirmed,
         "refunds": refunds,
         "status_history": history,
     });
@@ -405,6 +429,10 @@ fn order(o: &OrderRecord<'_>) -> Result<Value, DocumentError> {
             obj.insert(
                 "has_chief_complaint".into(),
                 json!(d.map(|d| d.has_chief_complaint)),
+            );
+            obj.insert(
+                "chief_complaint".into(),
+                json!(d.and_then(|d| d.chief_complaint)),
             );
         }
     }
@@ -588,7 +616,8 @@ mod tests {
             .map(|c| c["category"].as_str().unwrap())
             .collect();
         // trace: TD-1420 (pendaftaran/pembayaran, konsultasi, notifikasi kini disalin; hasil lab tetap dinyatakan
-        // terang karena bentuknya menunggu keputusan owner)
+        // terang karena bentuknya menunggu keputusan owner); TD-2360/TD-2561 (keluhan awal dan dana yang tidak
+        // mengonfirmasi pesanan kini disalin)
         assert_eq!(
             omitted,
             [
@@ -596,18 +625,15 @@ mod tests {
                 "consent_records",
                 "identity_document",
                 "corporate_program_participation",
-                "consultation_chief_complaint",
-                "uncaptured_payment_receipts",
                 "lab_results",
                 "processing_history"
             ]
         );
-        assert_eq!(v["omitted_categories"][7]["reason"], "not_yet_available");
-        assert_eq!(v["omitted_categories"][6]["reason"], "not_yet_included");
-        assert_eq!(v["omitted_categories"][5]["reason"], "not_yet_included");
+        assert_eq!(v["omitted_categories"][5]["reason"], "not_yet_available");
+        assert_eq!(v["omitted_categories"][4]["reason"], "not_yet_included");
         assert_eq!(v["omitted_categories"][0]["reason"], "not_yet_included");
         assert!(
-            v["omitted_categories"][6]["note"]
+            v["omitted_categories"][4]["note"]
                 .as_str()
                 .unwrap()
                 .contains("menunggu keputusan")
@@ -669,6 +695,19 @@ mod tests {
                         created_at: at,
                         updated_at: at,
                     }],
+                    unconfirmed_payment_receipts: vec![UnconfirmedReceiptRecord {
+                        received_at: datetime!(2027-03-01 02:05 UTC),
+                        amount_idr: 110_000,
+                        outcome: "duplicate",
+                        method_code: "QRIS",
+                        method_name: "QRIS Sintetis",
+                        refund: Some(RefundRecord {
+                            status: "processing",
+                            amount_idr: 110_000,
+                            created_at: at,
+                            updated_at: at,
+                        }),
+                    }],
                     unpaid_payment_attempts: vec![UnpaidAttemptRecord {
                         created_at: datetime!(2027-03-01 01:00 UTC),
                         method_code: "VA_SINTETIS",
@@ -719,9 +758,18 @@ mod tests {
                         health_worker_name: Some("Dokter Sintetis"),
                         health_worker_profession: Some("doctor"),
                         has_chief_complaint: true,
+                        chief_complaint: Some("Keluhan sintetis"),
                     })),
                     payment: None,
                     refunds: vec![],
+                    unconfirmed_payment_receipts: vec![UnconfirmedReceiptRecord {
+                        received_at: at,
+                        amount_idr: 70_000,
+                        outcome: "amount_mismatch",
+                        method_code: "VA_SINTETIS",
+                        method_name: "VA Sintetis",
+                        refund: None,
+                    }],
                     unpaid_payment_attempts: vec![],
                     status_history: vec![],
                 },
@@ -738,6 +786,7 @@ mod tests {
                     detail: OrderDetail::Registration(None),
                     payment: None,
                     refunds: vec![],
+                    unconfirmed_payment_receipts: vec![],
                     unpaid_payment_attempts: vec![],
                     status_history: vec![],
                 },
@@ -775,6 +824,14 @@ mod tests {
         assert_eq!(history[1]["to_status"], "cancelled_by_patient");
         assert_eq!(history[1]["reason_code"], "patient_request");
         assert_eq!(history[1]["note"], "Keterangan sintetis");
+        // TD-2561: dana yang tidak mengonfirmasi pesanan beserta refund atas dana itu.
+        let receipt = &regs[0]["unconfirmed_payment_receipts"][0];
+        assert_eq!(receipt["received_at"], "2027-03-01T02:05:00Z");
+        assert_eq!(receipt["outcome"], "duplicate");
+        assert_eq!(receipt["amount_idr"], 110_000);
+        assert_eq!(receipt["method_name"], "QRIS Sintetis");
+        assert_eq!(receipt["refund"]["status"], "processing");
+        assert_eq!(regs[1]["unconfirmed_payment_receipts"], json!([]));
         assert_eq!(regs[1]["unpaid_payment_attempts"], json!([]));
         assert_eq!(regs[1]["status_history"], json!([]));
         // Detail yang tidak ditemukan: pesanan tetap disalin dengan nilai kosong.
@@ -786,6 +843,13 @@ mod tests {
         assert_eq!(consults[0]["consultation_mode"], "video");
         assert_eq!(consults[0]["health_worker"]["profession"], "doctor");
         assert_eq!(consults[0]["has_chief_complaint"], true);
+        // TD-2360: isi keluhan awal yang sudah dibuka.
+        assert_eq!(consults[0]["chief_complaint"], "Keluhan sintetis");
+        assert_eq!(
+            consults[0]["unconfirmed_payment_receipts"][0]["outcome"],
+            "amount_mismatch"
+        );
+        assert!(consults[0]["unconfirmed_payment_receipts"][0]["refund"].is_null());
         assert!(consults[0].get("service_name").is_none());
         assert_eq!(
             v["in_app_notifications"][0]["target_id"],

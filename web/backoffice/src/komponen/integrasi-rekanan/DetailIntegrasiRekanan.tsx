@@ -1,14 +1,13 @@
 "use client";
 
 import { RC } from "@rs/api-client";
-import { Alert, Badge, Button, Card, Icon, RadioCard, RadioCardGroup } from "@rs/ui";
+import { Alert, Badge, Button, Card, Icon, RadioCard, RadioCardGroup, RingkasPonsel } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { buatKlienIntegrasi, type DetailIntegrasi, type Gagal, type KlienIntegrasi, type StatusPilihan } from "../../lib/integrasi-rekanan/klien.ts";
 import { BATAS_ALASAN, KET_STATUS, badgeIntegrasi, galatAlasan, labelArah, labelPesan, lamaSejak, waktuWib } from "../../lib/integrasi-rekanan/model.ts";
 import { labelIntegrasi, labelJenis, labelSumber, statusRekanan } from "../../lib/pendaftaran-rekanan/model.ts";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface DetailIntegrasiRekananProps {
   readonly csrfToken: string;

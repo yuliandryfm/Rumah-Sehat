@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Card, Icon } from "@rs/ui";
+import { Alert, Badge, Button, Card, Icon, RingkasPonsel } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { buatKlienCms, type Gagal, type KlienCms } from "../../lib/cms/klien.ts";
@@ -26,7 +26,6 @@ import {
 import { DialogAlasan } from "./DialogAlasan.tsx";
 import { LayarTanpaAkses } from "./LayarTanpaAkses.tsx";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface DaftarKontenProps {
   readonly csrfToken: string;

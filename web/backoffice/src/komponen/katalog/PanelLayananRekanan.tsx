@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Checkbox, Skeleton, TextField } from "@rs/ui";
+import { Alert, Badge, Button, Checkbox, Skeleton, TextField, RingkasPonsel } from "@rs/ui";
 import { useCallback, useEffect, useMemo, useState, type SyntheticEvent } from "react";
 import { buatKlienKatalog, type Gagal, type KlienKatalog } from "../../lib/katalog/klien.ts";
 import {
@@ -17,7 +17,6 @@ import {
 } from "../../lib/katalog/model.ts";
 import { DialogAlasan } from "../cms/DialogAlasan.tsx";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface PanelLayananRekananProps {
   readonly csrfToken: string;

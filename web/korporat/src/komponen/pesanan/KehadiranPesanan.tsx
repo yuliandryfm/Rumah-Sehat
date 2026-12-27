@@ -1,7 +1,7 @@
 "use client";
 
 import { gabungHalaman } from "@rs/api-client";
-import { Alert, Badge, Button, DataTable, EmptyState, Icon, type IconName, PageHeader, Skeleton } from "@rs/ui";
+import { Alert, Badge, Button, DataTable, EmptyState, Icon, type IconName, PageHeader, RingkasPonsel, Skeleton } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
@@ -242,7 +242,7 @@ export function KehadiranPesanan({ csrfToken, id, klien, arahkan, simpan }: Keha
                 <>
                   {/* TD-1020: di bawah 600 px tabel dua kolom (Nama, Kehadiran); nomor induk dan undangan berlabel di bawah
                       nama (pola KEPUTUSAN-1882/1991), tanpa gulir menyamping yang memotong kolom Undangan. */}
-                  <DataTable caption="Kehadiran peserta" className="rs-tabel-ringkas kp-tabel-ringkas">
+                  <DataTable caption="Kehadiran peserta" className="rs-tabel-ringkas">
                     <thead>
                       <tr>
                         <th scope="col">Nama</th>
@@ -265,18 +265,12 @@ export function KehadiranPesanan({ csrfToken, id, klien, arahkan, simpan }: Keha
                           <tr key={p.participant_id}>
                             <th scope="row">
                               {terdaftar ? <span>{p.full_name}</span> : <span className="kp-tanpa-nilai">{TEKS_PESERTA_TIDAK_TERDAFTAR}</span>}
-                              <dl className="rs-ringkas-ponsel">
-                                <div>
-                                  <dt>Nomor induk</dt>
-                                  <dd>{nomorInduk ?? "-"}</dd>
-                                </div>
-                                <div>
-                                  <dt>Undangan</dt>
-                                  <dd>
-                                    <Badge tone={u.tone}>{u.label}</Badge>
-                                  </dd>
-                                </div>
-                              </dl>
+                              <RingkasPonsel
+                                butir={[
+                                  { label: "Nomor induk", nilai: nomorInduk ?? "-" },
+                                  { label: "Undangan", nilai: <Badge tone={u.tone}>{u.label}</Badge> },
+                                ]}
+                              />
                             </th>
                             <td className="rs-kol-lebar">{nomorInduk ?? <span className="kp-tanpa-nilai">-</span>}</td>
                             <td className="rs-kol-lebar">

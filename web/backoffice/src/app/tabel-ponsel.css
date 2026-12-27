@@ -31,6 +31,11 @@
   /* Kolom 1 tidak boleh lebih sempit dari nomor itu; teks status yang panjang di kolom 2 yang membungkus. */
   .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr:has(> .rs-sel-utama > .bo-nomor-pesanan) { grid-template-columns: minmax(min-content, 1fr) auto; }
   .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr:hover > :first-child { box-shadow: none; }
+  /* TD-2540: daftar yang aksinya hanya tautan teks "Lihat ›" (rekonsiliasi, penutupan): tautan di kolom 2 tepat di
+     bawah lencana status, sebaris dengan sub-teks, bukan satu baris sendiri; ringkasan berlabel selebar kartu di
+     bawahnya. Aksi berupa tombol tetap satu baris penuh (pola aksi-bawah dasar). */
+  .bo-tabel.rs-tabel-ringkas--aksi-bawah.bo-tabel--lihat-kanan tbody tr > .rs-sel-utama > :not(.rs-ringkas-ponsel) { grid-column: 1; }
+  .bo-tabel.rs-tabel-ringkas--aksi-bawah.bo-tabel--lihat-kanan tbody tr > .rs-sel-aksi { grid-column: 2; grid-row: 2; justify-self: end; margin: -6px -8px 0 0; text-align: right; }
   /* Judul tabel yang terlihat (mis. "Layanan <rekanan>", TD-1542): tabel varian aksi-bawah menjadi blok, jadi caption
      diberi kotak blok sendiri agar rata kiri dan tidak terpecah per kata. */
   .bo-tabel.rs-tabel-ringkas--aksi-bawah > caption:not(.bo-sr) { display: block; padding: 12px 14px 4px; text-align: left; font-weight: 700; }

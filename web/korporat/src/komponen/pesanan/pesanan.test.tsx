@@ -835,6 +835,45 @@ describe("KehadiranPesanan (US-1912)", () => {
     expect(screen.queryByText(/Rahasia Lama|EMP-9/)).toBeNull();
   });
 
+  // trace: TD-2321, TD-2420 (kursor keyset: peserta yang dihapus di tengah penelusuran muncul lagi tanpa nama di halaman berikutnya)
+  test("negatif: peserta yang sudah tampil lalu muncul lagi tanpa nama di halaman berikutnya hanya tampil sekali", async () => {
+    const P3 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1c03";
+    const [andi, budi] = rekap().items;
+    if (andi === undefined || budi === undefined) throw new Error("data uji");
+    const citra = { ...budi, participant_id: P3, full_name: "Citra Dewi", employee_number: "KRY-003" };
+    // Budi dihapus sesudah halaman pertama: halaman berikutnya memuatnya lagi tanpa nama dengan kehadiran terbaru.
+    const budiTerhapus = { ...budi, full_name: null, employee_number: null, registered: false, attendance_status: "absent" as const };
+    const kehadiran = vi.fn((_: string, kursor?: string) =>
+      ok(
+        kursor === undefined
+          ? rekap({ items: [andi, budi], next_cursor: "k1", has_more: true })
+          : rekap({ counts: { total: 25, attended: 18, absent: 3, not_recorded: 4 }, items: [citra, budiTerhapus] }),
+      ),
+    );
+    const galatKonsol = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render(<KehadiranPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(terjadwal), kehadiran })} />, dalamMain);
+    const tabel = await screen.findByRole("table", { name: "Kehadiran peserta" });
+    expect(within(tabel).getByText("Budi Santoso")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Tampilkan lebih banyak" }));
+    await waitFor(() => {
+      expect(within(tabel).getByText("Citra Dewi")).toBeTruthy();
+    });
+    expect(kehadiran).toHaveBeenLastCalledWith(ID, "k1");
+    expect(within(tabel).queryByText("Budi Santoso")).toBeNull();
+    expect(within(tabel).getAllByText("Peserta tidak lagi terdaftar")).toHaveLength(1);
+    const namaBaris = within(tabel)
+      .getAllByRole("rowheader")
+      .map((r) => r.firstElementChild?.textContent);
+    expect(namaBaris).toEqual(["Andi Wijaya", "Citra Dewi", "Peserta tidak lagi terdaftar"]);
+    // Baris yang dipertahankan membawa keadaan terbaru dari server.
+    expect(within(tabel).getByRole("row", { name: /Peserta tidak lagi terdaftar/ }).textContent).toContain("Tidak hadir");
+    expect(screen.getByText(/Menampilkan/).textContent).toBe("Menampilkan 3 dari 25 peserta");
+    expect(screen.queryByRole("button", { name: "Tampilkan lebih banyak" })).toBeNull();
+    // Tanpa peringatan kunci React ganda.
+    expect(galatKonsol.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+    galatKonsol.mockRestore();
+  });
+
   test("pesanan belum Terjadwal: penjelasan tanpa memanggil rekap; 409 3290 dari server diperlakukan sama", async () => {
     const kehadiran = vi.fn(() => ok(rekap()));
     render(<KehadiranPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(detail()), kehadiran })} />, dalamMain);

@@ -1,12 +1,11 @@
 "use client";
 
-import { Alert, Badge, Button, Card, TextField } from "@rs/ui";
+import { Alert, Badge, Button, Card, TextField, RingkasPonsel } from "@rs/ui";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { buatKlienKeuanganRekanan, type Gagal, type KlienKeuanganRekanan, type PengaturanPajak as Data } from "../../lib/keuangan-rekanan/klien.ts";
 import { LABEL_JENIS_BIAYA, LABEL_PERLAKUAN, berlakuMulaiKeIso, type JenisBiaya, type PerlakuanPajak } from "../../lib/keuangan-rekanan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { FormProfilPajak } from "./DetailKeuanganRekanan.tsx";
 import { TarifPpn } from "./TarifPpn.tsx";
 

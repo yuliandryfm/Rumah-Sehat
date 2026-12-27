@@ -1750,9 +1750,9 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-1481 | Pertanyaan kontrak rekanan: apakah `available_count` di sinkron slot sudah memasukkan penahanan Ruang Sehat lewat `availability_check`; bila ya KEPUTUSAN-2560 mengurangi dua kali | BE mobile TD-1080 | Terbuka |
 | TD-1530 | Penjaga di penulis US-302 dan nonaktivasi US-207 agar setiap `health_worker.account_id` menunjuk akun health_worker, sehingga jalur `order_corrupt` KEPUTUSAN-2590 tidak mungkin | BE mobile US-304 | Selesai 2026-12-24: penjaga penulis US-302 + test negatif penonaktifan (KEPUTUSAN-2961) |
 | TD-1540 | Back Office `/pesanan-korporat` masih bergulir menyamping di 390 px; terapkan pola KEPUTUSAN-2621 | Tahap 8 Back Office | Selesai 2026-12-24: pola tabel ringkas ponsel (KEPUTUSAN-2780) |
-| TD-1541 | Komponen React ringkasan `dl` (`RingkasPonsel`) dinaikkan ke `@rs/ui`; korporat masih markup mentah | Tahap 8 Web | Terbuka |
+| TD-1541 | Komponen React ringkasan `dl` (`RingkasPonsel`) dinaikkan ke `@rs/ui`; korporat masih markup mentah | Tahap 8 Web | Selesai |
 | TD-1542 | Tabel Back Office lain (verifikasi, keluhan, penyelesaian kasus, rekonsiliasi, dll.) belum diperiksa di 390 px | Tahap 8 Back Office | Selesai 2026-12-24: 13 tabel daftar/antrean (KEPUTUSAN-2781, KEPUTUSAN-2782); tabel detail TD-1700 |
-| TD-1543 | Hapus hook `kp-tabel-ringkas` korporat; aturan avatar diganti ke `.rs-tabel-ringkas` | Tahap 8 Web Korporat | Terbuka |
+| TD-1543 | Hapus hook `kp-tabel-ringkas` korporat; aturan avatar diganti ke `.rs-tabel-ringkas` | Tahap 8 Web Korporat | Selesai |
 | TD-1560 | Riwayat US-406 menambah home visit saat US-501 dibangun (Fase 4, bersyarat re-plan) | BE mobile US-406 | Terbuka |
 | TD-1561 | Kontrak data antrean rekanan (US-405) belum ada di `partner-v1` maupun DD; perlu ADR dan keputusan owner sebelum dibangun | BE mobile US-405 | Terbuka |
 | TD-1482 | `offer_slots` (penawaran slot pasien) dapat memindai batch penahanan tanpa batas; beri batas ukuran batch dan uji beban | BE mobile TD-1080 (review p12) | Selesai 2026-12-24: batas pindai 4 kelompok × min 50 slot, cursor posisi pindai (KEPUTUSAN-2740) |
@@ -1878,13 +1878,13 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-2142 | `reason_code` penyedia selain `pb_19_elapsed` tampil "Kode alasan: <kode>"; isi kamus setelah adaptor refund DOKU ada | Back Office bo21 | Terbuka |
 | TD-2160 | Test balapan slot hasil lab masih bergantung pada pengulangan; perlu kait test deterministik (usul ADR) | BE mobile M2p | Selesai (p21, lewat TD-2363) |
 | TD-2161 | `identity_session_list` dan `identity_admin_session_list` gagal bila diulang di DB yang sama (ID sesi literal tetap, pencabutan dikunci per ID sesi) | BE mobile M2p | Selesai |
-| TD-2162 | Empat nama log baru TD-1962 belum masuk kontrak aturan peringatan TD-240 (file kontrak belum ada, lihat TD-2220) | BE mobile M2p | Terbuka |
+| TD-2162 | Empat nama log baru TD-1962 belum masuk kontrak aturan peringatan TD-240 (file kontrak belum ada, lihat TD-2220) | BE mobile M2p | Selesai |
 | TD-2180 | Indeks ekspresi untuk urutan daftar peserta HR (removed, lower(nama), id) belum ada (T1, butuh review DBA) | Web Korporat k19 | Ditutup (p20, KEPUTUSAN-3402; tinjau ulang TD-2322) |
 | TD-2181 | Kursor daftar peserta melewati baris bila baris kursor dihapus di tengah penelusuran; perbaikan di TD-2240 | Web Korporat k19 | Selesai (p20, lewat TD-2240) |
 | TD-2182 | Token undangan peserta yang dihapus/dianonimkan masih bisa dipakai (KEPUTUSAN-3263) | Web Korporat k19 | Selesai |
 | TD-2200 | Pesanan konsultasi Kedaluwarsa yang tidak bisa selesai menahan kursor `order_sweep_cursor` tanpa peringatan; perlu metrik/peringatan kursor tertahan lebih dari N hari | BE mobile M1u | Selesai (p20, KEPUTUSAN-3381) |
 | TD-2201 | DD A8.14 dan migrasi 20261225810000 perlu review DBA; versi header DD belum dinaikkan | BE mobile M1u | Selesai (review DBA p19 LULUS, DD A8.14 diperbarui) |
-| TD-2220 | Kontrak aturan peringatan (TD-240) tersebar di TD-240, TD-253, TD-279 butir 2, TD-2162; perlu satu sumber tunggal (mis. bagian observability `docs/05-stack.md`) sebelum flag pemulihan/produksi dinyalakan. Nama log baru: `account_session_failed`, `account_session_revocation_publish_deferred`, `idp_session_revocation_publish_deferred`, `idp_session_revocation_not_published` | BE mobile M2q | Terbuka |
+| TD-2220 | Kontrak aturan peringatan (TD-240) tersebar di TD-240, TD-253, TD-279 butir 2, TD-2162; perlu satu sumber tunggal (mis. bagian observability `docs/05-stack.md`) sebelum flag pemulihan/produksi dinyalakan. Nama log baru: `account_session_failed`, `account_session_revocation_publish_deferred`, `idp_session_revocation_publish_deferred`, `idp_session_revocation_not_published` | BE mobile M2q | Selesai |
 | TD-2221 | `identity_keycloak_events.rs` menjalankan `DELETE FROM app.audit_outbox` di DB efemeral bersama; ganti dengan penanda `created_at` (KEPUTUSAN-3300) | BE mobile M2q | Selesai (p20, KEPUTUSAN-3380) |
 | TD-2240 | Kursor daftar snapshot peserta (Peserta, kehadiran, ringkasan hasil, Back Office) dijadikan opaque membawa bagian dan kunci urut tervalidasi, agar penghapusan baris kursor di tengah paging tidak melewatkan baris (TD-2181); wajib sebelum atau bersama TD-1840 | Web Korporat k20 | Selesai (p20, KEPUTUSAN-3400) |
 | TD-2260 | Menghapus lunak jenis layanan yang punya gambar tidak melepas `image_file_id` maupun berkas `stored_file`-nya; berkas yatim menunggu job pembersih (lihat TD-1342) | Code review p19 | Terbuka |
@@ -1893,20 +1893,20 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-2280 | Pengingat jadwal untuk tenaga kesehatan (US-1003 AC2, sesi konsultasi), menunggu story nakes dibuka owner | BE mobile M1v | Terbuka |
 | TD-2281 | Test AC2 pengingat khusus konsultasi (dipesan sesudah waktu pengingat pertama lewat), butuh isolasi waktu konfirmasi di harness | BE mobile M1v | Selesai |
 | TD-2282 | Notifikasi pasien lain untuk pesanan konsultasi (`payment_succeeded`, `refund_*`) bertujuan `patient_order` tanpa penanda jenis pesanan; perlu field jenis pesanan atau `target_type` `consultation_booking` | BE mobile M1v | Selesai (backend; layar mobile di repo terpisah) |
-| TD-2300 | `identity_password_reset_sessions.rs` dan `identity_keycloak_events.rs` menghapus semua baris `idp_event_cursor`/`idp_event_receipt`, `identity_registration.rs` menghapus kursor realm pasien di DB bersama; aman selama binary test berurutan, perlu kursor/realm per suite bila paralel | BE mobile M2r | Terbuka |
-| TD-2301 | Nama log `consultation_unpaid_anchor_cursor_stalled` masuk kontrak aturan peringatan (TD-2220) | BE mobile M2r | Terbuka |
+| TD-2300 | `identity_password_reset_sessions.rs` dan `identity_keycloak_events.rs` menghapus semua baris `idp_event_cursor`/`idp_event_receipt`, `identity_registration.rs` menghapus kursor realm pasien di DB bersama; aman selama binary test berurutan, perlu kursor/realm per suite bila paralel | BE mobile M2r | Selesai |
+| TD-2301 | Nama log `consultation_unpaid_anchor_cursor_stalled` masuk kontrak aturan peringatan (TD-2220) | BE mobile M2r | Selesai |
 | TD-2302 | Bangun test deterministik TD-2160 sesuai KEPUTUSAN-3383 | BE mobile M2r | Digantikan TD-2363 (KEPUTUSAN-3444) |
 | TD-2320 | Dokumentasikan kontrak kursor snapshot peserta yang baru (KEPUTUSAN-3400/3401) di catatan rilis/PR web | Web Korporat k21 | Terbuka |
 | TD-2321 | Web korporat dan Back Office: saat "Muat lagi", buang butir lama yang `participant_id`/`participant_ref`-nya muncul lagi di halaman baru, supaya baris yang pindah ke "tidak lagi terdaftar" tidak dobel dan tidak bentrok key React | Web Korporat k21 | Selesai (p21, KEPUTUSAN-3500) |
 | TD-2322 | TD-2180 ditinjau ulang bila ada pesanan di atas sekitar 10.000 peserta atau p95 daftar peserta lebih dari 50 ms | Web Korporat k21 | Terbuka |
-| TD-2360 | Salinan US-1604: isi keluhan awal konsultasi belum disertakan (perlu jalur buka DEK `consultation_chat` untuk pasien) | BE mobile M2s | Terbuka |
+| TD-2360 | Salinan US-1604: isi keluhan awal konsultasi belum disertakan (perlu jalur buka DEK `consultation_chat` untuk pasien) | BE mobile M2s | Selesai |
 | TD-2361 | Salinan US-1604: riwayat status pesanan beserta catatannya (`note_enc`) dan percobaan pembayaran tak dibayar belum disertakan | BE mobile M2s | Selesai |
 | TD-2362 | Salinan US-1604: nama metode pembayaran tampilan belum ada, baru kode metode (butuh ID tarif dari `order_price_lock` lewat `ordering::api`) | BE mobile M2s | Selesai |
 | TD-2363 | Test deterministik balapan slot hasil lab dengan desain pengganti KEPUTUSAN-3444 | BE mobile M2s | Selesai (p21, KEPUTUSAN-3460) |
 | TD-2364 | Putaran pengingat konsultasi menelusuri semua sesi dalam horizon PB-08 (termasuk yang tidak terkonfirmasi) per halaman 500; saring status di sumber bila volume sesi besar | Review kode p20 | Ditutup (KEPUTUSAN-3601) |
 | TD-2365 | Salinan US-1604 memuat semua pesanan pasien ke memori tanpa batas baris; pantau/alirkan untuk riwayat sangat panjang | Review kode p20 | Terbuka |
 | TD-2380 | Plaintext nilai hasil lab lain belum dinolkan: body HTTP, `LabTestRequest`/`LabTest` (String) di jalur terima, `LabPayloadV1` di `service::version_values`; butuh derive Zeroize (rs-backend belum punya dependensi zeroize langsung, perlu keputusan dependensi workspace) | BE mobile M2t | Terbuka |
-| TD-2420 | Test komponen "peserta muncul lagi" baru untuk 2 dari 5 lokasi; Korporat kehadiran, tab Peserta, dan Back Office ringkasan hasil hanya tertutup unit test `gabungHalaman` | Web Korporat k22 | Terbuka |
+| TD-2420 | Test komponen "peserta muncul lagi" baru untuk 2 dari 5 lokasi; Korporat kehadiran, tab Peserta, dan Back Office ringkasan hasil hanya tertutup unit test `gabungHalaman` | Web Korporat k22 | Selesai |
 | TD-2421 | E2E "Tampilkan lebih banyak" untuk peserta yang dihapus di tengah penelusuran (butuh seed lebih dari 50 peserta) | Web Korporat k22 | Terbuka |
 | TD-2440 | Endpoint ringkasan `/patient-transactions/summary` membaca sampai 5.000 baris tanpa batas laju/konkurensi; pasang penjaga serupa atau agregasi SQL (bersama TD-1624) | Back Office bo23 | Terbuka |
 | TD-2441 | Indeks `order_status_event` dibuat tanpa `CONCURRENTLY` (migrasi dalam transaksi); bila tabel sudah besar saat diterapkan, jalankan di jendela pemeliharaan NFR-AVL-03 atau tunggu dukungan migrasi tanpa transaksi (§11.3 V8) | Back Office bo23 / DBA | Terbuka |
@@ -1914,21 +1914,24 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-2480 | Unwrap DEK ekspor US-1914 masih satu panggilan Transit per baris (<=500); opsi batch_input decrypt Transit OpenBao (verifikasi sumber resmi + sources.md) atau unwrap paralel berbatas; pola baru crate crypto (T1) | Web Korporat k23 | Terbuka |
 | TD-2481 | Belum ada URL test rs_privacy_worker di db-ephemeral.sh, sehingga pemusnahan DEK tidak bisa diuji end-to-end di test Rust | Web Korporat k23 | Terbuka |
 | TD-2500 | Lencana "1 tinggi" di kolom Temuan daftar rekonsiliasi terbungkus dua baris di 390 px (aturan .bo-tabel.rs-tabel-ringkas .rs-badge white-space normal); perlu aturan bersama lencana pendek satu baris | Back Office bo24 | Selesai |
-| TD-2501 | Panel detail antrean (verifikasi perusahaan, perubahan data, pemulihan akses) muncul di bawah tabel tanpa digulir/difokus di 390 px; perlu standar lintas layar | Back Office bo24 | Terbuka |
+| TD-2501 | Panel detail antrean (verifikasi perusahaan, perubahan data, pemulihan akses) muncul di bawah tabel tanpa digulir/difokus di 390 px; perlu standar lintas layar | Back Office bo24 | Selesai |
 | TD-2502 | Detail rekonsiliasi menampilkan kode metode mentah ke Keuangan; sebaiknya nama metode (butuh field API) | Back Office bo24 | Terbuka |
 | TD-2503 | Daftar rekonsiliasi: jalan ke detail hanya tautan tanggal 16 px; seragamkan dengan "Lihat ›" (bo-tautan-baris) | Back Office bo24 | Selesai |
-| TD-2504 | Tabel banding di desktop (panel sempit): NPWP lama terpecah dua baris karena overflow-wrap anywhere | Back Office bo24 | Terbuka |
+| TD-2504 | Tabel banding di desktop (panel sempit): NPWP lama terpecah dua baris karena overflow-wrap anywhere | Back Office bo24 | Selesai |
 | TD-2505 | DaftarPenutupan: cabang 404 "Invoice tidak ditemukan" tidak pernah tampil karena API menjawab 422 per isian; kode mati dan teks tidak konsisten | Back Office bo24 | Selesai |
 | TD-2506 | Daftar konten di ponsel: empat saringan bertumpuk ~300 px sebelum isi; usul saringan dapat dilipat | Back Office bo24 | Selesai |
 | TD-2520 | Sumber waktu tercampur di AC2 pengingat: confirmed_at = now() DB (awal transaksi) sedangkan jatuh tempo dibanding Clock aplikasi (KEPUTUSAN-131); isi order_status_event.created_at dari now pemanggil (T1 ordering) | BE mobile M1x | Selesai |
 | TD-2521 | Pantau volume putaran pengingat konsultasi (jumlah halaman per putaran, durasi); tinjau ulang TD-2364 bila >50 halaman (25 ribu sesi dalam horizon) atau >1 detik; ukur juga consultation_reminder_candidates per halaman | BE mobile M1x | Selesai |
-| TD-2540 | Baris daftar rekonsiliasi di 390 px naik ~170 -> ~250 px karena kolom Lihat; rapatkan (Lihat di bawah lencana Temuan atau label ringkas dipendekkan), berlaku juga daftar Penutupan | Back Office bo25 | Terbuka |
+| TD-2540 | Baris daftar rekonsiliasi di 390 px naik ~170 -> ~250 px karena kolom Lihat; rapatkan (Lihat di bawah lencana Temuan atau label ringkas dipendekkan), berlaku juga daftar Penutupan | Back Office bo25 | Selesai |
 | TD-2541 | maxLength Nomor invoice di DaftarPenutupan dan FormCatatPenyelesaian 40, API menerima 64 (closure.rs, note.rs); selaraskan setelah format nomor invoice pasti | Back Office bo25 | Terbuka |
-| TD-2542 | Pola filter terlipat (KEPUTUSAN-3622) untuk PanelAuditLog yang menumpuk sama di ponsel | Back Office bo25 | Terbuka |
+| TD-2542 | Pola filter terlipat (KEPUTUSAN-3622) untuk PanelAuditLog yang menumpuk sama di ponsel | Back Office bo25 | Selesai |
 | TD-2543 | Ikon expand_more belum ada di Icon (sementara chevron_right diputar); tambah dari Material Symbols dengan sumber dicatat | Back Office bo25 | Terbuka |
 | TD-2560 | Belum ada jalur yang menulis order_status_event.note_enc; penulis nanti wajib wadah status_note (container_id = patient_order.id) dan AAD = ID event | BE mobile M2v | Terbuka |
-| TD-2561 | Salinan US-1604 belum memuat dana diterima yang tidak mengonfirmasi pesanan (payment_receipt.outcome duplicate/amount_mismatch/late_unavailable); kini hanya di omitted_categories | BE mobile M2v | Terbuka |
+| TD-2561 | Salinan US-1604 belum memuat dana diterima yang tidak mengonfirmasi pesanan (payment_receipt.outcome duplicate/amount_mismatch/late_unavailable); kini hanya di omitted_categories | BE mobile M2v | Selesai |
 | TD-2580 | corporate_order_status_event dan order_state.updated_at masih now() DB; nilai apakah ada aturan korporat yang membandingkannya dengan Clock | BE mobile M1y | Terbuka |
+| TD-2600 | Ambang [TIDAK DIKETAHUI] di kontrak aturan peringatan docs/05-stack.md §4.5 ditetapkan di Tahap 12 bersama aturan Alertmanager | BE mobile M1z | Terbuka |
+| TD-2620 | Standar useFokusPanelDetail dipasang juga di panel detail lain yang turun di ponsel: Audit log, verifikasi nakes, DaftarPerusahaan | Back Office bo26 | Terbuka |
+| TD-2621 | Ringkasan waktu di tombol Filter Audit log masih format mentah YYYY-MM-DD HH:mm; format tanggal Indonesia (mis. 1 Mar 2027 08.00) | Back Office bo26 | Terbuka |
 
 _Belum ada._
 

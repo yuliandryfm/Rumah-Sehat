@@ -3,8 +3,9 @@
 //! Crate ini hanya dipakai test. Pemeriksaan berbasis teks atas berkas Rust dan manifes; larangan
 //! yang bisa ditegakkan compiler memakai clippy (`[workspace.lints]` dan `clippy.toml` di root),
 //! dan crate ini menjaga agar konfigurasi itu tidak dilemahkan serta menutup celah yang tidak
-//! dijangkau clippy (kepemilikan tabel, pola log, pengecualian yang melebar).
+//! dijangkau clippy (kepemilikan tabel, pola log, pengecualian yang melebar, kontrak aturan peringatan).
 
+pub mod alert_contract;
 pub mod audit_coverage;
 pub mod exceptions;
 pub mod fs;
@@ -81,5 +82,6 @@ pub fn check_all(root: &std::path::Path) -> Vec<Finding> {
     out.extend(tables::check_all_apps(root));
     out.extend(openapi::check_openapi(root));
     out.extend(audit_coverage::check(root));
+    out.extend(alert_contract::check(root));
     out
 }

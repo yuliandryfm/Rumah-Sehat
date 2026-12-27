@@ -1,12 +1,11 @@
 "use client";
 
-import { Alert, Badge, Card, Icon, TextField } from "@rs/ui";
+import { Alert, Badge, Card, Icon, TextField, RingkasPonsel } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { buatKlienKeuanganRekanan, type Gagal, type KlienKeuanganRekanan, type RingkasanRekanan } from "../../lib/keuangan-rekanan/klien.ts";
 import { labelPerjanjian, labelPkp } from "../../lib/keuangan-rekanan/model.ts";
 import { Halaman, UbinKaca } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface DaftarKeuanganRekananProps {
   readonly csrfToken: string;

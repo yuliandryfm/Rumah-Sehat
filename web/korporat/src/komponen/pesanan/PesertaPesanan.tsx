@@ -1,7 +1,7 @@
 "use client";
 
 import { gabungHalaman } from "@rs/api-client";
-import { Alert, BADGE_SYMBOL, Badge, Button, DataTable, EmptyState, PageHeader, Skeleton } from "@rs/ui";
+import { Alert, BADGE_SYMBOL, Badge, Button, DataTable, EmptyState, PageHeader, RingkasPonsel, Skeleton } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
@@ -313,7 +313,7 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
           <>
             {/* Ponsel (<600 px, KEPUTUSAN-1882): kolom Nama dan Undangan (beserta tombol kirim ulang); email, nomor HP, dan
                 nomor induk berlabel di bawah nama, tanpa gulir menyamping. */}
-            <DataTable caption="Peserta pesanan" className="rs-tabel-ringkas kp-tabel-ringkas">
+            <DataTable caption="Peserta pesanan" className="rs-tabel-ringkas">
               <thead>
                 <tr>
                   <th scope="col">Nama</th>
@@ -343,20 +343,13 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
                     <tr key={p.corporate_participant_id}>
                       <th scope="row">
                         {terdaftar ? <span>{p.full_name}</span> : <span className="kp-tanpa-nilai">{TEKS_PESERTA_TIDAK_TERDAFTAR}</span>}
-                        <dl className="rs-ringkas-ponsel">
-                          <div className="rs-ringkas-ponsel__penuh">
-                            <dt>Email</dt>
-                            <dd>{email ?? "-"}</dd>
-                          </div>
-                          <div className="rs-ringkas-ponsel__penuh">
-                            <dt>Nomor HP</dt>
-                            <dd>{hp ?? "-"}</dd>
-                          </div>
-                          <div className="rs-ringkas-ponsel__penuh">
-                            <dt>Nomor induk</dt>
-                            <dd>{nomorInduk ?? "-"}</dd>
-                          </div>
-                        </dl>
+                        <RingkasPonsel
+                          butir={[
+                            { label: "Email", nilai: email ?? "-", penuh: true },
+                            { label: "Nomor HP", nilai: hp ?? "-", penuh: true },
+                            { label: "Nomor induk", nilai: nomorInduk ?? "-", penuh: true },
+                          ]}
+                        />
                       </th>
                       <td>
                         <div className="kp-undangan">

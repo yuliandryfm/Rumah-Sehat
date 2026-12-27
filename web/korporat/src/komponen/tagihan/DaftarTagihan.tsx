@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button, ChevronCell, ChevronHeader, ClickableRow, DataTable, EmptyState, PageHeader, Skeleton, StatusBadge, TwoLineCell } from "@rs/ui";
+import { Alert, Button, ChevronCell, ChevronHeader, ClickableRow, DataTable, EmptyState, PageHeader, RingkasPonsel, Skeleton, StatusBadge, TwoLineCell } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
@@ -85,7 +85,7 @@ export function DaftarTagihan({ csrfToken, klien, arahkan }: DaftarTagihanProps)
       {butir !== null && butir.length > 0 ? (
         // Ponsel (<600 px, KEPUTUSAN-1882): hanya Nomor invoice dan panah; paket, jatuh tempo, total, dan status berlabel di
         // bawah nomor, tanpa gulir menyamping yang menyembunyikan Total dan Status.
-        <DataTable caption="Invoice perusahaan Anda, terbaru di atas" className="rs-tabel-ringkas kp-tabel-ringkas">
+        <DataTable caption="Invoice perusahaan Anda, terbaru di atas" className="rs-tabel-ringkas">
           <thead>
             <tr>
               <th scope="col">Nomor invoice</th>
@@ -125,26 +125,14 @@ export function DaftarTagihan({ csrfToken, klien, arahkan }: DaftarTagihanProps)
                           : `Pengganti ${i.replaces_invoice_number}`
                       }
                     />
-                    <dl className="rs-ringkas-ponsel">
-                      <div className="rs-ringkas-ponsel__penuh">
-                        <dt>Paket</dt>
-                        <dd>{i.service_name}</dd>
-                      </div>
-                      <div className="rs-ringkas-ponsel__penuh">
-                        <dt>Jatuh tempo</dt>
-                        <dd>{formatTanggal(i.due_date)}</dd>
-                      </div>
-                      <div>
-                        <dt>Total</dt>
-                        <dd className="kp-angka">{formatRupiah(i.total_idr)}</dd>
-                      </div>
-                      <div>
-                        <dt>Status</dt>
-                        <dd>
-                          <StatusBadge tone={s.tone} label={s.label} />
-                        </dd>
-                      </div>
-                    </dl>
+                    <RingkasPonsel
+                      butir={[
+                        { label: "Paket", nilai: i.service_name, penuh: true },
+                        { label: "Jatuh tempo", nilai: formatTanggal(i.due_date), penuh: true },
+                        { label: "Total", nilai: formatRupiah(i.total_idr), kelasNilai: "kp-angka" },
+                        { label: "Status", nilai: <StatusBadge tone={s.tone} label={s.label} /> },
+                      ]}
+                    />
                   </td>
                   <td className="rs-kol-lebar">{i.service_name}</td>
                   <td className="rs-kol-lebar">{formatTanggal(i.issue_date)}</td>

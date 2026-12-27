@@ -1,7 +1,7 @@
 "use client";
 
 import { RC } from "@rs/api-client";
-import { Alert, Badge, Button, Card, Checkbox, TextField } from "@rs/ui";
+import { Alert, Badge, Button, Card, Checkbox, TextField, RingkasPonsel } from "@rs/ui";
 import { useCallback, useEffect, useMemo, useState, type SyntheticEvent } from "react";
 import { buatKlienAdmin, type Gagal, type KlienAdmin } from "../../lib/admin/klien.ts";
 import {
@@ -19,7 +19,6 @@ import {
   type KodeSubPeran,
 } from "../../lib/admin/model.ts";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { DialogBatalkanUndangan, DialogNonaktifkanAdmin, DialogTambahAdmin, DialogUbahAplikasi } from "./DialogAkunAdmin.tsx";
 
 export interface PanelKelolaAdminProps {

@@ -1,0 +1,148 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.patient_order_id, r.received_at, r.amount_received_idr, r.outcome, a.payment_method_code,\n                  a.order_price_lock_id, f.id AS \"refund_id?\", f.amount_idr AS \"refund_amount_idr?\",\n                  f.created_at AS \"refund_created_at?\", fs.status AS \"refund_status?\",\n                  fs.updated_at AS \"refund_updated_at?\"\n             FROM app.payment_receipt r\n             JOIN app.payment_attempt a ON a.id = r.payment_attempt_id\n             LEFT JOIN app.refund f ON f.payment_receipt_id = r.id\n             LEFT JOIN app.refund_state fs ON fs.refund_id = f.id\n            WHERE r.patient_order_id = ANY($1::uuid[]) AND r.outcome <> 'captured'\n            ORDER BY r.received_at DESC, r.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "patient_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "payment_receipt",
+            "name": "patient_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "received_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "payment_receipt",
+            "name": "received_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "amount_received_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "payment_receipt",
+            "name": "amount_received_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "outcome",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_receipt",
+            "name": "outcome"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "payment_method_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_attempt",
+            "name": "payment_method_code"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "order_price_lock_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "payment_attempt",
+            "name": "order_price_lock_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "refund_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "refund",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "refund_amount_idr?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "refund",
+            "name": "amount_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "refund_created_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "refund",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "refund_status?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refund_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "refund_updated_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "refund_state",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "4f1ca5723888254a98dd9bfb559de0c51a9f6cf8749c68b71bfe44c8c78c56c9"
+}

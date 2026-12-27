@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, RadioCard, RadioCardGroup, TextField } from "@rs/ui";
+import { Alert, Badge, Button, RadioCard, RadioCardGroup, TextField, RingkasPonsel } from "@rs/ui";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { buatKlienKeuanganRekanan, type Gagal, type Hasil, type KlienKeuanganRekanan, type TarifPembayaran } from "../../lib/keuangan-rekanan/klien.ts";
 import {
@@ -24,7 +24,6 @@ import {
 import { formatRupiah, uraiHarga } from "../../lib/katalog/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface BiayaPembayaranProps {
   readonly csrfToken: string;

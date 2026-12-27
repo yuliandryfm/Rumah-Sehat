@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Card, Icon } from "@rs/ui";
+import { Alert, Badge, Card, Icon, RingkasPonsel } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -13,7 +13,6 @@ import {
 import { formatRupiah, formatSelisih, labelPemicu, labelPenyedia, labelStatus, labelTingkat, temuan } from "../../lib/rekonsiliasi/model.ts";
 import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman, UbinKaca } from "../Halaman.tsx";
-import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { BatasRekonsiliasi } from "./BatasRekonsiliasi.tsx";
 
 export interface DetailRekonsiliasiProps {

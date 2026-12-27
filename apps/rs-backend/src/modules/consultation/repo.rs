@@ -94,6 +94,31 @@ pub(super) async fn sessions_of_orders(
     .await
 }
 
+/// Keluhan awal terenkripsi satu sesi beserta DEK wadah chat-nya (salinan data pribadi subjek, TD-2360).
+pub(super) struct ChiefComplaintRow {
+    pub(super) id: Uuid,
+    pub(super) patient_order_id: Uuid,
+    pub(super) chief_complaint_enc: Vec<u8>,
+    pub(super) chat_data_key_id: Uuid,
+}
+
+/// Sesi pesanan `order_ids` yang menyimpan keluhan awal, urut ID pesanan.
+pub(super) async fn chief_complaints_of_orders(
+    conn: &mut PgConnection,
+    order_ids: &[Uuid],
+) -> Result<Vec<ChiefComplaintRow>, sqlx::Error> {
+    sqlx::query_as!(
+        ChiefComplaintRow,
+        r#"SELECT id, patient_order_id, chief_complaint_enc AS "chief_complaint_enc!", chat_data_key_id
+             FROM app.consultation_session
+            WHERE patient_order_id = ANY($1) AND chief_complaint_enc IS NOT NULL
+            ORDER BY patient_order_id"#,
+        order_ids,
+    )
+    .fetch_all(conn)
+    .await
+}
+
 /// Kunci DEK sesi yang sudah berakhir pada `now`.
 pub(super) struct EndedSessionKeys {
     pub(super) patient_order_id: Uuid,
