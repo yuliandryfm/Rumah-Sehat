@@ -1527,7 +1527,23 @@ async fn removed_participants_sort_after_registered_ones_by_id_not_name() {
         .get(
             "korporat",
             &c.hr,
-            &format!("{}?limit=5&cursor={}", recap_path(b.order), id(zaki)),
+            &format!("{}?limit=3", recap_path(b.order)),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["items"][2]["participant_id"],
+        json!(id(zaki))
+    );
+    let after_zaki = r.json()["data"]["next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = w
+        .get(
+            "korporat",
+            &c.hr,
+            &format!("{}?limit=5&cursor={after_zaki}", recap_path(b.order)),
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.body);
@@ -1578,4 +1594,398 @@ async fn removed_participants_sort_after_registered_ones_by_id_not_name() {
         vec![r(aaron), r(budi), r(dewi), r(zaki)],
         "Back Office"
     );
+}
+
+// ------------------------------------------------------------------ kursor posisi utuh (TD-2240, TD-2181)
+
+/// Perubahan baris snapshot di tengah penelusuran (penanda yang kelak diisi pekerja privasi, TD-1840).
+#[derive(Clone, Copy)]
+enum Change {
+    /// `deleted_at` diisi; nama tidak berubah.
+    Delete,
+    /// `anonymized_at` diisi dan nama ditimpa (penimpaan TD-1840 disimulasikan).
+    Anonymize(&'static str),
+}
+
+impl World {
+    async fn change(&self, m: Member, c: Change) {
+        match c {
+            Change::Delete => sqlx::query(
+                "UPDATE app.corporate_order_participant SET deleted_at = now(), delete_reason = 'Uji hapus' \
+                 WHERE id = $1",
+            )
+            .bind(m.reference),
+            Change::Anonymize(name) => sqlx::query(
+                "UPDATE app.corporate_order_participant SET anonymized_at = now(), full_name = $2 WHERE id = $1",
+            )
+            .bind(m.reference)
+            .bind(name),
+        }
+        .execute(&self.owner)
+        .await
+        .unwrap();
+    }
+
+    /// Mengembalikan baris snapshot ke keadaan terdaftar dengan nama `name` (penyiapan ulang antar-penelusuran).
+    async fn restore(&self, m: Member, name: &str) {
+        sqlx::query(
+            "UPDATE app.corporate_order_participant \
+             SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, anonymized_at = NULL, full_name = $2 \
+             WHERE id = $1",
+        )
+        .bind(m.reference)
+        .bind(name)
+        .execute(&self.owner)
+        .await
+        .unwrap();
+    }
+
+    /// `data.next_cursor` halaman pertama `limit=1` daftar `path`.
+    async fn first_cursor(&self, realm: &str, sub: &str, path: &str) -> String {
+        let r = self.get(realm, sub, &format!("{path}?limit=1")).await;
+        assert_eq!(r.status, 200, "{path} {}", r.body);
+        r.json()["data"]["next_cursor"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+}
+
+/// Semua peserta kembali terdaftar dengan nama asal, lalu `removed` sudah tidak lagi terdaftar sebelum penelusuran.
+async fn reset(w: &World, made: &[(Member, &str)], removed: &[(Member, Change)]) {
+    for (m, name) in made {
+        w.restore(*m, name).await;
+    }
+    for (m, c) in removed {
+        w.change(*m, *c).await;
+    }
+}
+
+/// Seperti [`walk`], tetapi tepat sesudah halaman yang butirnya `target_key` diterima, baris `target` diubah dengan
+/// `change` (baris kursor berubah di tengah penelusuran). Mengembalikan `(nilai key, registered)` setiap butir;
+/// `registered` = `None` untuk daftar tanpa field itu.
+#[allow(clippy::too_many_arguments)]
+async fn walk_changing(
+    w: &World,
+    realm: &str,
+    sub: &str,
+    path: &str,
+    key: &str,
+    target: Member,
+    target_key: &str,
+    change: Change,
+) -> Vec<(String, Option<bool>)> {
+    let sep = if path.contains('?') { '&' } else { '?' };
+    let mut seen = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut changed = false;
+    for _ in 0..30 {
+        let url = match &cursor {
+            None => format!("{path}{sep}limit=1"),
+            Some(c) => format!("{path}{sep}limit=1&cursor={c}"),
+        };
+        let r = w.get(realm, sub, &url).await;
+        assert_eq!(r.status, 200, "{url} {}", r.body);
+        let d = r.json()["data"].clone();
+        let items = d["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{url} {}", r.body);
+        let value = items[0][key].as_str().unwrap().to_string();
+        seen.push((value.clone(), items[0]["registered"].as_bool()));
+        if !changed && value == target_key {
+            w.change(target, change).await;
+            changed = true;
+        }
+        if d["has_more"] == json!(false) {
+            assert_eq!(d["next_cursor"], Value::Null, "{url}");
+            assert!(
+                changed,
+                "{path}: baris {target_key} tidak pernah menjadi kursor"
+            );
+            return seen;
+        }
+        cursor = Some(d["next_cursor"].as_str().unwrap().to_string());
+    }
+    panic!("daftar {path} tidak selesai dalam 30 halaman");
+}
+
+/// Galat kursor tidak sah: `422` `1001` dengan field `cursor` `invalid_format` (kode yang sudah ada).
+fn assert_cursor_rejected(r: &Resp, what: &str) {
+    assert_eq!(
+        (r.status, rc(r)),
+        (422, "1001".into()),
+        "{what}: {}",
+        r.body
+    );
+    let e = &r.json()["metadata"]["errors"][0];
+    assert_eq!(
+        (e["field"].as_str(), e["code"].as_str()),
+        (Some("cursor"), Some("invalid_format")),
+        "{what}: {}",
+        r.body
+    );
+}
+
+// trace: TD-2240, TD-2181, KEPUTUSAN-3262, KEPUTUSAN-3106, KEPUTUSAN-3202; US-1912 AC1, US-1906 AC2, US-1914 (daftar
+// HR), US-1917 AC4 (Back Office). Baris kursor yang dihapus atau dianonimkan di tengah penelusuran tidak melewatkan
+// baris apa pun dan tidak mengulang baris lain, di bagian terdaftar maupun tidak lagi terdaftar, di setiap daftar
+// snapshot (rekap kehadiran, tab Peserta dengan dan tanpa saringan, ringkasan hasil, Back Office). Dengan kursor lama
+// (hanya ID, kunci urut dibaca ulang) kasus bagian terdaftar melewatkan Citra, Dodi, dan Rina, dan kasus Back Office
+// dengan anonimisasi mengulang Ani.
+#[tokio::test]
+async fn changing_the_cursor_row_mid_paging_neither_skips_nor_repeats_rows() {
+    let w = world().await;
+    let (c, b, _partner, cs) = w.scheduled_order().await;
+    // ID UUIDv7 naik menurut urutan pembuatan (jeda 2 md): Rina < Ani < Budi < Citra < Dodi < Sari.
+    let names = [
+        "Rina Lama",
+        "Ani Urut",
+        "Budi Urut",
+        "Citra Urut",
+        "Dodi Urut",
+        "Sari Lama",
+    ];
+    let mut made = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        let m = w
+            .member(&c, b.order, name, Some(&format!("EMP-K{i}")))
+            .await;
+        made.push((m, *name));
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+    let m = |i: usize| made[i].0;
+    let (rina, ani, budi, citra, dodi, sari) = (m(0), m(1), m(2), m(3), m(4), m(5));
+    assert!(rina.participant < ani.participant && dodi.participant < sari.participant);
+    // Dua peserta sudah tidak lagi terdaftar sebelum penelusuran mulai.
+    let removed = [
+        (rina, Change::Anonymize("Rina Lama")),
+        (sari, Change::Delete),
+    ];
+    let id = |m: Member| m.participant.to_string();
+    let tab = format!("/v1/corporate/orders/{}/participants", b.order);
+    let hr_lists = [
+        (recap_path(b.order), "participant_id"),
+        (tab.clone(), "corporate_participant_id"),
+        (
+            format!("{tab}?invitation_status=not_sent"),
+            "corporate_participant_id",
+        ),
+        (
+            format!("/v1/corporate/orders/{}/result-summaries", b.order),
+            "participant_id",
+        ),
+    ];
+    for (path, key) in &hr_lists {
+        for change in [Change::Delete, Change::Anonymize("Aaa Anonim")] {
+            // Bagian terdaftar: Budi menjadi kursor lalu berubah. Citra, Dodi, lalu bagian tidak lagi terdaftar (urut
+            // ID: Rina, Budi, Sari) tetap muncul. Budi muncul kedua kalinya karena barisnya sendiri pindah ke bagian
+            // tidak lagi terdaftar (kini tanpa nama), bukan karena kursor; tidak ada baris lain yang berulang.
+            reset(&w, &made, &removed).await;
+            let got =
+                walk_changing(&w, "korporat", &c.hr, path, key, budi, &id(budi), change).await;
+            let ids: Vec<String> = got.iter().map(|(k, _)| k.clone()).collect();
+            assert_eq!(
+                ids,
+                vec![
+                    id(ani),
+                    id(budi),
+                    id(citra),
+                    id(dodi),
+                    id(rina),
+                    id(budi),
+                    id(sari)
+                ],
+                "{path}: bagian terdaftar"
+            );
+            if got[0].1.is_some() {
+                let flags: Vec<Option<bool>> = got.iter().map(|(_, f)| *f).collect();
+                let (t, f) = (Some(true), Some(false));
+                assert_eq!(flags, vec![t, t, t, t, f, f, f], "{path}");
+            }
+
+            // Bagian tidak lagi terdaftar: Rina (kursor) berubah lagi; Sari tetap muncul, tanpa baris berulang.
+            reset(&w, &made, &removed).await;
+            let got =
+                walk_changing(&w, "korporat", &c.hr, path, key, rina, &id(rina), change).await;
+            let ids: Vec<String> = got.iter().map(|(k, _)| k.clone()).collect();
+            assert_eq!(
+                ids,
+                vec![id(ani), id(budi), id(citra), id(dodi), id(rina), id(sari)],
+                "{path}: bagian tidak lagi terdaftar"
+            );
+        }
+    }
+
+    // Back Office (urut nama untuk semua baris): Budi menjadi kursor lalu dianonimkan dengan nama yang kini berada di
+    // depan. Kursor lama membaca ulang kunci "aaa anonim" dan mengulang Ani; kursor baru melanjutkan dari "budi urut".
+    // Hapus tidak mengubah nama, jadi posisinya tetap.
+    for change in [Change::Anonymize("Aaa Anonim"), Change::Delete] {
+        reset(&w, &made, &removed).await;
+        let got = walk_changing(
+            &w,
+            "admin",
+            &cs,
+            &backoffice_path(b.order),
+            "participant_ref",
+            budi,
+            &budi.reference.to_string(),
+            change,
+        )
+        .await;
+        let refs: Vec<String> = got.into_iter().map(|(k, _)| k).collect();
+        let r = |m: Member| m.reference.to_string();
+        assert_eq!(
+            refs,
+            vec![r(ani), r(budi), r(citra), r(dodi), r(rina), r(sari)],
+            "Back Office"
+        );
+    }
+}
+
+/// Isi kursor dibungkus ulang base64url tanpa padding; hanya untuk test perusakan.
+fn reencode(plain: &str) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(plain.as_bytes())
+}
+
+/// Isi kursor (base64url tanpa padding dibuka).
+fn open_cursor(text: &str) -> String {
+    use base64::Engine;
+    String::from_utf8(
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(text)
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+// trace: TD-2240 negatif, ADR-028 (isolasi tenant). Kursor yang dirusak (versi, jenis urutan, pesanan, bagian, kunci
+// nama, ID peserta di luar snapshot, base64 rusak), bentuk lama berisi ID peserta saja, kursor HR di daftar Back Office
+// dan sebaliknya, serta kursor pesanan perusahaan lain ditolak `422` `cursor` tanpa data; kursor perusahaan lain di
+// pesanan pemiliknya tetap `404` lebih dulu.
+#[tokio::test]
+async fn tampered_foreign_or_legacy_cursors_are_rejected() {
+    let w = world().await;
+    let (c, b, _partner, cs) = w.scheduled_order().await;
+    let ani = w.member(&c, b.order, "Ani Kursor", Some("EMP-C1")).await;
+    let _budi = w.member(&c, b.order, "Budi Kursor", Some("EMP-C2")).await;
+    let tab = format!("/v1/corporate/orders/{}/participants", b.order);
+    let summaries = format!("/v1/corporate/orders/{}/result-summaries", b.order);
+    let hr_lists = [recap_path(b.order), tab.clone(), summaries.clone()];
+    let good = w
+        .first_cursor("korporat", &c.hr, &recap_path(b.order))
+        .await;
+    let plain = open_cursor(&good);
+    let parts: Vec<&str> = plain.splitn(6, '.').collect();
+    assert_eq!(parts.len(), 6, "{plain}");
+    assert_eq!(parts[2], b.order.simple().to_string());
+    assert_eq!(parts[4], ani.participant.simple().to_string());
+    // Kursor sah dari satu daftar HR berlaku di daftar HR lain pesanan yang sama (urutan sama).
+    for path in &hr_lists {
+        let r = w
+            .get("korporat", &c.hr, &format!("{path}?limit=1&cursor={good}"))
+            .await;
+        assert_eq!(r.status, 200, "{path} {}", r.body);
+    }
+    let with = |i: usize, v: &str| {
+        let mut p: Vec<String> = parts.iter().map(|s| (*s).to_string()).collect();
+        p[i] = v.to_string();
+        reencode(&p.join("."))
+    };
+    let stranger = new_id().simple().to_string();
+    let tampered = [
+        ("versi", with(0, "s9")),
+        ("jenis urutan", with(1, "b")),
+        ("pesanan lain", with(2, &stranger)),
+        ("bagian tidak lagi terdaftar berkunci nama", with(3, "1")),
+        ("bagian tak dikenal", with(3, "7")),
+        ("peserta di luar snapshot", with(4, &stranger)),
+        ("kunci nama kosong", with(5, "")),
+        ("kunci nama terlalu panjang", with(5, &"a".repeat(401))),
+        ("base64 rusak", format!("{good}!")),
+        ("base64 berpadding", format!("{good}=")),
+        ("bentuk lama ID saja", ani.participant.to_string()),
+    ];
+    for path in &hr_lists {
+        for (what, cur) in &tampered {
+            let r = w
+                .get("korporat", &c.hr, &format!("{path}?limit=1&cursor={cur}"))
+                .await;
+            assert_cursor_rejected(&r, &format!("{path} {what}"));
+            assert!(!r.body.contains("Kursor"), "{what}: {}", r.body);
+        }
+    }
+    // Kursor HR tidak berlaku di daftar Back Office (urutan berbeda), dan sebaliknya.
+    let r = w
+        .get(
+            "admin",
+            &cs,
+            &format!("{}?limit=1&cursor={good}", backoffice_path(b.order)),
+        )
+        .await;
+    assert_cursor_rejected(&r, "kursor HR di Back Office");
+    let bo = w
+        .first_cursor("admin", &cs, &backoffice_path(b.order))
+        .await;
+    let r = w
+        .get(
+            "korporat",
+            &c.hr,
+            &format!("{}?limit=1&cursor={bo}", recap_path(b.order)),
+        )
+        .await;
+    assert_cursor_rejected(&r, "kursor Back Office di rekap HR");
+
+    // Lintas tenant: perusahaan lain dengan pesanan berjadwal sendiri.
+    let (c2, b2, _p2, _cs2) = w.scheduled_order().await;
+    let _xena = w.member(&c2, b2.order, "Xena Lain", Some("EMP-X1")).await;
+    let _yuni = w.member(&c2, b2.order, "Yuni Lain", Some("EMP-X2")).await;
+    let hr_lists2 = [
+        recap_path(b2.order),
+        format!("/v1/corporate/orders/{}/participants", b2.order),
+        format!("/v1/corporate/orders/{}/result-summaries", b2.order),
+    ];
+    // Kursor pesanan perusahaan A dipakai HR perusahaan B di pesanannya sendiri: 422, tanpa data A.
+    for path in &hr_lists2 {
+        let r = w
+            .get("korporat", &c2.hr, &format!("{path}?limit=1&cursor={good}"))
+            .await;
+        assert_cursor_rejected(&r, &format!("{path} kursor perusahaan lain"));
+        assert!(!r.body.contains("Kursor"), "{}", r.body);
+    }
+    // Kursor milik B dipakai HR B di pesanan A: 404 lebih dulu (kepemilikan), apa pun kursornya.
+    let foreign = w
+        .first_cursor("korporat", &c2.hr, &recap_path(b2.order))
+        .await;
+    for path in &hr_lists {
+        let r = w
+            .get(
+                "korporat",
+                &c2.hr,
+                &format!("{path}?limit=1&cursor={foreign}"),
+            )
+            .await;
+        assert_eq!(
+            (r.status, rc(&r)),
+            (404, "3001".into()),
+            "{path} {}",
+            r.body
+        );
+        assert!(!r.body.contains("Kursor"), "{}", r.body);
+    }
+    // Kursor B yang ID pesanannya dipalsukan menjadi pesanan A, dipakai HR A di pesanan A: peserta B di luar snapshot A.
+    let fp = open_cursor(&foreign);
+    let mut fparts: Vec<String> = fp.splitn(6, '.').map(str::to_string).collect();
+    fparts[2] = b.order.simple().to_string();
+    let forged = reencode(&fparts.join("."));
+    for path in &hr_lists {
+        let r = w
+            .get(
+                "korporat",
+                &c.hr,
+                &format!("{path}?limit=1&cursor={forged}"),
+            )
+            .await;
+        assert_cursor_rejected(&r, &format!("{path} peserta perusahaan lain"));
+        assert!(!r.body.contains("Xena"), "{}", r.body);
+    }
 }

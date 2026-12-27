@@ -289,9 +289,23 @@ pub(super) struct SnapshotRow {
     pub(super) employee_number: Option<String>,
     /// Baris sudah dihapus atau dianonimkan (`deleted_at` atau `anonymized_at` terisi; KEPUTUSAN-3106).
     pub(super) removed: bool,
+    /// Bagian urutan baris ini menurut urutan query: `removed` untuk [`SnapshotOrder::Hr`], selalu `false` untuk
+    /// [`SnapshotOrder::Backoffice`].
+    pub(super) sort_removed: bool,
+    /// Kunci nama urutan query (`''` bila `sort_removed`, selain itu `lower(full_name)`) untuk kursor (TD-2240).
+    pub(super) name_key: String,
 }
 
 impl SnapshotRow {
+    /// Kursor sesudah baris ini, dalam urutan query yang membacanya.
+    pub(super) fn cursor(&self) -> SnapshotCursor {
+        SnapshotCursor {
+            removed: self.sort_removed,
+            name_key: self.name_key.clone(),
+            participant_id: self.corporate_participant_id,
+        }
+    }
+
     /// Identitas yang boleh dikirim ke HR: tanpa nama dan nomor induk bila baris sudah dihapus atau dianonimkan
     /// (KEPUTUSAN-3106, TD-2081). Daftar Back Office membaca `full_name` langsung (data pencocokan laporan klinik).
     pub(super) fn hr_identity(&self) -> ParticipantIdentity {
@@ -317,7 +331,8 @@ pub(super) async fn snapshot_page(
     sqlx::query_as!(
         SnapshotRow,
         r#"SELECT p.id, p.corporate_participant_id, p.full_name, p.email, p.birth_date, p.employee_number,
-                  (p.deleted_at IS NOT NULL OR p.anonymized_at IS NOT NULL) AS "removed!"
+                  (p.deleted_at IS NOT NULL OR p.anonymized_at IS NOT NULL) AS "removed!",
+                  g.gone AS "sort_removed!", CASE WHEN g.gone THEN '' ELSE lower(p.full_name) END AS "name_key!"
            FROM app.corporate_order_participant p
            CROSS JOIN LATERAL (
              SELECT ($3::bool AND (p.deleted_at IS NOT NULL OR p.anonymized_at IS NOT NULL)) AS gone
@@ -763,29 +778,34 @@ pub(super) async fn owned_order(
     corporate_object(scope, route, owner, |c| *c).map_err(|_| CorporateError::NotFound)
 }
 
-/// Kursor halaman peserta `participant_id` di pesanan menurut urutan `order`; `None` = kursor tidak dikenal.
-async fn cursor_of(
+/// Kursor klien untuk daftar urutan `order` pesanan `order_id` (TD-2240): bentuknya sah untuk urutan dan pesanan ini
+/// ([`SnapshotCursor::decode`]) dan pesertanya ada di snapshot pesanan; selain itu `422` `cursor`.
+async fn read_cursor(
     pool: &PgPool,
     client_id: Uuid,
     order_id: Uuid,
-    participant_id: Uuid,
     order: SnapshotOrder,
+    raw: Option<&str>,
 ) -> Result<Option<SnapshotCursor>, CorporateError> {
-    snapshot_repo::snapshot_cursor(pool, client_id, order_id, participant_id, order)
+    let Some(text) = raw else {
+        return Ok(None);
+    };
+    let c = SnapshotCursor::decode(text, order, order_id).ok_or_else(cursor_error)?;
+    if snapshot_repo::snapshot_contains(pool, client_id, order_id, c.participant_id)
         .await
-        .map_err(db_error)
-}
-
-fn parse_cursor(raw: Option<&str>) -> Result<Option<Uuid>, CorporateError> {
-    raw.map(|s| Uuid::parse_str(s).map_err(|_| cursor_error()))
-        .transpose()
+        .map_err(db_error)?
+    {
+        Ok(Some(c))
+    } else {
+        Err(cursor_error())
+    }
 }
 
 /// Parameter halaman yang sudah dibaca handler: `(cursor, limit)` atau galat query.
 pub(super) type PageParams<'a> = Result<(Option<&'a str>, Option<i64>), CorporateError>;
 
-/// Halaman snapshot berikutnya menurut urutan `order` beserta penanda halaman. Kursor = ID peserta terakhir halaman
-/// sebelumnya; kunci urutnya dibaca ulang dengan urutan yang sama.
+/// Halaman snapshot berikutnya menurut urutan `order` beserta penanda halaman. Kursor = posisi utuh baris terakhir
+/// halaman sebelumnya (bagian, kunci nama, ID peserta; TD-2240), tidak dibaca ulang dari baris yang bisa berubah.
 pub(super) async fn page(
     pool: &PgPool,
     client_id: Uuid,
@@ -795,14 +815,7 @@ pub(super) async fn page(
 ) -> Result<(Vec<SnapshotRow>, Meta), CorporateError> {
     let (cursor, limit) = params?;
     let limit = page_size(limit)?;
-    let after = match parse_cursor(cursor)? {
-        None => None,
-        Some(id) => Some(
-            cursor_of(pool, client_id, order_id, id, order)
-                .await?
-                .ok_or_else(cursor_error)?,
-        ),
-    };
+    let after = read_cursor(pool, client_id, order_id, order, cursor).await?;
     let mut conn = pool.acquire().await.map_err(db_error)?;
     let mut rows = snapshot_page(
         &mut conn,
@@ -816,8 +829,7 @@ pub(super) async fn page(
     let has_more = i64::try_from(rows.len()).map_or(true, |n| n > limit);
     rows.truncate(usize::try_from(limit).map_err(|_| CorporateError::Internal("limit"))?);
     let next_cursor = if has_more {
-        rows.last()
-            .map(|r| r.corporate_participant_id.hyphenated().to_string())
+        rows.last().map(|r| r.cursor().encode(order, order_id))
     } else {
         None
     };

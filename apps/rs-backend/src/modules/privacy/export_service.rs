@@ -4,7 +4,8 @@
 //!   penolakannya dicatat E-05 hasil gagal); jenis "akses dan salinan" atau "portabilitas"; siap saat permintaan
 //!   Selesai; masa unduh 7 hari sejak Selesai.
 //! - URL unduh ([`download_url`]): autentikasi ulang `auth_time` ≤ 5 menit (`401` `2008` tanpa efek, US-1604 AC2 seperti
-//!   US-1602 AC1). Unduhan pertama menyusun salinan dari modul pemilik datanya (lewat `api.rs` masing-masing), menulis
+//!   US-1602 AC1). Unduhan pertama menyusun salinan dari modul pemilik datanya (lewat `api.rs` masing-masing: `profile`,
+//!   `ordering`, `payment`, `notification`; TD-1420), menulis
 //!   objek ke bucket `export` di luar transaksi, lalu `stored_file`, `data_export_package`, dan event E-12 di satu
 //!   `audit::in_audited_tx`. Unduhan berikutnya hanya menulis E-12. Setiap unduhan menerbitkan URL baru berumur
 //!   pendek (`DOWNLOAD_URL_TTL`, ADR-018 butir 3) setelah E-12 di-commit; berkas hanya dapat dibuka akun pemohon
@@ -15,11 +16,15 @@
 use super::dsr_domain::{DataSubjectRequestType, RequestStatus};
 use super::dsr_repo::{self, RepoError, RequestHeader};
 use super::export_domain::{
-    AccountContact, AddressRecord, DocumentInput, ExportFormat, IdentityRecord, PersonRecord,
-    available_until, build_document, produces_copy, still_downloadable,
+    AccountContact, AddressRecord, ConsultationDetail, DocumentInput, ExportFormat, IdentityRecord,
+    NotificationRecord, OrderDetail, OrderRecord, PaymentRecord, PersonRecord, RefundRecord,
+    RegistrationDetail, available_until, build_document, produces_copy, still_downloadable,
 };
 use super::export_repo::{self as repo, NewPackage};
 use crate::modules::corporate::api as corporate;
+use crate::modules::notification::api as notification;
+use crate::modules::ordering::api::{self as ordering, ExportedOrder, OrderingError};
+use crate::modules::payment::api::{self as payment, OrderPaymentRecord};
 use crate::modules::platform::api::{
     self as platform, ContainerType, DownloadRequest, FileAccess, FileContainer, FileError,
     FileStorage, GeneratedFormat, UploadPurpose,
@@ -32,6 +37,7 @@ use audit::{
 use authz::{AccountType, Principal, SensitiveTarget, visible_sensitive_object};
 use envelope::{ApiError, FieldError, ResponseCode, codes};
 use foundation::{Clock, Uuid, new_id};
+use std::collections::HashMap;
 use std::fmt;
 use time::OffsetDateTime;
 
@@ -120,6 +126,13 @@ fn profile_error(e: ProfileError) -> ExportError {
     match e {
         ProfileError::Database => ExportError::Unavailable,
         _ => ExportError::Internal("profile_lookup"),
+    }
+}
+
+fn ordering_error(e: OrderingError) -> ExportError {
+    match e {
+        OrderingError::Database | OrderingError::Unavailable => ExportError::Unavailable,
+        _ => ExportError::Internal("ordering_lookup"),
     }
 }
 
@@ -279,7 +292,67 @@ fn person(r: &profile::CareRecipientRecord) -> PersonRecord<'_> {
     }
 }
 
-/// Menyusun dokumen salinan dari modul pemilik data (profil, identitas, anggota keluarga).
+fn order_record<'a>(
+    o: &'a ExportedOrder,
+    payments: &'a HashMap<Uuid, OrderPaymentRecord>,
+) -> OrderRecord<'a> {
+    let paid = payments.get(&o.order_id);
+    let detail = if o.is_consultation() {
+        OrderDetail::Consultation(o.consultation.as_ref().map(|c| ConsultationDetail {
+            consultation_mode: &c.consultation_mode,
+            scheduled_start_at: c.scheduled_start_at,
+            scheduled_end_at: c.scheduled_end_at,
+            duration_minutes: c.duration_minutes,
+            health_worker_name: c.health_worker_name.as_deref(),
+            health_worker_profession: c.health_worker_profession,
+            has_chief_complaint: c.has_chief_complaint,
+        }))
+    } else {
+        OrderDetail::Registration(o.registration.as_ref().map(|r| RegistrationDetail {
+            service_name: &r.service_name,
+            scheduled_start_at: r.scheduled_start_at,
+            scheduled_end_at: r.scheduled_end_at,
+            time_zone: &r.time_zone,
+        }))
+    };
+    OrderRecord {
+        order_id: o.order_id,
+        order_number: &o.order_number,
+        order_kind: &o.order_kind,
+        care_recipient_id: o.care_recipient_id,
+        partner_name: o.partner_name.as_deref(),
+        status: &o.status,
+        status_updated_at: o.status_updated_at,
+        created_at: o.created_at,
+        quoted_price_idr: o.quoted_price_idr,
+        detail,
+        payment: paid
+            .and_then(|p| p.captured.as_ref())
+            .map(|c| PaymentRecord {
+                paid_at: c.paid_at,
+                amount_idr: c.amount_idr,
+                method_code: &c.method_code,
+            }),
+        refunds: paid
+            .map(|p| {
+                p.refunds
+                    .iter()
+                    .map(|r| RefundRecord {
+                        status: r.status.as_str(),
+                        amount_idr: r.amount_idr,
+                        created_at: r.created_at,
+                        updated_at: r.updated_at,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// Menyusun dokumen salinan dari modul pemilik data: profil, identitas, anggota keluarga (`profile`); pesanan
+/// (`ordering`) beserta pembayaran dan refund (`payment`); kotak notifikasi (`notification`). Cakupan per subjek:
+/// pemilik akun = semua pesanan pasien dan kotak notifikasi akun; anggota keluarga = pesanan untuk anggota itu saja,
+/// tanpa notifikasi (TC-US-1604-2, KEPUTUSAN-3442).
 async fn assemble(
     ctx: &Ctx<'_>,
     principal: &Principal,
@@ -311,6 +384,23 @@ async fn assemble(
         (Some(p), a)
     } else {
         (None, Vec::new())
+    };
+    // Pesanan hanya milik pasien pemohon (`patient_order.patient_id`); salinan anggota keluarga hanya pesanan anggota itu.
+    let order_scope = (!subject.is_account_owner).then_some(subject.id);
+    let orders = ordering::orders_for_data_export(ctx.pool, patient_id, order_scope)
+        .await
+        .map_err(ordering_error)?;
+    let order_ids: Vec<Uuid> = orders.iter().map(|o| o.order_id).collect();
+    let payments = payment::patient_order_payments_for_data_export(ctx.pool, &order_ids)
+        .await
+        .map_err(|_| ExportError::Unavailable)?;
+    // Kotak notifikasi milik akun (pemilik akun), bukan milik anggota keluarga.
+    let notifications = if subject.is_account_owner {
+        notification::inbox_for_data_export(ctx.pool, principal.account_id())
+            .await
+            .map_err(|_| ExportError::Unavailable)?
+    } else {
+        Vec::new()
     };
     let input = DocumentInput {
         generated_at: now,
@@ -353,6 +443,18 @@ async fn assemble(
         } else {
             Vec::new()
         },
+        orders: orders.iter().map(|o| order_record(o, &payments)).collect(),
+        notifications: notifications
+            .iter()
+            .map(|n| NotificationRecord {
+                created_at: n.created_at,
+                event_type: &n.event_type,
+                template_code: &n.template_code,
+                target_type: n.target_type.as_deref(),
+                target_id: n.target_id,
+                read_at: n.read_at,
+            })
+            .collect(),
     };
     build_document(&input).map_err(|_| ExportError::Internal("document"))
 }

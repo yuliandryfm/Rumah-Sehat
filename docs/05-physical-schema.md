@@ -1611,3 +1611,13 @@ Rincian kolom ada di DD A4.8, A7.11, A8.6, A8.8, A8.9, dan A9.1; bagian ini hany
 - **Snapshot parameter terikat ke baris sumber** (paket 2, TD-1312, migrasi `20261224820000`): `business_parameter` mendapat `uq_business_parameter_id_definition_value UNIQUE (id, param_code, scope_key, value_number, unit)` sebagai sasaran `fk_order_parameter_snapshot_business_parameter_value` (FK komposit lima kolom, NO ACTION). FK lama `fk_order_parameter_snapshot_business_parameter_id` tetap (expand saja). Aman karena baris parameter yang sudah berlaku dikunci `util.fn_effective_row_lock` dan snapshot hanya dibuat dari baris yang berlaku.
 - **Transisi status**: seed `order_status_transition` untuk `consultation` (migrasi `20261224610000`).
 - **Acuan retensi tanpa bayar**: tidak ada perubahan skema. Job `run_consultation_unpaid_anchors` (modul `ordering`) memindai `order_state` berstatus `expired` per halaman kunci `(updated_at, patient_order_id)` (`ix_order_state_status_updated_at`), mengunci proyeksi `FOR UPDATE SKIP LOCKED`, memeriksa ulang status dan ketiadaan `payment_capture` di bawah kunci, lalu menulis baris `data_key_retention_anchor` hanya untuk DEK yang belum beracuan (tabel sekali-isi).
+
+## 19. Gambar paket jenis layanan (TD-580, migrasi `20261225820000_catalog_service_type_image.sql`)
+
+Rincian kolom ada di DD A7.8 (TD-1340); bagian ini hanya mencatat pola fisik. Sumber: `[KEPUTUSAN-2420]`.
+
+- **Kolom**: `service_type.image_file_id uuid NULL` (pola expand §11.3: kolom NULL tanpa nilai bawaan, baris lama tetap NULL).
+- **FK** `fk_service_type_image_file_id` → `stored_file (id)` tanpa CASCADE (§4.1 butir 4).
+- **Index unik parsial** `uqp_service_type_image_file_id` pada `(image_file_id) WHERE image_file_id IS NOT NULL`: satu berkas hanya dipakai satu jenis layanan dan melayani pencarian "berkas ini gambar jenis layanan mana". Tabel master kecil, jadi `CREATE INDEX` biasa di dalam transaksi.
+- **Hak**: tidak berubah (`rs_app` sudah S/I/U seluruh kolom `service_type`; `rs_privacy_worker` S).
+- **Kunci**: `ADD COLUMN` dan `ADD CONSTRAINT` dua perintah `ALTER` terpisah; usulan penggabungan untuk migrasi berikutnya dicatat di TD-2262.

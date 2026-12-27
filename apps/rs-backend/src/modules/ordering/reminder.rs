@@ -1,7 +1,8 @@
 //! Pengingat jadwal (US-1002; BR-050, PB-08, matriks EP-10 "Pengingat jadwal (PB-08)": email dan di dalam aplikasi).
 //!
-//! Pekerja (`rs-backend worker`) menyapu pesanan terjadwal "Terkonfirmasi" secara berkala. Saat ini hanya pendaftaran
-//! klinik dan lab yang punya jadwal (`appointment`); konsultasi (US-304) dan home visit memakai jalur ini saat modulnya
+//! Pekerja (`rs-backend worker`) menyapu pesanan terjadwal "Terkonfirmasi" secara berkala: pendaftaran klinik dan lab
+//! (jadwal di `appointment`, kejadian `appointment_reminder`) dan sesi konsultasi online (jadwal di
+//! `consultation_session`, kejadian `consultation_reminder`; TD-743(a)). Home visit memakai jalur ini saat modulnya
 //! dibangun. Urutan satu putaran:
 //! 1. Baca PB-08 lingkup `reminder_1` dan `reminder_2` yang berlaku sekarang (`platform::api::business_parameter_at`).
 //!    Salah satu tidak ada atau satuannya tidak dikenal = putaran gagal-tertutup tanpa pengingat (tidak memakai angka
@@ -17,10 +18,12 @@
 //! notifikasi hanya kode kejadian dan ID pesanan (AB-73). Waktu dari `Clock` (KEPUTUSAN-131); batas waktu absolut
 //! (AB-43).
 
+use super::consultation_domain::CONSULTATION_KIND;
 use super::domain::{ReminderSlot, plan_reminders};
 use super::error::OrderingError;
 use super::repo::{self, NewReminder, RepoError};
 use super::service::parameter_duration;
+use crate::modules::consultation::api as consultation;
 use crate::modules::notification::api::{NotificationEvent, notify_patient};
 use crate::modules::platform::api::{self as platform, ParameterKey};
 use crate::modules::profile::api as profile;
@@ -32,6 +35,9 @@ use time::OffsetDateTime;
 
 /// Lingkup PB-08 (DD A6.3, CHECK `ck_order_reminder_reminder_key`).
 const REMINDER_SCOPES: [&str; 2] = ["reminder_1", "reminder_2"];
+
+/// Sesi konsultasi per halaman saat mencari calon pengingat konsultasi (angka teknis).
+const CONSULTATION_PAGE: i64 = 500;
 
 /// Pengaturan pekerja pengingat (angka teknis, bukan parameter bisnis).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +121,16 @@ async fn reminder_slots(
     Ok(slots)
 }
 
+/// Kejadian pengingat menurut jenis pesanan: sesi konsultasi online punya templat sendiri (tanpa lokasi atau kode
+/// check-in, dibuka lewat detail pesanan konsultasi); jenis lain (pendaftaran klinik/lab) memakai pengingat layanan.
+fn reminder_event(order_kind: &str) -> NotificationEvent {
+    if order_kind == CONSULTATION_KIND {
+        NotificationEvent::ConsultationReminder
+    } else {
+        NotificationEvent::AppointmentReminder
+    }
+}
+
 /// Keputusan untuk satu pesanan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct OrderOutcome {
@@ -139,8 +155,22 @@ async fn decide_order(
     let recorded = repo::recorded_reminders(&mut tx, order_id)
         .await
         .map_err(repo_err)?;
+    let scheduled_start_at = match target.appointment_start_at {
+        Some(start) => start,
+        None if target.order_kind == CONSULTATION_KIND => {
+            consultation::session_of_order(&mut tx, order_id)
+                .await
+                .map_err(|e| {
+                    tracing::warn!(error = %e, "appointment_reminder_session_read_failed");
+                    OrderingError::Database
+                })?
+                .ok_or(OrderingError::Internal("reminder_session_missing"))?
+                .scheduled_start_at
+        }
+        None => return Err(OrderingError::Internal("reminder_schedule_missing")),
+    };
     let plan = plan_reminders(
-        target.scheduled_start_at,
+        scheduled_start_at,
         target.confirmed_at,
         now,
         slots,
@@ -180,7 +210,7 @@ async fn decide_order(
             (true, Some(account)) => {
                 notify_patient(
                     &mut tx,
-                    NotificationEvent::AppointmentReminder,
+                    reminder_event(&target.order_kind),
                     account,
                     order_id,
                     &FixedClock::new(now),
@@ -196,7 +226,58 @@ async fn decide_order(
     Ok(outcome)
 }
 
-/// Satu putaran pengingat jadwal (US-1002) pada jam `clock`, paling banyak `batch` pesanan. Galat hanya untuk
+/// Pesanan konsultasi calon pengingat (TD-743(a)): jadwal sesi dalam `(now, horizon]` dibaca per halaman lewat
+/// `consultation::api` (tabel milik modul konsultasi), lalu disaring `ordering` dengan aturan yang sama dengan
+/// pendaftaran klinik/lab. Paling banyak `batch` pesanan, jadwal terdekat dulu.
+async fn consultation_candidates(
+    pool: &PgPool,
+    now: OffsetDateTime,
+    horizon: OffsetDateTime,
+    keys: &[String],
+    leads: &[i64],
+    batch: i64,
+) -> Result<Vec<Uuid>, OrderingError> {
+    let mut found = Vec::new();
+    let mut after = (now, Uuid::nil());
+    loop {
+        let page = {
+            let mut conn = pool
+                .acquire()
+                .await
+                .map_err(db_err("consultation_acquire"))?;
+            consultation::sessions_starting_after(&mut conn, after, horizon, CONSULTATION_PAGE)
+                .await
+                .map_err(|e| {
+                    tracing::warn!(error = %e, "appointment_reminder_sessions_read_failed");
+                    OrderingError::Database
+                })?
+        };
+        let Some(last) = page.last() else {
+            break;
+        };
+        after = (last.scheduled_start_at, last.order_id);
+        let full = i64::try_from(page.len()).unwrap_or(i64::MAX) >= CONSULTATION_PAGE;
+        let (ids, starts): (Vec<Uuid>, Vec<OffsetDateTime>) = page
+            .iter()
+            .map(|s| (s.order_id, s.scheduled_start_at))
+            .unzip();
+        let remaining = batch - i64::try_from(found.len()).unwrap_or(i64::MAX);
+        found.extend(
+            repo::consultation_reminder_candidates(
+                pool, now, &ids, &starts, keys, leads, remaining,
+            )
+            .await
+            .map_err(repo_err)?,
+        );
+        if !full || i64::try_from(found.len()).unwrap_or(i64::MAX) >= batch {
+            break;
+        }
+    }
+    Ok(found)
+}
+
+/// Satu putaran pengingat jadwal (US-1002) pada jam `clock`, paling banyak `batch` pesanan per jenis jadwal
+/// (pendaftaran klinik/lab dan konsultasi masing-masing, supaya satu jenis tidak menghabiskan putaran jenis lain). Galat hanya untuk
 /// kegagalan sebelum pesanan diproses (PB-08 tidak ada, database tidak tersedia); kegagalan satu pesanan dicatat di
 /// [`ReminderReport::failed`] dan dicoba lagi putaran berikutnya.
 pub async fn sweep_appointment_reminders(
@@ -216,9 +297,11 @@ pub async fn sweep_appointment_reminders(
         .ok_or(OrderingError::Internal("pb_08_horizon"))?;
     let keys: Vec<String> = slots.iter().map(|s| s.key.to_string()).collect();
     let leads: Vec<i64> = slots.iter().map(|s| s.lead.whole_seconds()).collect();
-    let candidates = repo::reminder_candidates(pool, now, horizon, &keys, &leads, batch.max(1))
+    let batch = batch.max(1);
+    let mut candidates = repo::reminder_candidates(pool, now, horizon, &keys, &leads, batch)
         .await
         .map_err(repo_err)?;
+    candidates.extend(consultation_candidates(pool, now, horizon, &keys, &leads, batch).await?);
     let mut report = ReminderReport::default();
     for order_id in candidates {
         match decide_order(pool, now, &slots, order_id).await {
@@ -255,5 +338,22 @@ pub async fn run_appointment_reminders(
             Err(e) => tracing::warn!(error = %e, "appointment_reminder_round_failed"),
         }
         tokio::time::sleep(settings.interval).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // trace: US-1002 AC1 untuk konsultasi (TD-743(a)): pesanan konsultasi memakai kejadian sendiri, klinik/lab tetap
+    #[test]
+    fn consultation_orders_get_the_consultation_reminder_event() {
+        assert_eq!(
+            reminder_event("consultation"),
+            NotificationEvent::ConsultationReminder
+        );
+        for kind in ["clinic_registration", "lab_registration"] {
+            assert_eq!(reminder_event(kind), NotificationEvent::AppointmentReminder);
+        }
     }
 }

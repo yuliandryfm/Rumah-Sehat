@@ -7,13 +7,18 @@
 //! - Format dapat dibaca mesin: dokumen JSON ([`build_document`]). Format dapat dibaca orang `[TIDAK DIKETAHUI]`
 //!   (bentuknya belum ditetapkan dokumen; PDF butuh dependensi baru, HTML butuh perluasan CHECK `mime_type`): belum
 //!   dibuat dan tidak ada di kontrak.
-//! - Isi: profil, identitas, dan anggota keluarga dari modul `profile`. Kategori lain di US-1604 AC1 (isi chat,
+//! - Isi: profil, identitas, dan anggota keluarga dari modul `profile`; pendaftaran klinik/lab dan pemesanan konsultasi
+//!   beserta pembayaran yang diterima dan refundnya dari modul `ordering` dan `payment`; isi kotak notifikasi di dalam
+//!   aplikasi dari modul `notification` (TD-1420, KEPUTUSAN-3440..3443). Kategori lain di US-1604 AC1 (isi chat,
 //!   catatan konsultasi, resep) belum ada di sistem sehingga tidak ada datanya. Data yang sudah ada di modul lain
 //!   tetapi belum disusun (tiket keluhan, riwayat persetujuan, berkas dokumen identitas, kepesertaan program
-//!   perusahaan, pendaftaran klinik/lab dan pesanan konsultasi beserta pembayarannya, hasil lab, kotak notifikasi) dan
-//!   rekam jejak pemrosesan dari audit dinyatakan terang di `omitted_categories` ([`OMITTED_CATEGORIES`], usulan TD
-//!   US-1604-A; KEPUTUSAN-1752). Setiap kategori baru yang mulai tersimpan di sistem wajib masuk salinan atau daftar
-//!   ini.
+//!   perusahaan, isi keluhan awal konsultasi, riwayat status pesanan, percobaan pembayaran yang tidak dibayar, hasil
+//!   lab) dan rekam jejak pemrosesan dari audit dinyatakan terang di `omitted_categories` ([`OMITTED_CATEGORIES`],
+//!   usulan TD US-1604-A; KEPUTUSAN-1752, KEPUTUSAN-2502). Setiap kategori baru yang mulai tersimpan di sistem wajib
+//!   masuk salinan atau daftar ini.
+//! - Cakupan per subjek (TC-US-1604-2): salinan pemilik akun memuat pesanan semua penerima layanan akun itu (pemilik
+//!   akun adalah pemesan) dan kotak notifikasi akun; salinan anggota keluarga hanya pesanan untuk anggota itu, tanpa
+//!   notifikasi (milik akun, bukan anggota).
 
 use super::dsr_domain::DataSubjectRequestType;
 use serde_json::{Value, json};
@@ -52,24 +57,24 @@ pub(super) const OMITTED_CATEGORIES: &[(&str, &str, &str)] = &[
         "Data kepesertaan program perusahaan dan pesanan perusahaan yang memuat Anda belum disertakan di salinan ini.",
     ),
     (
-        "clinic_lab_registrations",
+        "consultation_chief_complaint",
         "not_yet_included",
-        "Riwayat pendaftaran klinik dan lab beserta pembayaran dan bukti bayarnya tersimpan di modul pemesanan dan pembayaran, belum disertakan di salinan ini.",
+        "Isi keluhan awal yang Anda tulis saat memesan konsultasi tersimpan terenkripsi dan belum disertakan; salinan hanya menandai ada atau tidaknya keluhan awal.",
     ),
     (
-        "consultation_bookings",
+        "order_status_history",
         "not_yet_included",
-        "Pesanan sesi konsultasi beserta keluhan awal dan pembayarannya tersimpan di modul pemesanan, konsultasi, dan pembayaran, belum disertakan di salinan ini.",
+        "Riwayat perubahan status pesanan beserta catatannya belum disertakan; salinan memuat status terakhir setiap pesanan.",
+    ),
+    (
+        "unpaid_payment_attempts",
+        "not_yet_included",
+        "Percobaan pembayaran yang tidak dibayar (metode yang dipilih dan batas bayarnya) belum disertakan; salinan memuat pembayaran yang diterima dan refund.",
     ),
     (
         "lab_results",
         "not_yet_included",
-        "Hasil lab dan riwayat koreksinya tersimpan di modul hasil lab dan dapat dilihat serta diunduh di aplikasi, belum disertakan di salinan ini.",
-    ),
-    (
-        "in_app_notifications",
-        "not_yet_included",
-        "Isi kotak notifikasi di dalam aplikasi belum disertakan di salinan ini.",
+        "Hasil lab dan riwayat koreksinya tersimpan di modul hasil lab dan dapat dilihat serta diunduh di aplikasi; bentuknya di salinan masih menunggu keputusan, sehingga belum disertakan di salinan ini.",
     ),
     (
         "processing_history",
@@ -150,6 +155,72 @@ pub(super) struct IdentityRecord<'a> {
     pub(super) submitted_at: Option<OffsetDateTime>,
 }
 
+/// Pembayaran yang diterima untuk satu pesanan.
+pub(super) struct PaymentRecord<'a> {
+    pub(super) paid_at: OffsetDateTime,
+    pub(super) amount_idr: i64,
+    pub(super) method_code: &'a str,
+}
+
+/// Satu refund pesanan (status dari sudut pandang pasien).
+pub(super) struct RefundRecord {
+    pub(super) status: &'static str,
+    pub(super) amount_idr: i64,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) updated_at: OffsetDateTime,
+}
+
+/// Detail pendaftaran klinik/lab.
+pub(super) struct RegistrationDetail<'a> {
+    pub(super) service_name: &'a str,
+    pub(super) scheduled_start_at: OffsetDateTime,
+    pub(super) scheduled_end_at: OffsetDateTime,
+    pub(super) time_zone: &'a str,
+}
+
+/// Detail sesi konsultasi.
+pub(super) struct ConsultationDetail<'a> {
+    pub(super) consultation_mode: &'a str,
+    pub(super) scheduled_start_at: OffsetDateTime,
+    pub(super) scheduled_end_at: OffsetDateTime,
+    pub(super) duration_minutes: i32,
+    pub(super) health_worker_name: Option<&'a str>,
+    pub(super) health_worker_profession: Option<&'a str>,
+    pub(super) has_chief_complaint: bool,
+}
+
+/// Detail per jenis pesanan; `None` = detail tidak ditemukan (pesanannya tetap disalin).
+pub(super) enum OrderDetail<'a> {
+    Registration(Option<RegistrationDetail<'a>>),
+    Consultation(Option<ConsultationDetail<'a>>),
+}
+
+/// Satu pesanan dalam cakupan subjek beserta pembayaran dan refundnya.
+pub(super) struct OrderRecord<'a> {
+    pub(super) order_id: foundation::Uuid,
+    pub(super) order_number: &'a str,
+    pub(super) order_kind: &'a str,
+    pub(super) care_recipient_id: Option<foundation::Uuid>,
+    pub(super) partner_name: Option<&'a str>,
+    pub(super) status: &'a str,
+    pub(super) status_updated_at: OffsetDateTime,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) quoted_price_idr: Option<i64>,
+    pub(super) detail: OrderDetail<'a>,
+    pub(super) payment: Option<PaymentRecord<'a>>,
+    pub(super) refunds: Vec<RefundRecord>,
+}
+
+/// Satu notifikasi di kotak notifikasi akun.
+pub(super) struct NotificationRecord<'a> {
+    pub(super) created_at: OffsetDateTime,
+    pub(super) event_type: &'a str,
+    pub(super) template_code: &'a str,
+    pub(super) target_type: Option<&'a str>,
+    pub(super) target_id: Option<foundation::Uuid>,
+    pub(super) read_at: Option<OffsetDateTime>,
+}
+
 /// Masukan dokumen salinan.
 pub(super) struct DocumentInput<'a> {
     pub(super) generated_at: OffsetDateTime,
@@ -163,6 +234,10 @@ pub(super) struct DocumentInput<'a> {
     pub(super) identity: IdentityRecord<'a>,
     /// Anggota keluarga (hanya bila subjek adalah pemilik akun).
     pub(super) family_members: Vec<PersonRecord<'a>>,
+    /// Pesanan pendaftaran klinik/lab dan konsultasi dalam cakupan subjek, terbaru dulu.
+    pub(super) orders: Vec<OrderRecord<'a>>,
+    /// Kotak notifikasi akun (hanya bila subjek adalah pemilik akun), terbaru dulu.
+    pub(super) notifications: Vec<NotificationRecord<'a>>,
 }
 
 /// Galat penyusunan dokumen (selalu galat internal).
@@ -182,6 +257,107 @@ fn person(p: &PersonRecord<'_>) -> Result<Value, DocumentError> {
         "birth_date": p.birth_date.to_string(),
         "sex": p.sex,
         "recorded_at": ts(p.recorded_at)?,
+    }))
+}
+
+fn opt_ts(t: Option<OffsetDateTime>) -> Result<Value, DocumentError> {
+    Ok(json!(t.map(ts).transpose()?))
+}
+
+fn order(o: &OrderRecord<'_>) -> Result<Value, DocumentError> {
+    let payment = match &o.payment {
+        Some(p) => json!({
+            "paid_at": ts(p.paid_at)?,
+            "amount_idr": p.amount_idr,
+            "method_code": p.method_code,
+        }),
+        None => Value::Null,
+    };
+    let refunds = o
+        .refunds
+        .iter()
+        .map(|r| {
+            Ok(json!({
+                "status": r.status,
+                "amount_idr": r.amount_idr,
+                "created_at": ts(r.created_at)?,
+                "updated_at": ts(r.updated_at)?,
+            }))
+        })
+        .collect::<Result<Vec<_>, DocumentError>>()?;
+    let mut v = json!({
+        "order_id": o.order_id.hyphenated().to_string(),
+        "order_number": o.order_number,
+        "order_kind": o.order_kind,
+        "care_recipient_id": o.care_recipient_id.map(|id| id.hyphenated().to_string()),
+        "partner_name": o.partner_name,
+        "status": o.status,
+        "status_updated_at": ts(o.status_updated_at)?,
+        "created_at": ts(o.created_at)?,
+        "quoted_price_idr": o.quoted_price_idr,
+        "payment": payment,
+        "refunds": refunds,
+    });
+    let obj = v.as_object_mut().ok_or(DocumentError)?;
+    match &o.detail {
+        OrderDetail::Registration(d) => {
+            let d = d.as_ref();
+            obj.insert("service_name".into(), json!(d.map(|d| d.service_name)));
+            obj.insert(
+                "scheduled_start_at".into(),
+                opt_ts(d.map(|d| d.scheduled_start_at))?,
+            );
+            obj.insert(
+                "scheduled_end_at".into(),
+                opt_ts(d.map(|d| d.scheduled_end_at))?,
+            );
+            obj.insert("time_zone".into(), json!(d.map(|d| d.time_zone)));
+        }
+        OrderDetail::Consultation(d) => {
+            let d = d.as_ref();
+            obj.insert(
+                "consultation_mode".into(),
+                json!(d.map(|d| d.consultation_mode)),
+            );
+            obj.insert(
+                "scheduled_start_at".into(),
+                opt_ts(d.map(|d| d.scheduled_start_at))?,
+            );
+            obj.insert(
+                "scheduled_end_at".into(),
+                opt_ts(d.map(|d| d.scheduled_end_at))?,
+            );
+            obj.insert(
+                "duration_minutes".into(),
+                json!(d.map(|d| d.duration_minutes)),
+            );
+            obj.insert(
+                "health_worker".into(),
+                match d {
+                    Some(d) => json!({
+                        "full_name": d.health_worker_name,
+                        "profession": d.health_worker_profession,
+                    }),
+                    None => Value::Null,
+                },
+            );
+            obj.insert(
+                "has_chief_complaint".into(),
+                json!(d.map(|d| d.has_chief_complaint)),
+            );
+        }
+    }
+    Ok(v)
+}
+
+fn notification(n: &NotificationRecord<'_>) -> Result<Value, DocumentError> {
+    Ok(json!({
+        "created_at": ts(n.created_at)?,
+        "event_type": n.event_type,
+        "template_code": n.template_code,
+        "target_type": n.target_type,
+        "target_id": n.target_id.map(|id| id.hyphenated().to_string()),
+        "read_at": opt_ts(n.read_at)?,
     }))
 }
 
@@ -217,6 +393,19 @@ pub(super) fn build_document(input: &DocumentInput<'_>) -> Result<Vec<u8>, Docum
         .iter()
         .map(person)
         .collect::<Result<Vec<_>, _>>()?;
+    let mut registrations = Vec::new();
+    let mut consultations = Vec::new();
+    for o in &input.orders {
+        match o.detail {
+            OrderDetail::Registration(_) => registrations.push(order(o)?),
+            OrderDetail::Consultation(_) => consultations.push(order(o)?),
+        }
+    }
+    let notifications = input
+        .notifications
+        .iter()
+        .map(notification)
+        .collect::<Result<Vec<_>, _>>()?;
     let doc = json!({
         "document": "ruang_sehat_personal_data_copy",
         "format_version": DOCUMENT_FORMAT_VERSION,
@@ -234,6 +423,9 @@ pub(super) fn build_document(input: &DocumentInput<'_>) -> Result<Vec<u8>, Docum
             "submitted_at": input.identity.submitted_at.map(ts).transpose()?,
         },
         "family_members": family,
+        "clinic_lab_registrations": registrations,
+        "consultation_bookings": consultations,
+        "in_app_notifications": notifications,
         "omitted_categories": OMITTED_CATEGORIES
             .iter()
             .map(|(category, reason, note)| json!({"category": category, "reason": reason, "note": note}))
@@ -315,6 +507,8 @@ mod tests {
                 relationship: Some("child"),
                 ..owner(member)
             }],
+            orders: vec![],
+            notifications: vec![],
         };
         let v: Value = serde_json::from_slice(&build_document(&input).unwrap()).unwrap();
         assert_eq!(v["format_version"], 1);
@@ -322,12 +516,17 @@ mod tests {
         assert_eq!(v["profile"]["email"], "pasien@example.com");
         assert_eq!(v["identity"]["nik_last4"], "1234");
         assert_eq!(v["family_members"][0]["relationship"], "child");
+        assert_eq!(v["clinic_lab_registrations"], json!([]));
+        assert_eq!(v["consultation_bookings"], json!([]));
+        assert_eq!(v["in_app_notifications"], json!([]));
         let omitted: Vec<&str> = v["omitted_categories"]
             .as_array()
             .unwrap()
             .iter()
             .map(|c| c["category"].as_str().unwrap())
             .collect();
+        // trace: TD-1420 (pendaftaran/pembayaran, konsultasi, notifikasi kini disalin; hasil lab tetap dinyatakan
+        // terang karena bentuknya menunggu keputusan owner)
         assert_eq!(
             omitted,
             [
@@ -335,15 +534,159 @@ mod tests {
                 "consent_records",
                 "identity_document",
                 "corporate_program_participation",
-                "clinic_lab_registrations",
-                "consultation_bookings",
+                "consultation_chief_complaint",
+                "order_status_history",
+                "unpaid_payment_attempts",
                 "lab_results",
-                "in_app_notifications",
                 "processing_history"
             ]
         );
         assert_eq!(v["omitted_categories"][8]["reason"], "not_yet_available");
-        assert_eq!(v["omitted_categories"][5]["reason"], "not_yet_included");
+        assert_eq!(v["omitted_categories"][7]["reason"], "not_yet_included");
         assert_eq!(v["omitted_categories"][0]["reason"], "not_yet_included");
+        assert!(
+            v["omitted_categories"][7]["note"]
+                .as_str()
+                .unwrap()
+                .contains("menunggu keputusan")
+        );
+    }
+
+    // trace: US-1604 AC1, TD-1420 (pendaftaran klinik/lab + pembayaran + refund, konsultasi, notifikasi; KEPUTUSAN-3440)
+    #[test]
+    fn orders_payments_and_notifications_are_listed_per_category() {
+        let id = foundation::new_id();
+        let (reg, consult, bare, target) = (
+            foundation::new_id(),
+            foundation::new_id(),
+            foundation::new_id(),
+            foundation::new_id(),
+        );
+        let at = datetime!(2027-03-01 02:00 UTC);
+        let input = DocumentInput {
+            generated_at: datetime!(2027-03-02 00:00 UTC),
+            request_number: "DSR-2",
+            request_type: DataSubjectRequestType::AccessCopy,
+            submitted_at: datetime!(2027-03-01 00:00 UTC),
+            completed_at: datetime!(2027-03-01 12:00 UTC),
+            subject: owner(id),
+            contact: None,
+            addresses: vec![],
+            identity: IdentityRecord {
+                status: "not_submitted",
+                nik_last4: None,
+                submitted_at: None,
+            },
+            family_members: vec![],
+            orders: vec![
+                OrderRecord {
+                    order_id: reg,
+                    order_number: "RS-270301-AAAAAA",
+                    order_kind: "lab_registration",
+                    care_recipient_id: Some(id),
+                    partner_name: Some("Lab Sintetis"),
+                    status: "cancelled_by_patient",
+                    status_updated_at: at,
+                    created_at: at,
+                    quoted_price_idr: Some(110_000),
+                    detail: OrderDetail::Registration(Some(RegistrationDetail {
+                        service_name: "Cek darah lengkap",
+                        scheduled_start_at: datetime!(2027-03-05 01:00 UTC),
+                        scheduled_end_at: datetime!(2027-03-05 02:00 UTC),
+                        time_zone: "Asia/Jakarta",
+                    })),
+                    payment: Some(PaymentRecord {
+                        paid_at: at,
+                        amount_idr: 110_000,
+                        method_code: "QRIS",
+                    }),
+                    refunds: vec![RefundRecord {
+                        status: "succeeded",
+                        amount_idr: 110_000,
+                        created_at: at,
+                        updated_at: at,
+                    }],
+                },
+                OrderRecord {
+                    order_id: consult,
+                    order_number: "RS-270301-BBBBBB",
+                    order_kind: "consultation",
+                    care_recipient_id: Some(id),
+                    partner_name: None,
+                    status: "awaiting_payment",
+                    status_updated_at: at,
+                    created_at: at,
+                    quoted_price_idr: Some(75_000),
+                    detail: OrderDetail::Consultation(Some(ConsultationDetail {
+                        consultation_mode: "video",
+                        scheduled_start_at: datetime!(2027-03-06 03:00 UTC),
+                        scheduled_end_at: datetime!(2027-03-06 03:30 UTC),
+                        duration_minutes: 30,
+                        health_worker_name: Some("Dokter Sintetis"),
+                        health_worker_profession: Some("doctor"),
+                        has_chief_complaint: true,
+                    })),
+                    payment: None,
+                    refunds: vec![],
+                },
+                OrderRecord {
+                    order_id: bare,
+                    order_number: "RS-270301-CCCCCC",
+                    order_kind: "clinic_registration",
+                    care_recipient_id: Some(id),
+                    partner_name: None,
+                    status: "expired",
+                    status_updated_at: at,
+                    created_at: at,
+                    quoted_price_idr: None,
+                    detail: OrderDetail::Registration(None),
+                    payment: None,
+                    refunds: vec![],
+                },
+            ],
+            notifications: vec![NotificationRecord {
+                created_at: at,
+                event_type: "identity_approved",
+                template_code: "identity_approved",
+                target_type: Some("identity_verification_request"),
+                target_id: Some(target),
+                read_at: None,
+            }],
+        };
+        let v: Value = serde_json::from_slice(&build_document(&input).unwrap()).unwrap();
+        let regs = v["clinic_lab_registrations"].as_array().unwrap();
+        assert_eq!(regs.len(), 2);
+        assert_eq!(regs[0]["order_id"], reg.to_string());
+        assert_eq!(regs[0]["service_name"], "Cek darah lengkap");
+        assert_eq!(regs[0]["scheduled_start_at"], "2027-03-05T01:00:00Z");
+        assert_eq!(regs[0]["payment"]["amount_idr"], 110_000);
+        assert_eq!(regs[0]["payment"]["method_code"], "QRIS");
+        assert_eq!(regs[0]["refunds"][0]["status"], "succeeded");
+        // Detail yang tidak ditemukan: pesanan tetap disalin dengan nilai kosong.
+        assert_eq!(regs[1]["status"], "expired");
+        assert!(regs[1]["service_name"].is_null());
+        assert!(regs[1]["payment"].is_null());
+        let consults = v["consultation_bookings"].as_array().unwrap();
+        assert_eq!(consults.len(), 1);
+        assert_eq!(consults[0]["consultation_mode"], "video");
+        assert_eq!(consults[0]["health_worker"]["profession"], "doctor");
+        assert_eq!(consults[0]["has_chief_complaint"], true);
+        assert!(consults[0].get("service_name").is_none());
+        assert_eq!(
+            v["in_app_notifications"][0]["target_id"],
+            target.to_string()
+        );
+        assert!(v["in_app_notifications"][0]["read_at"].is_null());
+        // Minimisasi: tanpa kode check-in, referensi penyedia, atau harga rekanan/margin.
+        let text = v.to_string();
+        for forbidden in [
+            "check_in_code",
+            "gateway",
+            "idempotency",
+            "partner_price",
+            "margin",
+        ] {
+            assert!(!text.contains(forbidden), "{forbidden}");
+        }
     }
 }

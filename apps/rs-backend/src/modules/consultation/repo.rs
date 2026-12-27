@@ -99,6 +99,7 @@ pub(super) struct EndedSessionKeys {
     pub(super) patient_order_id: Uuid,
     pub(super) chat_data_key_id: Uuid,
     pub(super) clinical_data_key_id: Uuid,
+    pub(super) scheduled_end_at: OffsetDateTime,
 }
 
 /// Dari pesanan `order_ids`, sesi yang `scheduled_end_at <= now` (job acuan `consultation_unpaid`, ADR-038 butir 5).
@@ -109,11 +110,43 @@ pub(super) async fn ended_session_keys(
 ) -> Result<Vec<EndedSessionKeys>, sqlx::Error> {
     sqlx::query_as!(
         EndedSessionKeys,
-        "SELECT patient_order_id, chat_data_key_id, clinical_data_key_id FROM app.consultation_session \
+        "SELECT patient_order_id, chat_data_key_id, clinical_data_key_id, scheduled_end_at \
+           FROM app.consultation_session \
           WHERE patient_order_id = ANY($1) AND scheduled_end_at <= $2 \
           ORDER BY patient_order_id",
         order_ids,
         now,
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// Jadwal mulai satu sesi (pengingat jadwal US-1002).
+pub(super) struct SessionStartRow {
+    pub(super) patient_order_id: Uuid,
+    pub(super) scheduled_start_at: OffsetDateTime,
+}
+
+/// Sesi sesudah kursor `(after_start, after_order)` dalam urutan `(scheduled_start_at, patient_order_id)` yang mulai
+/// paling lambat `until`, paling banyak `limit` baris (indeks `ix_consultation_session_scheduled_start_at`).
+pub(super) async fn sessions_starting_after(
+    conn: &mut PgConnection,
+    after_start: OffsetDateTime,
+    after_order: Uuid,
+    until: OffsetDateTime,
+    limit: i64,
+) -> Result<Vec<SessionStartRow>, sqlx::Error> {
+    sqlx::query_as!(
+        SessionStartRow,
+        "SELECT patient_order_id, scheduled_start_at FROM app.consultation_session \
+          WHERE scheduled_start_at >= $1 AND (scheduled_start_at, patient_order_id) > ($1, $2) \
+            AND scheduled_start_at <= $3 \
+          ORDER BY scheduled_start_at, patient_order_id \
+          LIMIT $4",
+        after_start,
+        after_order,
+        until,
+        limit,
     )
     .fetch_all(conn)
     .await

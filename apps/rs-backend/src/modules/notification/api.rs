@@ -11,6 +11,7 @@
 //!   antrean [`JOB_ADMIN_EMAIL`] dengan [`AdminRecipientDirectory`].
 //! - [`notify_practitioner`] dan [`PractitionerNotificationJobs`]: email dan notifikasi di dalam aplikasi untuk tenaga
 //!   kesehatan (US-1003, TD-1003), antrean [`JOB_PRACTITIONER_EMAIL`] dengan [`PractitionerRecipientDirectory`].
+//! - [`inbox_for_data_export`]: seluruh kotak notifikasi satu akun untuk salinan data pribadi (US-1604 AC1, TD-1420).
 
 pub use super::admin::{
     AdminEnqueueReport, AdminNotificationEvent, AdminNotificationJobs, JOB_ADMIN_EMAIL,
@@ -19,6 +20,8 @@ pub use super::admin::{
 pub use super::domain::{
     CorporateNotificationEvent, JOB_CORPORATE_EMAIL, JOB_EMAIL, NotificationEvent,
 };
+/// Kotak notifikasi untuk salinan data pribadi pasien (US-1604 AC1, TD-1420).
+pub use super::inbox::{InboxExportEntry, InboxExportError, inbox_for_data_export};
 pub use super::jobs::{
     CorporateNotificationJobs, NotificationJobs, corporate_worker_config, worker_config,
 };

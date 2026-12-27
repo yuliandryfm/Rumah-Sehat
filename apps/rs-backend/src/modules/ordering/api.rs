@@ -13,8 +13,11 @@ pub use super::consultation_payment::{
     lock_consultation_receipt_in_tx,
 };
 pub use super::consultation_retention::{
-    UnpaidAnchorReport, UnpaidAnchorSettings, run_consultation_unpaid_anchors,
-    sweep_consultation_unpaid_anchors,
+    CursorStall, UnpaidAnchorReport, UnpaidAnchorSettings, run_consultation_unpaid_anchors,
+    sweep_consultation_unpaid_anchors, warn_if_cursor_stalled,
+};
+pub use super::data_export::{
+    ExportedConsultation, ExportedOrder, ExportedRegistration, orders_for_data_export,
 };
 pub use super::error::OrderingError;
 pub use super::finance_report::{

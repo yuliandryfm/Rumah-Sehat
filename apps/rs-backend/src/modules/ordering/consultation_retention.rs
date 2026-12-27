@@ -27,6 +27,13 @@
 //! melewati pesanan yang sudah mengendap (`updated_at` lebih lama dari [`UnpaidAnchorSettings::settle`], jam database).
 //! Kursor tidak pernah mundur sehingga aman untuk beberapa instans worker.
 //!
+//! Kursor tertahan (TD-2200): pesanan pertama yang belum selesai menahan kursor. Menahan karena sesinya belum berakhir
+//! atau belum mengendap adalah wajar; menahan padahal sesinya sudah berakhir (dilewati atau gagal di setiap putaran,
+//! misalnya "Kedaluwarsa" dengan tangkapan dana atau sesi hilang) berarti pesanan itu mungkin tidak pernah selesai.
+//! Putaran melaporkan pesanan penahan seperti itu di [`UnpaidAnchorReport::stalled`], dan pekerja mencatat peringatan
+//! `consultation_unpaid_anchor_cursor_stalled` bila sesinya sudah berakhir lebih lama dari
+//! [`UnpaidAnchorSettings::stall_alert`] ([`warn_if_cursor_stalled`]). Kontrak aturan peringatan: TD-2220.
+//!
 //! Tidak ada pemusnahan di sini: lama retensi `consultation_unpaid` `[TIDAK DIKETAHUI]` (KEPUTUSAN-2027, TD-1202), dan
 //! pemusnahan hanya oleh `rs_privacy_worker` (ADR-013 butir 5). Bukan aksi sensitif yang diaudit tersendiri (acuan
 //! pembatalan juga ditulis tanpa event terpisah): transaksi biasa. Tanpa ID pasien, isi keluhan, atau nominal di log.
@@ -43,7 +50,7 @@ use crate::modules::consultation::api as consultation;
 use crate::modules::payment::api as payment;
 use foundation::{Clock, Uuid, new_id};
 use sqlx::PgPool;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 use time::OffsetDateTime;
@@ -58,14 +65,18 @@ pub struct UnpaidAnchorSettings {
     /// Jeda mengendap: kursor hanya melewati pesanan yang `updated_at`-nya lebih lama dari jeda ini (jam database), jauh
     /// di atas lama transaksi kedaluwarsa mana pun (TD-1380).
     pub settle: Duration,
+    /// Ambang peringatan kursor tertahan (TD-2200): pesanan penahan yang sesinya sudah berakhir lebih lama dari ini.
+    pub stall_alert: Duration,
 }
 
 impl UnpaidAnchorSettings {
-    /// Satu putaran per 15 menit, 200 pesanan per halaman, jeda mengendap 1 jam.
+    /// Satu putaran per 15 menit, 200 pesanan per halaman, jeda mengendap 1 jam, ambang kursor tertahan 24 jam
+    /// (kira-kira 96 putaran berturut-turut tanpa selesai; jauh di atas penahanan sesaat oleh kunci transaksi lain).
     pub const DEFAULT: Self = Self {
         interval: Duration::from_secs(900),
         page: 200,
         settle: Duration::from_secs(3600),
+        stall_alert: Duration::from_secs(86_400),
     };
 }
 
@@ -80,6 +91,18 @@ pub struct UnpaidAnchorReport {
     pub failed: usize,
     /// Pesanan "Kedaluwarsa" yang dibaca putaran ini (mulai dari kursor; TD-1380).
     pub scanned: usize,
+    /// Pesanan pertama yang menahan kursor padahal sesinya sudah berakhir (TD-2200); `None` = kursor maju sampai
+    /// habis, atau tertahan secara wajar (sesi belum berakhir, belum mengendap).
+    pub stalled: Option<CursorStall>,
+}
+
+/// Pesanan yang menahan kursor job acuan padahal sesinya sudah berakhir (TD-2200).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CursorStall {
+    /// ID pesanan penahan (hanya ID teknis; tanpa data pasien).
+    pub patient_order_id: Uuid,
+    /// Lama sejak akhir jadwal sesi pesanan itu, menurut jam putaran.
+    pub ended_for: Duration,
 }
 
 /// Kunci halaman dan posisi kursor: `(order_state.updated_at, patient_order_id)`.
@@ -92,6 +115,8 @@ struct Frontier {
     start: Option<SweepKey>,
     position: Option<SweepKey>,
     pinned: bool,
+    /// Pesanan penahan dan akhir sesinya, bila penahan sudah mengendap dan sesinya sudah berakhir (TD-2200).
+    stuck: Option<(Uuid, OffsetDateTime)>,
 }
 
 impl Frontier {
@@ -100,11 +125,18 @@ impl Frontier {
             start,
             position: start,
             pinned: false,
+            stuck: None,
         }
     }
 
-    /// Satu pesanan berikutnya menurut urutan kunci.
-    fn observe(&mut self, key: SweepKey, settled: bool, done: bool) {
+    /// Satu pesanan berikutnya menurut urutan kunci. `ended_at` = akhir sesi bila sudah berakhir (calon acuan).
+    fn observe(
+        &mut self,
+        key: SweepKey,
+        settled: bool,
+        done: bool,
+        ended_at: Option<OffsetDateTime>,
+    ) {
         if self.pinned {
             return;
         }
@@ -112,7 +144,18 @@ impl Frontier {
             self.position = Some(key);
         } else {
             self.pinned = true;
+            if settled {
+                self.stuck = ended_at.map(|end| (key.1, end));
+            }
         }
+    }
+
+    /// Penahan kursor yang sesinya sudah berakhir, dengan lama sejak akhir sesi pada `now` (TD-2200).
+    fn stall(&self, now: OffsetDateTime) -> Option<CursorStall> {
+        self.stuck.map(|(patient_order_id, end)| CursorStall {
+            patient_order_id,
+            ended_for: Duration::try_from(now - end).unwrap_or(Duration::ZERO),
+        })
     }
 
     /// Posisi baru bila kursor maju dari posisi awalnya.
@@ -232,6 +275,10 @@ pub async fn sweep_consultation_unpaid_anchors(
         };
         // Selesai = sesi berakhir dan kedua DEK sudah beracuan (sebelumnya atau di putaran ini).
         let mut done: HashSet<Uuid> = HashSet::with_capacity(candidates.len());
+        let ended: HashMap<Uuid, OffsetDateTime> = candidates
+            .iter()
+            .map(|c| (c.patient_order_id, c.scheduled_end_at))
+            .collect();
         for c in candidates {
             if !c.needs_anchor {
                 done.insert(c.patient_order_id);
@@ -254,6 +301,7 @@ pub async fn sweep_consultation_unpaid_anchors(
                 (r.updated_at, r.order_id),
                 r.settled,
                 done.contains(&r.order_id),
+                ended.get(&r.order_id).copied(),
             );
         }
         if !full {
@@ -265,7 +313,26 @@ pub async fn sweep_consultation_unpaid_anchors(
             .await
             .map_err(repo_err)?;
     }
+    report.stalled = frontier.stall(now);
     Ok(report)
+}
+
+/// Peringatan kursor tertahan (TD-2200): bila pesanan penahan di `report` sesinya sudah berakhir lebih lama dari
+/// `threshold`, satu log `warn` `consultation_unpaid_anchor_cursor_stalled` (ID pesanan teknis dan durasi dalam detik;
+/// tanpa ID pasien, isi keluhan, atau nominal). Mengembalikan `true` bila peringatan dicatat.
+pub fn warn_if_cursor_stalled(report: &UnpaidAnchorReport, threshold: Duration) -> bool {
+    match report.stalled {
+        Some(s) if s.ended_for > threshold => {
+            tracing::warn!(
+                patient_order_id = %s.patient_order_id,
+                stalled_secs = s.ended_for.as_secs(),
+                threshold_secs = threshold.as_secs(),
+                "consultation_unpaid_anchor_cursor_stalled"
+            );
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Perulangan pekerja acuan sampai proses berhenti; galat putaran hanya dicatat.
@@ -283,16 +350,18 @@ pub async fn run_consultation_unpaid_anchors(
         )
         .await
         {
-            Ok(r) if r.anchored > 0 || r.skipped > 0 || r.failed > 0 => {
-                tracing::info!(
-                    anchored = r.anchored,
-                    skipped = r.skipped,
-                    failed = r.failed,
-                    scanned = r.scanned,
-                    "consultation_unpaid_anchor_round"
-                );
+            Ok(r) => {
+                if r.anchored > 0 || r.skipped > 0 || r.failed > 0 {
+                    tracing::info!(
+                        anchored = r.anchored,
+                        skipped = r.skipped,
+                        failed = r.failed,
+                        scanned = r.scanned,
+                        "consultation_unpaid_anchor_round"
+                    );
+                }
+                warn_if_cursor_stalled(&r, settings.stall_alert);
             }
-            Ok(_) => {}
             Err(e) => tracing::warn!(error = %e, "consultation_unpaid_anchor_round_failed"),
         }
         tokio::time::sleep(settings.interval).await;
@@ -315,20 +384,103 @@ mod tests {
     #[test]
     fn frontier_advances_over_the_done_and_settled_prefix_only() {
         let mut f = Frontier::new(None);
-        f.observe(key(1, 1), true, true);
-        f.observe(key(2, 2), true, true);
+        f.observe(key(1, 1), true, true, None);
+        f.observe(key(2, 2), true, true, None);
         // Sesi belum berakhir, dilewati, atau gagal.
-        f.observe(key(3, 3), true, false);
+        f.observe(key(3, 3), true, false, None);
         // Selesai, tetapi di belakang pesanan yang belum selesai: kursor tidak melompat.
-        f.observe(key(4, 4), true, true);
+        f.observe(key(4, 4), true, true, None);
         assert_eq!(f.advanced(), Some(key(2, 2)));
 
         let mut f = Frontier::new(None);
-        f.observe(key(1, 1), true, true);
+        f.observe(key(1, 1), true, true, None);
         // Selesai tetapi belum mengendap (transaksi lain mungkin belum selesai menulis pesanan sebelum kunci ini).
-        f.observe(key(2, 2), false, true);
-        f.observe(key(3, 3), true, true);
+        f.observe(key(2, 2), false, true, None);
+        f.observe(key(3, 3), true, true, None);
         assert_eq!(f.advanced(), Some(key(1, 1)));
+    }
+
+    // trace: TD-2200 (penahan yang sesinya sudah berakhir dilaporkan; penahan wajar tidak; hanya penahan pertama)
+    #[test]
+    fn frontier_reports_only_a_settled_blocker_whose_session_has_ended() {
+        let end = datetime!(2027-03-01 09:00 UTC);
+        let now = end + time::Duration::hours(30);
+        // Sesi sudah berakhir tetapi tidak selesai (dilewati atau gagal): penahan tertahan.
+        let mut f = Frontier::new(None);
+        f.observe(key(1, 1), true, true, Some(end));
+        f.observe(key(2, 2), true, false, Some(end));
+        f.observe(key(3, 3), true, false, Some(end - time::Duration::hours(5)));
+        assert_eq!(
+            f.stall(now),
+            Some(CursorStall {
+                patient_order_id: Uuid::from_u128(2),
+                ended_for: Duration::from_secs(30 * 3600),
+            })
+        );
+        // Penahan pertama sesinya belum berakhir (wajar): pesanan tertahan di belakangnya tidak dilaporkan.
+        let mut f = Frontier::new(None);
+        f.observe(key(1, 1), true, false, None);
+        f.observe(key(2, 2), true, false, Some(end));
+        assert_eq!(f.stall(now), None);
+        // Penahan belum mengendap (wajar).
+        let mut f = Frontier::new(None);
+        f.observe(key(1, 1), false, false, Some(end));
+        assert_eq!(f.stall(now), None);
+        // Semua selesai: tidak ada penahan.
+        let mut f = Frontier::new(None);
+        f.observe(key(1, 1), true, true, Some(end));
+        assert_eq!(f.stall(now), None);
+    }
+
+    fn capture(f: impl FnOnce() -> bool) -> (bool, String) {
+        use observability::LogLevel;
+        use observability::log::{Component, JsonLogLayer, LogSink, MemorySink};
+        let app = MemorySink::default();
+        let sec = MemorySink::default();
+        let layer = JsonLogLayer::new(
+            Component::Worker,
+            LogLevel::Info,
+            Arc::new(foundation::FixedClock::new(datetime!(2027-03-02 15:00 UTC))),
+        )
+        .with_sinks(
+            Arc::new(app.clone()) as Arc<dyn LogSink>,
+            Arc::new(sec.clone()) as Arc<dyn LogSink>,
+        );
+        let logged = observability::log::with_default_for_test(layer, f);
+        (logged, format!("{}\n{}", app.text(), sec.text()))
+    }
+
+    // trace: TD-2200 (peringatan hanya di atas ambang; berisi ID pesanan dan durasi, tanpa data lain)
+    #[test]
+    fn stalled_cursor_warns_only_above_the_threshold() {
+        let order = Uuid::from_u128(0x0193_0000_0000_7000_8000_0000_0000_0042);
+        let report = UnpaidAnchorReport {
+            skipped: 1,
+            scanned: 3,
+            stalled: Some(CursorStall {
+                patient_order_id: order,
+                ended_for: Duration::from_secs(30 * 3600),
+            }),
+            ..UnpaidAnchorReport::default()
+        };
+        let day = UnpaidAnchorSettings::DEFAULT.stall_alert;
+        let (logged, text) = capture(|| warn_if_cursor_stalled(&report, day));
+        assert!(logged);
+        assert!(
+            text.contains("consultation_unpaid_anchor_cursor_stalled"),
+            "{text}"
+        );
+        assert!(text.contains(&order.to_string()), "{text}");
+        assert!(text.contains("\"stalled_secs\":108000"), "{text}");
+        assert!(text.contains("\"threshold_secs\":86400"), "{text}");
+        // Di bawah ambang, tepat di ambang, atau tanpa penahan: tanpa log.
+        let above = Duration::from_secs(31 * 3600);
+        let (logged, text) = capture(|| warn_if_cursor_stalled(&report, above));
+        assert!(!logged && text.trim().is_empty(), "{text}");
+        let exact = Duration::from_secs(30 * 3600);
+        assert!(!capture(|| warn_if_cursor_stalled(&report, exact)).0);
+        let none = UnpaidAnchorReport::default();
+        assert!(!capture(|| warn_if_cursor_stalled(&none, Duration::ZERO)).0);
     }
 
     // trace: TD-1380 (tanpa kemajuan = kursor tidak ditulis; pindaian kosong tidak memundurkan kursor)
@@ -336,14 +488,14 @@ mod tests {
     fn frontier_without_progress_keeps_the_cursor() {
         let start = key(5, 5);
         let mut f = Frontier::new(Some(start));
-        f.observe(key(6, 6), true, false);
-        f.observe(key(7, 7), true, true);
+        f.observe(key(6, 6), true, false, None);
+        f.observe(key(7, 7), true, true, None);
         assert_eq!(f.advanced(), None);
         assert_eq!(Frontier::new(Some(start)).advanced(), None);
         assert_eq!(Frontier::new(None).advanced(), None);
 
         let mut f = Frontier::new(Some(start));
-        f.observe(key(6, 6), true, true);
+        f.observe(key(6, 6), true, true, None);
         assert_eq!(f.advanced(), Some(key(6, 6)));
     }
 }

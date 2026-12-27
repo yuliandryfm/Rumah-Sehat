@@ -388,7 +388,7 @@ impl PatientRefundStatus {
         }
     }
 
-    fn of(status: RefundStatus) -> Self {
+    pub(super) fn of(status: RefundStatus) -> Self {
         match status {
             RefundStatus::Processing => Self::Processing,
             RefundStatus::Succeeded => Self::Succeeded,

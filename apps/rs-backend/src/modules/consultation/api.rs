@@ -209,6 +209,37 @@ pub async fn sessions_of_orders(
         .collect())
 }
 
+/// Jadwal mulai satu sesi konsultasi (pengingat jadwal US-1002, TD-743(a)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionStart {
+    /// Pesanan konsultasi.
+    pub order_id: Uuid,
+    /// Mulai sesi.
+    pub scheduled_start_at: OffsetDateTime,
+}
+
+/// Satu halaman sesi sesudah kursor `after` (jadwal, ID pesanan) dalam urutan yang sama dengan hasil, yang mulai paling
+/// lambat `until`, paling banyak `limit` sesi. Status pesanan tidak diperiksa (milik `ordering`); halaman berikutnya
+/// dimulai dari sesi terakhir halaman ini.
+pub async fn sessions_starting_after(
+    conn: &mut PgConnection,
+    after: (OffsetDateTime, Uuid),
+    until: OffsetDateTime,
+    limit: i64,
+) -> Result<Vec<SessionStart>, ConsultationError> {
+    Ok(
+        repo::sessions_starting_after(conn, after.0, after.1, until, limit.max(1))
+            .await
+            .map_err(db)?
+            .into_iter()
+            .map(|r| SessionStart {
+                order_id: r.patient_order_id,
+                scheduled_start_at: r.scheduled_start_at,
+            })
+            .collect(),
+    )
+}
+
 /// Hasil pembanding keluhan kiriman ulang.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComplaintComparison {
@@ -335,6 +366,8 @@ pub struct EndedUnpaidCandidate {
     pub patient_order_id: Uuid,
     /// Masih ada DEK sesi tanpa acuan retensi (perlu acuan); `false` = kedua DEK sudah beracuan (selesai).
     pub needs_anchor: bool,
+    /// Akhir jadwal sesi (`<= now`); dasar peringatan kursor tertahan job acuan (TD-2200).
+    pub scheduled_end_at: OffsetDateTime,
 }
 
 /// Dari pesanan konsultasi `order_ids`, yang sesinya sudah berakhir pada `now` (`scheduled_end_at <= now`), masing-masing
@@ -365,6 +398,7 @@ pub async fn unpaid_anchor_candidates(
             patient_order_id: e.patient_order_id,
             needs_anchor: open.contains(&e.chat_data_key_id)
                 || open.contains(&e.clinical_data_key_id),
+            scheduled_end_at: e.scheduled_end_at,
         })
         .collect())
 }

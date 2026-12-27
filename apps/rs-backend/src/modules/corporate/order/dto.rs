@@ -117,8 +117,8 @@ pub(super) struct CorporateOrderListParams {
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CorporateOrderParticipantListParams {
-    /// Cursor dari `data.next_cursor` halaman sebelumnya (opaque). Pakai saringan `invitation_status` yang sama di
-    /// setiap halaman.
+    /// Cursor dari `data.next_cursor` halaman sebelumnya (opaque, hanya berlaku untuk pesanan yang sama; TD-2240).
+    /// Pakai saringan `invitation_status` yang sama di setiap halaman.
     pub(super) cursor: Option<String>,
     /// Jumlah item (1-100, bawaan 20).
     #[param(minimum = 1, maximum = 100)]

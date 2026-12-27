@@ -1,0 +1,43 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT patient_order_id, scheduled_start_at FROM app.consultation_session WHERE scheduled_start_at >= $1 AND (scheduled_start_at, patient_order_id) > ($1, $2) AND scheduled_start_at <= $3 ORDER BY scheduled_start_at, patient_order_id LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "patient_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "consultation_session",
+            "name": "patient_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "scheduled_start_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "consultation_session",
+            "name": "scheduled_start_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Uuid",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "2b0147791494212efdb0bd7487c02b2a37e83fc970c72363c0959785767ae5fc"
+}

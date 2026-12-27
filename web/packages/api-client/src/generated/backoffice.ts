@@ -16254,7 +16254,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Parameter tidak valid (cursor atau limit). */
+            /** @description Parameter tidak valid: limit, atau cursor yang bukan dari `data.next_cursor` daftar dan pesanan ini (dirusak, dari pesanan atau daftar lain, atau bentuk lama berisi ID peserta saja; TD-2240). */
             422: {
                 headers: {
                     [name: string]: unknown;

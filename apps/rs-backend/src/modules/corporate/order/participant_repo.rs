@@ -8,6 +8,7 @@
 //! dengan filter perusahaan yang sama).
 
 use super::selection::Member;
+pub(super) use super::snapshot_cursor::{SnapshotCursor, SnapshotOrder};
 use foundation::Uuid;
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
@@ -271,76 +272,40 @@ pub(super) struct SnapshotRow {
     pub(super) employee_number: Option<String>,
     /// Baris sudah dihapus atau dianonimkan (`deleted_at` atau `anonymized_at` terisi; KEPUTUSAN-3106).
     pub(super) removed: bool,
-}
-
-/// Urutan daftar snapshot peserta pesanan (TD-2122).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SnapshotOrder {
-    /// Daftar HR (rekap kehadiran, tab Peserta, ringkasan hasil, dan ekspornya): peserta terdaftar urut nama lalu ID
-    /// peserta, lalu peserta yang tidak lagi terdaftar (baris dihapus atau dianonimkan) urut ID peserta saja, supaya
-    /// posisi baris "Peserta tidak lagi terdaftar" tidak membocorkan huruf awal namanya (KEPUTUSAN-3106).
-    Hr,
-    /// Daftar Back Office: urut nama lalu ID peserta untuk semua baris (KEPUTUSAN-3202).
-    Backoffice,
-}
-
-impl SnapshotOrder {
-    /// Baris yang tidak lagi terdaftar diurutkan di belakang tanpa kunci nama.
-    pub(super) const fn removed_last(self) -> bool {
-        matches!(self, Self::Hr)
-    }
-}
-
-/// Posisi kursor daftar snapshot peserta pesanan: kunci urut `(tidak lagi terdaftar, kunci nama, ID peserta)`. Untuk
-/// [`SnapshotOrder::Hr`] baris yang tidak lagi terdaftar berkunci `(true, '', ID)`; selain itu `(false, lower(nama), ID)`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct SnapshotCursor {
-    pub(super) removed: bool,
+    /// Kunci nama urutan [`SnapshotOrder::Hr`] (`''` bila `removed`, selain itu `lower(full_name)`) untuk kursor.
     pub(super) name_key: String,
-    pub(super) participant_id: Uuid,
 }
 
-impl SnapshotCursor {
-    /// Parameter SQL kursor: `(removed, name_key, participant_id)`, semuanya `None` tanpa kursor.
-    pub(super) fn binds(after: Option<&Self>) -> (Option<bool>, Option<&str>, Option<Uuid>) {
-        after.map_or((None, None, None), |c| {
-            (
-                Some(c.removed),
-                Some(c.name_key.as_str()),
-                Some(c.participant_id),
-            )
-        })
+impl SnapshotRow {
+    /// Kursor sesudah baris ini (urutan [`SnapshotOrder::Hr`]).
+    pub(super) fn cursor(&self) -> SnapshotCursor {
+        SnapshotCursor {
+            removed: self.removed,
+            name_key: self.name_key.clone(),
+            participant_id: self.corporate_participant_id,
+        }
     }
 }
 
-/// Kursor baris snapshot peserta `participant_id` di pesanan `order_id` milik `client_id` menurut urutan `order`;
-/// `None` = peserta di luar snapshot pesanan.
-pub(super) async fn snapshot_cursor(
+/// Peserta `participant_id` termasuk snapshot pesanan `order_id` milik `client_id` (termasuk baris yang sudah dihapus
+/// atau dianonimkan; baris snapshot tidak pernah dihapus fisik). Penjaga kursor daftar snapshot (TD-2240).
+pub(super) async fn snapshot_contains(
     pool: &PgPool,
     client_id: Uuid,
     order_id: Uuid,
     participant_id: Uuid,
-    order: SnapshotOrder,
-) -> Result<Option<SnapshotCursor>, sqlx::Error> {
-    let row = sqlx::query!(
-        r#"SELECT g.gone AS "removed!", CASE WHEN g.gone THEN '' ELSE lower(p.full_name) END AS "name_key!"
-           FROM app.corporate_order_participant p
-           CROSS JOIN LATERAL (
-             SELECT ($4::bool AND (p.deleted_at IS NOT NULL OR p.anonymized_at IS NOT NULL)) AS gone
-           ) g
-           WHERE p.corporate_order_id = $1 AND p.corporate_client_id = $2 AND p.corporate_participant_id = $3"#,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM app.corporate_order_participant
+             WHERE corporate_order_id = $1 AND corporate_client_id = $2 AND corporate_participant_id = $3
+           ) AS "e!""#,
         order_id,
         client_id,
         participant_id,
-        order.removed_last(),
     )
-    .fetch_optional(pool)
-    .await?;
-    Ok(row.map(|r| SnapshotCursor {
-        removed: r.removed,
-        name_key: r.name_key,
-        participant_id,
-    }))
+    .fetch_one(pool)
+    .await
 }
 
 /// Satu halaman snapshot peserta pesanan `order_id` milik `client_id` untuk HR ([`SnapshotOrder::Hr`]) sesudah kursor.
@@ -355,7 +320,7 @@ pub(super) async fn snapshot_page(
     sqlx::query_as!(
         SnapshotRow,
         r#"SELECT p.corporate_participant_id, p.full_name, p.email, p.phone, p.employee_number,
-                  (p.deleted_at IS NOT NULL OR p.anonymized_at IS NOT NULL) AS "removed!"
+                  g.gone AS "removed!", CASE WHEN g.gone THEN '' ELSE lower(p.full_name) END AS "name_key!"
            FROM app.corporate_order_participant p
            CROSS JOIN LATERAL (SELECT (p.deleted_at IS NOT NULL OR p.anonymized_at IS NOT NULL) AS gone) g
            WHERE p.corporate_order_id = $1 AND p.corporate_client_id = $2
@@ -419,7 +384,8 @@ pub(super) async fn snapshot_page_by_invitation_status(
                WHERE p.corporate_order_id = $1 AND p.corporate_client_id = $2
            )
            SELECT corporate_participant_id AS "corporate_participant_id!", full_name AS "full_name!",
-                  email, phone, employee_number, removed AS "removed!"
+                  email, phone, employee_number, removed AS "removed!",
+                  CASE WHEN removed THEN '' ELSE lower(full_name) END AS "name_key!"
            FROM derived
            WHERE hr_status = ANY($4)
              AND ($5::bool IS NULL OR $6::text IS NULL OR $7::uuid IS NULL

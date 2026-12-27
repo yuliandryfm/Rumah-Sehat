@@ -161,7 +161,7 @@ envelope_schema!(
         (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Pesanan tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "3292: pesanan belum Terjadwal atau Selesai.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Parameter tidak valid (cursor atau limit).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid: limit, atau cursor yang bukan dari `data.next_cursor` daftar dan pesanan ini (dirusak, dari pesanan atau daftar lain, atau bentuk lama berisi ID peserta saja; TD-2240).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (tanpa data).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )

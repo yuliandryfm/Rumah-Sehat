@@ -77,7 +77,9 @@ pub(super) struct NotificationDto {
     #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")]
     notification_id: String,
     /// Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,
-    /// `data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder`,
+    /// `data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder` (pengingat jadwal
+    /// pendaftaran klinik/lab), `consultation_reminder` (pengingat jadwal sesi konsultasi online; tujuan
+    /// `patient_order`, dibuka lewat `GET /patient/v1/consultation-bookings/{order_id}`),
     /// `corporate_service_rescheduled`, `payment_succeeded` (pembayaran pesanan berhasil; tujuan `patient_order`, bukti
     /// pembayaran dibuka dari detail pesanan), `corporate_service_scheduled` (jadwal pertama layanan korporat
     /// ditetapkan; tujuan `corporate_service`), `registration_checked_in`, `registration_completed`,

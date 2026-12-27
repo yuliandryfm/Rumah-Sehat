@@ -54,6 +54,8 @@ mod notification_job;
 mod patient_payment;
 mod patient_payment_config;
 mod patient_payment_expiry;
+mod patient_payment_export;
+mod patient_payment_export_repo;
 mod patient_payment_http;
 mod patient_payment_receipt;
 mod patient_payment_repo;

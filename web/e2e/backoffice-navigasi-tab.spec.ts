@@ -1,6 +1,6 @@
 // TD-658: tab menu Back Office tidak boleh terpotong. Sejak CR-063 tab = menu satu aplikasi Back Office (dari URL):
-// Verifikator di Web Korporat (5 menu), staf ganda Verifikator + Keuangan di Umum (9 menu, set terbesar), dan Super Admin
-// di Umum (6 menu, TD-758 pindah ke Portal Rekanan) di 1280, 1366, 1440, 1920, 390, dan 320 px: setiap tab yang tampil
+// Verifikator di Web Korporat (5 menu), staf ganda Verifikator + Keuangan di Umum (13 menu, set terbesar), dan Super Admin
+// di Umum (7 menu, TD-758 pindah ke Portal Rekanan) di 1280, 1366, 1440, 1920, 390, dan 320 px: setiap tab yang tampil
 // utuh di dalam navigasi (tanpa teks terpotong), dan setiap menu terjangkau, baik di baris maupun di panel "Lainnya". Panel dibuka/ditutup dengan papan
 // ketik (Enter, Escape mengembalikan fokus ke tombol) dan target sentuh tab >= 40 px (desktop) / 44 px (ponsel).
 //
@@ -35,12 +35,16 @@ const MENU_VERIFIKATOR_KEUANGAN = [
   "Penutupan pesanan",
   "Persetujuan Keuangan",
   "Rekonsiliasi pembayaran",
+  "Refund pasien manual",
+  "Tindak lanjut refund",
+  "Kewajiban rekanan",
+  "Laporan transaksi pasien",
   "Pengaturan pajak",
   "Biaya pembayaran",
   "Master jenis layanan",
 ];
 // CR-063: Umum untuk Super Admin; urutan sama dengan ITEM_NAV.
-const MENU_SUPER_ADMIN = ["Beranda", "Audit log", "Persetujuan Keuangan", "Master jenis layanan", "Kelola admin", "Parameter bisnis"];
+const MENU_SUPER_ADMIN = ["Beranda", "Audit log", "Persetujuan Keuangan", "Laporan transaksi pasien", "Master jenis layanan", "Kelola admin", "Parameter bisnis"];
 
 /** Nama menu dari nama aksesibel tab ("Verifikasi identitas, 3 menunggu" -> "Verifikasi identitas"). */
 const namaMenu = (label: string | null) => (label ?? "").replace(/, [0-9]+\+? menunggu$/, "");

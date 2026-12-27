@@ -5,6 +5,8 @@
  * 600 px). Berkas terpisah dari backoffice.css supaya perubahan kerangka halaman tidak bertabrakan.
  */
 .bo-nomor-pesanan { font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+/* Tombol aksi baris tidak terbungkus dua baris di kolom Aksi desktop (TD-2140); teks bantu di sel yang sama tetap boleh terlipat. */
+.bo-tabel td.rs-sel-aksi .rs-btn { white-space: nowrap; }
 @media (max-width: 599px) {
   .bo-tabel.rs-tabel-ringkas :is(th, td) { padding: 10px 8px; }
   /* Teks panjang (nomor, referensi, ID) membungkus di sel utama; sel lencana dan tombol tidak boleh dipecah per huruf. */
@@ -23,6 +25,10 @@
   .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr { padding: 12px 14px; border-top-color: var(--c-bo4h-garis); }
   .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr > :is(th, td) { padding: 0; }
   .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr > .rs-sel-aksi { text-align: left; }
+  /* Nomor pesanan di sel utama satu baris sebaris dengan status (TD-2140); tidak dipecah di tanda hubung. */
+  .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr > .rs-sel-utama > .bo-nomor-pesanan { grid-column: 1; white-space: nowrap; }
+  /* Kolom 1 tidak boleh lebih sempit dari nomor itu; teks status yang panjang di kolom 2 yang membungkus. */
+  .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr:has(> .rs-sel-utama > .bo-nomor-pesanan) { grid-template-columns: minmax(min-content, 1fr) auto; }
   .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr:hover > :first-child { box-shadow: none; }
   /* Judul tabel yang terlihat (mis. "Layanan <rekanan>", TD-1542): tabel varian aksi-bawah menjadi blok, jadi caption
      diberi kotak blok sendiri agar rata kiri dan tidak terpecah per kata. */

@@ -34,6 +34,7 @@ mod schedule_http;
 pub(super) mod schedule_notice;
 mod selection;
 pub(super) mod service;
+mod snapshot_cursor;
 
 pub(super) use confirm::ORDER_POLICY;
 

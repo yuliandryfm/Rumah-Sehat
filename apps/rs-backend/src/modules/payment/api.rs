@@ -74,6 +74,19 @@ pub async fn patient_order_paid_totals(
 ) -> Result<std::collections::HashMap<foundation::Uuid, i64>, PaymentError> {
     super::patient_payment_receipt::paid_totals(pool, order_ids).await
 }
+/// Pembayaran dan refund pesanan pasien untuk salinan data pribadi (US-1604 AC1, TD-1420).
+pub use super::patient_payment_export::{CapturedPayment, OrderPaymentRecord};
+
+/// Pembayaran yang diterima dan refund per pesanan di antara `order_ids` untuk salinan data pribadi pasien (US-1604
+/// AC1, TD-1420). Pesanan tanpa pembayaran dan tanpa refund tidak ada di hasil. Tanpa pemeriksaan kepemilikan:
+/// pemanggil (modul `privacy`) hanya mengirim ID pesanan pasien pemohon dari `ordering::api::orders_for_data_export`.
+/// Tidak menulis apa pun; galat apa pun = [`PaymentError::Database`].
+pub async fn patient_order_payments_for_data_export(
+    pool: &PgPool,
+    order_ids: &[foundation::Uuid],
+) -> Result<std::collections::HashMap<foundation::Uuid, OrderPaymentRecord>, PaymentError> {
+    super::patient_payment_export::order_payments(pool, order_ids).await
+}
 /// Pesanan pasien `order_id` sudah punya tangkapan dana (`payment_capture`), dibaca di transaksi pemanggil yang sudah
 /// mengunci pesanannya. Dipakai job acuan retensi `consultation_unpaid` untuk memastikan pesanan "Kedaluwarsa" tidak
 /// pernah dibayar (ADR-038 butir 5).

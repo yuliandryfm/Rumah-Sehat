@@ -57,6 +57,19 @@ pub fn appointment_reminder() -> Notification {
     )
 }
 
+/// Pengingat jadwal sesi konsultasi online yang sudah terkonfirmasi (US-1002 AC1 untuk konsultasi, TD-743(a); matriks
+/// EP-10 baris "Pengingat jadwal (PB-08)"; kejadian `consultation_reminder`). Sama dengan [`appointment_reminder`]
+/// kecuali kalimat penutup: sesi online tidak punya lokasi atau kode check-in. Tanpa nama tenaga kesehatan, keluhan,
+/// penerima layanan, atau waktu sesi (AB-73). Teks DRAF netral `[TIDAK DIKETAHUI]` (TD-135); wajib diganti teks yang
+/// disetujui user sebelum production.
+pub fn consultation_reminder() -> Notification {
+    Notification::from_catalog(
+        "Pengingat jadwal konsultasi Anda",
+        "Jadwal konsultasi Anda segera tiba",
+        "Anda memiliki jadwal konsultasi online yang sudah terkonfirmasi dan akan segera dimulai. Buka aplikasi untuk melihat waktu sesi Anda.",
+    )
+}
+
 /// Pembayaran pesanan berhasil dan bukti bayar (US-804 AC1, matriks EP-10 baris "Pembayaran berhasil dan bukti bayar";
 /// kejadian `payment_succeeded`). Dikirim sesudah dana tertangkap dan pesanan terkonfirmasi. Pekerja email wajib
 /// melampirkan blok bukti lewat [`Notification::with_receipt`] (nomor transaksi, tanggal, rincian harga, metode, nama
@@ -360,6 +373,7 @@ pub fn all() -> Vec<Notification> {
         data_subject_request_decision(true),
         data_subject_request_decision(false),
         appointment_reminder(),
+        consultation_reminder(),
         payment_succeeded(),
         corporate_invoice_issued(),
         corporate_invoice_paid(),

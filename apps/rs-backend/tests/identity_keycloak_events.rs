@@ -49,7 +49,8 @@ use std::time::Duration;
 use time::OffsetDateTime;
 use time::macros::datetime;
 
-/// Test berbagi tabel posisi baca per realm dan `audit_outbox`: dijalankan satu per satu.
+/// Test berbagi tabel posisi baca per realm dan tanda terima: dijalankan satu per satu, sehingga penanda `since`
+/// per test juga memisahkan baris `audit_outbox` antartest di berkas ini.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const NOW: OffsetDateTime = datetime!(2027-03-01 03:00:00 UTC);
@@ -415,9 +416,12 @@ struct Env {
     relay: PgPool,
     kc: Fake,
     addr: SocketAddr,
+    /// Penanda jam DB saat `env()` (KEPUTUSAN-3300, TD-2221): outbox dibaca hanya `created_at >= since`.
+    since: String,
 }
 
-/// Mengosongkan posisi baca, tanda terima, dan outbox (hanya data test ini; dijalankan serial).
+/// Mengosongkan posisi baca dan tanda terima (milik pengambil event; dijalankan serial). `audit_outbox` tidak
+/// dihapus: tabel itu dipakai bersama suite lain di DB efemeral, jadi pembacaan dibatasi penanda `since`.
 async fn env() -> Env {
     let app = pool("RS_TEST_DB_APP_URL").await;
     let relay = pool("RS_TEST_DB_RELAY_URL").await;
@@ -429,8 +433,8 @@ async fn env() -> Env {
         .execute(&app)
         .await
         .unwrap();
-    sqlx::query!("DELETE FROM app.audit_outbox")
-        .execute(&relay)
+    let since: String = sqlx::query_scalar("SELECT now()::text")
+        .fetch_one(&relay)
         .await
         .unwrap();
     let (kc, addr) = start_fake().await;
@@ -439,6 +443,7 @@ async fn env() -> Env {
         relay,
         kc,
         addr,
+        since,
     }
 }
 
@@ -485,11 +490,16 @@ fn options(realms: &[IdpRealm], page_size: usize) -> PullOptions {
     }
 }
 
-async fn outbox(relay: &PgPool) -> Vec<Value> {
-    sqlx::query_scalar!("SELECT payload FROM app.audit_outbox ORDER BY occurred_at, id")
-        .fetch_all(relay)
-        .await
-        .unwrap()
+/// Payload outbox yang dibuat sejak `env()` test ini (tanpa baris suite lain atau run sebelumnya, TD-2221).
+async fn outbox(e: &Env) -> Vec<Value> {
+    sqlx::query_scalar(
+        "SELECT payload FROM app.audit_outbox WHERE created_at >= $1::timestamptz \
+         ORDER BY occurred_at, id",
+    )
+    .bind(&e.since)
+    .fetch_all(&e.relay)
+    .await
+    .unwrap()
 }
 
 async fn receipts(app: &PgPool) -> i64 {
@@ -705,7 +715,7 @@ async fn events_are_mapped_masked_and_written_once() {
     );
     assert_eq!(pasien.position_ms, t0 + 6);
 
-    let rows = outbox(&e.relay).await;
+    let rows = outbox(&e).await;
     // F1-T69 (US-1501 AC1–AC2): semua event E-01–E-04 dari IdP lengkap dan bersih, termasuk subjek tidak
     // dikenal (tanpa ID objek) dan penguncian (E-02 hasil gagal).
     audit_support::assert_events_complete(&rows, &["e_01", "e_02", "e_03", "e_04"]);
@@ -824,7 +834,7 @@ async fn events_are_mapped_masked_and_written_once() {
     let again = puller.round(&mut l, &e.app, &clock).await.unwrap();
     let r2 = again[0].1.clone().unwrap();
     assert_eq!((r2.written, r2.duplicates), (0, 7), "{r2:?}");
-    assert_eq!(outbox(&e.relay).await.len(), 8);
+    assert_eq!(outbox(&e).await.len(), 8);
     assert_eq!(
         e.kc.token_requests.load(Ordering::SeqCst),
         2,
@@ -867,7 +877,7 @@ async fn restart_and_rereads_neither_lose_nor_duplicate_events() {
         res[0].1,
         Err(PullError::Keycloak(KeycloakError::Status(503)))
     );
-    let partial = outbox(&e.relay).await.len();
+    let partial = outbox(&e).await.len();
     assert!(
         partial > 0 && partial < 7,
         "sebagian tertulis sebelum gagal: {partial}"
@@ -890,7 +900,7 @@ async fn restart_and_rereads_neither_lose_nor_duplicate_events() {
         .unwrap();
     assert_eq!(r.position_ms, t0 + 4);
     assert_eq!(
-        outbox(&e.relay).await.len(),
+        outbox(&e).await.len(),
         7,
         "tepat tujuh: tanpa kehilangan, tanpa duplikat"
     );
@@ -918,7 +928,7 @@ async fn restart_and_rereads_neither_lose_nor_duplicate_events() {
         .clone()
         .unwrap();
     assert_eq!(r.written, 0, "{r:?}");
-    assert_eq!(outbox(&e.relay).await.len(), 8);
+    assert_eq!(outbox(&e).await.len(), 8);
 
     // Halaman penuh yang seluruhnya di satu milidetik tetap diselesaikan.
     for _ in 0..5 {
@@ -933,7 +943,7 @@ async fn restart_and_rereads_neither_lose_nor_duplicate_events() {
         .clone()
         .unwrap();
     assert_eq!((r.written, r.position_ms), (5, t0 + 10), "{r:?}");
-    assert_eq!(outbox(&e.relay).await.len(), 13);
+    assert_eq!(outbox(&e).await.len(), 13);
     l.release().await.unwrap();
 }
 
@@ -997,7 +1007,7 @@ async fn keycloak_unavailable_warns_without_losing_position() {
         "{log}"
     );
     assert_eq!(position(&e.app, "pasien").await, Some(t0));
-    assert_eq!(outbox(&e.relay).await.len(), 1);
+    assert_eq!(outbox(&e).await.len(), 1);
 
     // Pulih: event yang tertahan terambil, tanpa kehilangan.
     e.kc.down.store(false, Ordering::SeqCst);
@@ -1006,7 +1016,7 @@ async fn keycloak_unavailable_warns_without_losing_position() {
         .clone()
         .unwrap();
     assert_eq!((r.written, r.position_ms), (1, t0 + 5));
-    assert_eq!(outbox(&e.relay).await.len(), 2);
+    assert_eq!(outbox(&e).await.len(), 2);
 
     // Kredensial klien salah: ditolak endpoint token, tidak ada event yang ditulis, posisi tetap.
     push(
@@ -1027,7 +1037,7 @@ async fn keycloak_unavailable_warns_without_losing_position() {
     assert!(sec.text().contains("\"stage\":\"keycloak_auth\""));
     assert!(!sec.text().contains("rahasia-salah") && !sec.text().contains(SECRET_PASIEN));
     assert_eq!(position(&e.app, "pasien").await, Some(t0 + 5));
-    assert_eq!(outbox(&e.relay).await.len(), 2);
+    assert_eq!(outbox(&e).await.len(), 2);
     l.release().await.unwrap();
 }
 
@@ -1112,7 +1122,7 @@ async fn invalid_event_stops_the_realm_without_skipping_it() {
         "posisi tidak maju melewati event yang gagal"
     );
     assert_eq!(
-        outbox(&e.relay).await.len(),
+        outbox(&e).await.len(),
         1,
         "event sebelum event rusak tercatat, sesudahnya tidak"
     );
@@ -1192,7 +1202,7 @@ async fn first_admin_login_activates_pending_admin_account() {
             .unwrap();
         assert_eq!(st, want);
     }
-    let rows = outbox(&e.relay).await;
+    let rows = outbox(&e).await;
     audit_support::assert_events_complete(&rows, &["e_01", "e_02", "e_10"]);
     let activated = by_action(&rows, "admin_account_activated");
     assert_eq!(activated.len(), 1, "hanya login pertama yang berhasil");
@@ -1273,7 +1283,7 @@ async fn first_patient_login_activates_pending_patient_account() {
             .unwrap();
         assert_eq!(st, want);
     }
-    let rows = outbox(&e.relay).await;
+    let rows = outbox(&e).await;
     let mine: Vec<Value> = rows
         .iter()
         .filter(|r| r["object_id"] == pending.to_string() || r["object_id"] == inactive.to_string())
@@ -1392,7 +1402,7 @@ async fn first_health_worker_login_activates_pending_account_with_clinic_tenant(
             .await
             .unwrap();
     assert_eq!(verification, "pending", "verifikasi profil tidak berubah");
-    let rows = outbox(&e.relay).await;
+    let rows = outbox(&e).await;
     let mine: Vec<Value> = rows
         .iter()
         .filter(|r| r["object_id"] == pending.to_string() || r["object_id"] == inactive.to_string())
@@ -1543,7 +1553,7 @@ async fn hr_events_from_korporat_realm_are_recorded_with_the_company_as_tenant()
     puller.round(&mut l, &e.app, &clock).await.unwrap();
     l.release().await.unwrap();
 
-    let rows = outbox(&e.relay).await;
+    let rows = outbox(&e).await;
     let actions: Vec<&str> = rows
         .iter()
         .map(|p| p["action_name"].as_str().unwrap())
@@ -1660,7 +1670,7 @@ async fn other_realm_events_with_an_hr_subject_do_not_become_hr_events() {
     puller.round(&mut l, &e.app, &clock).await.unwrap();
     l.release().await.unwrap();
 
-    let rows = outbox(&e.relay).await;
+    let rows = outbox(&e).await;
     assert_eq!(rows.len(), 2, "{rows:?}");
     let company = company.to_string();
     let hr = hr.to_string();
@@ -1908,7 +1918,7 @@ async fn first_korporat_login_activates_pending_hr_account_only() {
         "aktivasi akun tidak mengubah status perusahaan"
     );
 
-    let rows = outbox(&e.relay).await;
+    let rows = outbox(&e).await;
     let activated = by_action(&rows, "corporate_admin_account_activated");
     assert_eq!(
         activated.len(),
@@ -2066,7 +2076,7 @@ async fn hr_activation_racing_a_deactivation_never_reactivates() {
     l.release().await.unwrap();
 
     assert_eq!(account_status(&e.app, hr).await, "inactive");
-    let rows = outbox(&e.relay).await;
+    let rows = outbox(&e).await;
     assert!(
         by_action(&rows, "corporate_admin_account_activated").is_empty(),
         "{rows:?}"
@@ -2285,7 +2295,7 @@ async fn login_long_after_the_activation_link_still_activates_the_hr_account() {
     for id in [late, no_intent] {
         assert_eq!(account_status(&e.app, id).await, "active", "{id}");
     }
-    let rows = outbox(&e.relay).await;
+    let rows = outbox(&e).await;
     let of = |id: Uuid| -> Vec<Value> {
         rows.iter()
             .filter(|r| {

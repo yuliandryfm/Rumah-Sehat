@@ -3,7 +3,8 @@
 //! di sistem rekanan selama PB-07 lewat pemeriksaan sinkron (ADR-014 butir 2), pesanan "Menunggu pembayaran" dengan
 //! salinan harga tanpa PPN, dan event E-09. Detail dan riwayat pesanan pasien (dasar US-403 dan US-406). Pembayaran
 //! (US-802, PT-36), pengiriman pesanan ke rekanan (US-1403), dan kedaluwarsa penahanan menyusul di task masing-masing.
-//! Pengingat jadwal PB-08 untuk pesanan "Terkonfirmasi" (US-1002) lewat pekerja `run_appointment_reminders`.
+//! Pengingat jadwal PB-08 untuk pesanan "Terkonfirmasi" (US-1002; klinik/lab dan konsultasi, TD-743(a)) lewat pekerja
+//! `run_appointment_reminders`.
 //! Kedatangan (US-404, US-1404): status check-in/selesai dari sistem rekanan lewat gateway integrasi, dan pekerja
 //! `run_registration_attendance` (Selesai di akhir hari kalender rekanan, Pasien tidak hadir).
 //! Pembatalan oleh pasien sebelum membayar (PRD §3.6, KEPUTUSAN-2240): `POST .../{order_id}/cancel`. Pembatalan sesudah
@@ -20,6 +21,8 @@
 //! US-310 AC1/AC3: riwayat konsultasi pasien (`GET /patient/v1/consultation-bookings`, TD-1306).
 //! TD-1604: pembatalan sesi konsultasi sesudah bayar (`GET .../consultation-bookings/{order_id}/cancellation-terms`,
 //! `POST .../cancel-paid`; `consultation_cancel_paid`): slot sesi dilepas, refund RF-01/RF-02 seperti klinik/lab.
+//! US-1604 AC1 (TD-1420): pesanan pendaftaran dan konsultasi pasien untuk salinan data pribadi (`data_export`), dibaca
+//! modul `privacy`.
 //! Modul kritis T1 (harga dan penahanan rekanan). Submodul privat (coding-standards §1.3); hanya `api` terlihat.
 
 pub mod api;
@@ -37,6 +40,8 @@ mod consultation_payment;
 mod consultation_repo;
 mod consultation_retention;
 mod consultation_service;
+mod data_export;
+mod data_export_repo;
 mod domain;
 mod dto;
 mod error;

@@ -166,6 +166,62 @@ pub(super) async fn mark_all_read(
     })
 }
 
+/// Ukuran satu putaran baca kotak notifikasi untuk salinan data pribadi.
+const EXPORT_BATCH: i64 = 1000;
+
+/// Satu notifikasi di salinan data pribadi (US-1604 AC1, TD-1420): sama dengan isi daftar kotak notifikasi (kode
+/// kejadian dan templat, tujuan ketuk, waktu dibuat, waktu dibaca), tanpa ID baris notifikasi.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboxExportEntry {
+    /// Waktu notifikasi dibuat.
+    pub created_at: OffsetDateTime,
+    /// Kode kejadian (matriks EP-10).
+    pub event_type: String,
+    /// Kode templat teks.
+    pub template_code: String,
+    /// Jenis tujuan saat diketuk.
+    pub target_type: Option<String>,
+    /// ID tujuan saat diketuk.
+    pub target_id: Option<Uuid>,
+    /// Waktu dibaca; `None` bila belum dibaca.
+    pub read_at: Option<OffsetDateTime>,
+}
+
+/// Kotak notifikasi tidak dapat dibaca untuk salinan (database tidak tersedia atau galat lain); sebabnya hanya di log
+/// modul.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InboxExportError;
+
+/// US-1604 AC1 (TD-1420): seluruh isi kotak notifikasi akun `account_id`, terbaru dulu, dibaca per putaran
+/// [`EXPORT_BATCH`] baris sampai habis (tidak dipotong). Penerima = akun pemohon salinan yang sudah dipastikan
+/// pemanggil (modul `privacy`); notifikasi akun lain tidak pernah ikut (query dibatasi `recipient_account_id`). Hanya
+/// membaca, tanpa audit.
+pub async fn inbox_for_data_export(
+    pool: &PgPool,
+    account_id: Uuid,
+) -> Result<Vec<InboxExportEntry>, InboxExportError> {
+    let mut out = Vec::new();
+    let mut after = None;
+    loop {
+        let rows = repo::page(pool, account_id, after, EXPORT_BATCH)
+            .await
+            .map_err(|_| InboxExportError)?;
+        let full = i64::try_from(rows.len()).map_err(|_| InboxExportError)? == EXPORT_BATCH;
+        after = rows.last().map(|r| r.id);
+        out.extend(rows.into_iter().map(|r| InboxExportEntry {
+            created_at: r.created_at,
+            event_type: r.event_type,
+            template_code: r.template_code,
+            target_type: r.target_type,
+            target_id: r.target_id,
+            read_at: r.read_at,
+        }));
+        if !full {
+            return Ok(out);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

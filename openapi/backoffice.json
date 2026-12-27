@@ -8826,7 +8826,7 @@
             }
           },
           "422": {
-            "description": "Parameter tidak valid (cursor atau limit).",
+            "description": "Parameter tidak valid: limit, atau cursor yang bukan dari `data.next_cursor` daftar dan pesanan ini (dirusak, dari pesanan atau daftar lain, atau bentuk lama berisi ID peserta saja; TD-2240).",
             "content": {
               "application/json": {
                 "schema": {

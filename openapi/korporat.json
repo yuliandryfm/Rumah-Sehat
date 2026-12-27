@@ -3085,7 +3085,7 @@
             }
           },
           "422": {
-            "description": "Parameter tidak valid (cursor atau limit).",
+            "description": "Parameter tidak valid: limit, atau cursor yang bukan dari `data.next_cursor` daftar dan pesanan ini (dirusak, dari pesanan atau daftar lain, atau bentuk lama berisi ID peserta saja; TD-2240).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3326,7 +3326,7 @@
           {
             "name": "cursor",
             "in": "query",
-            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque). Pakai saringan `invitation_status` yang sama di\nsetiap halaman.",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque, hanya berlaku untuk pesanan yang sama; TD-2240).\nPakai saringan `invitation_status` yang sama di setiap halaman.",
             "required": false,
             "schema": {
               "type": "string"
@@ -3409,7 +3409,7 @@
             }
           },
           "422": {
-            "description": "Parameter tidak valid (cursor, limit, atau status undangan).",
+            "description": "Parameter tidak valid: limit, status undangan, atau cursor yang bukan dari `data.next_cursor` daftar dan pesanan ini (dirusak, dari pesanan atau daftar lain, atau bentuk lama berisi ID peserta saja; TD-2240).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3633,7 +3633,7 @@
             }
           },
           "422": {
-            "description": "Parameter tidak valid (cursor atau limit).",
+            "description": "Parameter tidak valid: limit, atau cursor yang bukan dari `data.next_cursor` daftar dan pesanan ini (dirusak, dari pesanan atau daftar lain, atau bentuk lama berisi ID peserta saja; TD-2240).",
             "content": {
               "application/json": {
                 "schema": {

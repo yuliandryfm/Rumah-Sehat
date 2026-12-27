@@ -10,7 +10,8 @@
 //! (TC-US-1604-1, -2); unduhan hanya setelah autentikasi ulang dan tercatat E-12, setiap unduhan URL baru dan paket
 //! tetap satu (TC-US-1604-3); salinan anggota keluarga hanya data anggota itu; masa unduh 7 hari inklusif (hari ke-7
 //! berlaku, sesudahnya tidak); belum Selesai dan jenis lain tidak tersedia; permintaan milik pasien lain 404 dan
-//! tercatat E-05 hasil gagal; badan bukan JSON 415.
+//! tercatat E-05 hasil gagal; badan bukan JSON 415; pesanan pendaftaran/konsultasi beserta pembayaran dan kotak
+//! notifikasi hanya milik akun pemohon (salinan anggota keluarga hanya pesanan anggota itu, tanpa notifikasi; TD-1420).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -34,6 +35,7 @@ use object_storage::GetOutcome;
 use observability::EnvSource;
 use rs_backend::access_audit::AuditDenialRecorder;
 use rs_backend::app::{AppServices, AppState, build_router};
+use rs_backend::modules::notification::api::{NotificationEvent, notify_patient};
 use rs_backend::modules::platform::api::{FileStorage, LogicalBucket, UploadMethod};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -445,16 +447,19 @@ async fn owner_downloads_own_copy_after_reauthentication_and_each_download_is_re
     assert!(omitted.contains(&"complaint_tickets"), "{omitted:?}");
     assert!(omitted.contains(&"consent_records"), "{omitted:?}");
     assert!(omitted.contains(&"processing_history"), "{omitted:?}");
-    // trace: US-1604 AC1 (KEPUTUSAN-1752): transaksi, konsultasi, dan hasil lab kini tersimpan di sistem, jadi
-    // dinyatakan terang selama belum disusun ke salinan.
+    // trace: US-1604 AC1 (KEPUTUSAN-1752, TD-1420): hasil lab tersimpan tetapi bentuknya di salinan menunggu keputusan
+    // owner, jadi dinyatakan terang; pendaftaran, konsultasi, dan notifikasi kini disalin (bukan lagi di daftar ini).
+    assert!(omitted.contains(&"lab_results"), "{omitted:?}");
     for category in [
         "clinic_lab_registrations",
         "consultation_bookings",
-        "lab_results",
         "in_app_notifications",
     ] {
-        assert!(omitted.contains(&category), "{category}: {omitted:?}");
+        assert!(!omitted.contains(&category), "{category}: {omitted:?}");
     }
+    assert_eq!(doc["clinic_lab_registrations"], json!([]));
+    assert_eq!(doc["consultation_bookings"], json!([]));
+    assert_eq!(doc["in_app_notifications"], json!([]));
 
     let events = f.e12(package_id).await;
     assert_eq!(events.len(), 1);
@@ -600,4 +605,431 @@ async fn copy_is_available_through_day_seven_and_only_for_completed_copy_request
     assert_eq!(r.status, 404, "{}", r.body);
     let r = f.post(&download_path(new_id()), &f.fresh(&p), &body).await;
     assert_eq!(r.status, 404, "{}", r.body);
+}
+
+// ------------------------------------------------------------------ pesanan, pembayaran, notifikasi (TD-1420)
+
+async fn owner_pool() -> PgPool {
+    let url = EnvSource::from_process()
+        .required_secret("RS_TEST_DB_OWNER_URL")
+        .unwrap_or_else(|_| {
+            panic!("RS_TEST_DB_OWNER_URL tidak diset: jalankan lewat `bash scripts/db-ephemeral.sh cargo test ...`")
+        });
+    PgPoolOptions::new()
+        .max_connections(2)
+        .connect(url.expose())
+        .await
+        .unwrap()
+}
+
+fn random_code(n: usize) -> String {
+    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut b = vec![0u8; n];
+    crypto::fill_random(&mut b).unwrap();
+    b.iter()
+        .map(|x| char::from(ALPHABET[usize::from(x & 31)]))
+        .collect()
+}
+
+/// Rekanan, paket, harga rekanan, dan aturan margin sintetis untuk pesanan uji: (partner, price, rule).
+async fn order_partner(app: &PgPool, owner: &PgPool) -> (Uuid, Uuid, Uuid) {
+    let (partner, service, offer, price, rule) = (new_id(), new_id(), new_id(), new_id(), new_id());
+    sqlx::query(
+        "INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, \
+                                  city_name, time_zone, system_source, lifecycle_status, integration_status, \
+                                  integration_status_changed_at) \
+         VALUES ($1, 'Klinik Salinan Sintetis', 'Klinik Salinan Sintetis', 'clinic', 'Jl. Contoh No. 5', \
+                 'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', 'own_system', 'active', 'active', now())",
+    )
+    .bind(partner)
+    .execute(app)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.service_type (id, code, name) VALUES ($1, $2, 'Pemeriksaan umum')",
+    )
+    .bind(service)
+    .bind(format!("salinan_{}", random_code(8).to_lowercase()))
+    .execute(app)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.partner_service_offer (id, partner_id, service_type_id, onsite_available) \
+         VALUES ($1, $2, $3, true)",
+    )
+    .bind(offer)
+    .bind(partner)
+    .bind(service)
+    .execute(app)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, \
+                                                max_participants, effective_from) \
+         VALUES ($1, $2, 100000, 1, 1, TIMESTAMPTZ '2000-01-01 00:00:00+00')",
+    )
+    .bind(price)
+    .bind(offer)
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.margin_rule (id, partner_id, margin_type, percent_bp, effective_from) \
+         VALUES ($1, $2, 'percent', 1000, TIMESTAMPTZ '2000-01-01 00:00:00+00')",
+    )
+    .bind(rule)
+    .bind(partner)
+    .execute(owner)
+    .await
+    .unwrap();
+    (partner, price, rule)
+}
+
+/// Pesanan "Menunggu pembayaran" (riwayat versi 1 + proyeksi) milik akun `account_id` untuk `recipient`; mengembalikan
+/// (ID, nomor pesanan).
+async fn open_order(
+    app: &PgPool,
+    account_id: Uuid,
+    recipient: Uuid,
+    partner: Uuid,
+    kind: &str,
+) -> (Uuid, String) {
+    let order = new_id();
+    let number = format!("RS-270301-{}", random_code(6));
+    sqlx::query(
+        "INSERT INTO app.patient_order (id, created_by, order_number, order_kind, patient_id, care_recipient_id, \
+                                        partner_id, client_request_id) \
+         VALUES ($1, $2, $3, $4, (SELECT id FROM app.patient WHERE account_id = $2), $5, $6, $7)",
+    )
+    .bind(order)
+    .bind(account_id)
+    .bind(&number)
+    .bind(kind)
+    .bind(recipient)
+    .bind(partner)
+    .bind(new_id())
+    .execute(app)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.order_status_event (id, patient_order_id, order_kind, version, from_status, to_status, \
+                                             actor_type, actor_account_id, correlation_id) \
+         VALUES ($1, $2, $3, 1, NULL, 'awaiting_payment', 'patient', $4, $5)",
+    )
+    .bind(new_id())
+    .bind(order)
+    .bind(kind)
+    .bind(account_id)
+    .bind(new_id())
+    .execute(app)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.order_state (patient_order_id, status, version) VALUES ($1, 'awaiting_payment', 1)",
+    )
+    .bind(order)
+    .execute(app)
+    .await
+    .unwrap();
+    (order, number)
+}
+
+/// Pembayaran diterima `total` lewat metode baru (harga terkunci, percobaan, penerimaan, tangkapan); mengembalikan kode
+/// metode.
+async fn capture(
+    owner: &PgPool,
+    account_id: Uuid,
+    order: Uuid,
+    (price, rule): (Uuid, Uuid),
+    total: i64,
+) -> String {
+    let (fee, lock, attempt, receipt) = (new_id(), new_id(), new_id(), new_id());
+    let code = format!("VA{}", random_code(6));
+    let mut offset = [0u8; 2];
+    crypto::fill_random(&mut offset).unwrap();
+    sqlx::query(
+        "INSERT INTO app.payment_method_fee (id, segment, method_code, display_name, fee_type, charged_to, \
+             effective_from) \
+         VALUES ($1, 'patient', $2, 'Fixture', 'none', 'patient', \
+                 TIMESTAMPTZ '2999-01-01 00:00:00+00' + make_interval(secs => $3))",
+    )
+    .bind(fee)
+    .bind(&code)
+    .bind(f64::from(u16::from_le_bytes(offset)))
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.order_price_lock (id, created_by, patient_order_id, partner_service_price_id, \
+             margin_rule_id, margin_type, margin_percent_bp, service_partner_total_idr, service_margin_total_idr, \
+             service_price_total_idr, shipping_fee_idr, payment_method_fee_id, payment_method_code, \
+             transaction_fee_idr, expected_mdr_idr, expected_partner_share_idr, total_idr) \
+         VALUES ($1, $2, $3, $4, $5, 'percent', 1000, $6 - 10000, 10000, $6, 0, $7, $8, 0, NULL, $6 - 10000, $6)",
+    )
+    .bind(lock)
+    .bind(account_id)
+    .bind(order)
+    .bind(price)
+    .bind(rule)
+    .bind(total)
+    .bind(fee)
+    .bind(&code)
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.payment_attempt (id, created_by, patient_order_id, order_price_lock_id, idempotency_key, \
+             gateway_provider, gateway_order_ref, payment_method_code, amount_idr, due_minutes, expires_at) \
+         VALUES ($1, $2, $3, $4, $5, 'doku_simulation', \
+                 'PP-' || to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYMMDD') || '-' || $6, $7, $8, 60, \
+                 now() + interval '1 hour')",
+    )
+    .bind(attempt)
+    .bind(account_id)
+    .bind(order)
+    .bind(lock)
+    .bind(new_id())
+    .bind(random_code(6))
+    .bind(&code)
+    .bind(total)
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.payment_receipt (id, payment_attempt_id, patient_order_id, amount_received_idr, \
+             received_at, outcome) VALUES ($1, $2, $3, $4, now(), 'captured')",
+    )
+    .bind(receipt)
+    .bind(attempt)
+    .bind(order)
+    .bind(total)
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.payment_capture (id, patient_order_id, payment_receipt_id, payment_attempt_id, amount_idr) \
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(new_id())
+    .bind(order)
+    .bind(receipt)
+    .bind(attempt)
+    .bind(total)
+    .execute(owner)
+    .await
+    .unwrap();
+    code
+}
+
+/// Notifikasi di dalam aplikasi untuk akun `account_id` lewat jalur modul bisnis (transaksi sendiri).
+async fn notify(pool: &PgPool, account_id: Uuid, subject: Uuid, at: OffsetDateTime) {
+    let mut tx = pool.begin().await.unwrap();
+    notify_patient(
+        &mut tx,
+        NotificationEvent::ComplaintReplied,
+        account_id,
+        subject,
+        &FixedClock::new(at),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+fn order_numbers(doc: &Value, category: &str) -> Vec<String> {
+    let mut v: Vec<String> = doc[category]
+        .as_array()
+        .unwrap_or_else(|| panic!("{category} bukan array: {doc}"))
+        .iter()
+        .map(|o| o["order_number"].as_str().unwrap().to_string())
+        .collect();
+    v.sort();
+    v
+}
+
+fn sorted(mut v: Vec<String>) -> Vec<String> {
+    v.sort();
+    v
+}
+
+/// Salinan permintaan `request_type` atas `subject` milik pasien `p`, Selesai pada `t0` dan diunduh sekali.
+async fn copy_of(f: &Fixture, p: &Patient, request_type: &str, subject: Uuid) -> Value {
+    let id = f.submit(p, request_type, subject).await;
+    f.complete(id, f.t0).await;
+    let r = f
+        .post(
+            &download_path(id),
+            &f.fresh(p),
+            &json!({ "format": "machine_readable" }),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let (_, file_id, _) = f.packages(id).await[0];
+    f.file(file_id).await.0
+}
+
+// trace: US-1604 AC1, TC-US-1604-2; TD-1420 (pendaftaran/pembayaran, konsultasi, notifikasi masuk salinan; hasil lab
+// tetap di omitted_categories); KU-03 (pesanan dan notifikasi akun lain tidak pernah ikut)
+#[tokio::test]
+async fn copy_lists_own_orders_payments_and_notifications_but_never_another_accounts() {
+    let f = Fixture::new().await;
+    let owner = owner_pool().await;
+    let p = new_patient(&f.pool).await;
+    let family = new_family_member(&f.pool, p.account_id).await;
+    let other = new_patient(&f.pool).await;
+    let (partner, price, rule) = order_partner(&f.pool, &owner).await;
+
+    // Pasien: lab untuk dirinya (dibayar), klinik untuk anggota keluarga (belum dibayar), konsultasi untuk dirinya.
+    let (lab, lab_no) = open_order(
+        &f.pool,
+        p.account_id,
+        p.owner_care_recipient_id,
+        partner,
+        "lab_registration",
+    )
+    .await;
+    let method = capture(&owner, p.account_id, lab, (price, rule), 110_000).await;
+    let (_, family_no) = open_order(
+        &f.pool,
+        p.account_id,
+        family,
+        partner,
+        "clinic_registration",
+    )
+    .await;
+    let (_, consult_no) = open_order(
+        &f.pool,
+        p.account_id,
+        p.owner_care_recipient_id,
+        partner,
+        "consultation",
+    )
+    .await;
+    // Pasien lain: pesanan terbayar dan notifikasi sendiri; tidak boleh muncul di salinan mana pun milik pasien.
+    let (foreign, foreign_no) = open_order(
+        &f.pool,
+        other.account_id,
+        other.owner_care_recipient_id,
+        partner,
+        "clinic_registration",
+    )
+    .await;
+    let foreign_method = capture(&owner, other.account_id, foreign, (price, rule), 99_000).await;
+    let (n1, n2, foreign_n) = (new_id(), new_id(), new_id());
+    notify(&f.pool, p.account_id, n1, f.t0 - Duration::hours(2)).await;
+    notify(&f.pool, p.account_id, n2, f.t0 - Duration::hours(1)).await;
+    notify(
+        &f.pool,
+        other.account_id,
+        foreign_n,
+        f.t0 - Duration::hours(1),
+    )
+    .await;
+
+    // Salinan pemilik akun: semua pesanan pasien (termasuk untuk anggota keluarga) dan kotak notifikasi akun.
+    let doc = copy_of(&f, &p, "access_copy", p.owner_care_recipient_id).await;
+    assert_eq!(
+        order_numbers(&doc, "clinic_lab_registrations"),
+        sorted(vec![lab_no.clone(), family_no.clone()])
+    );
+    assert_eq!(
+        order_numbers(&doc, "consultation_bookings"),
+        vec![consult_no.clone()]
+    );
+    let regs = doc["clinic_lab_registrations"].as_array().unwrap();
+    let paid = regs.iter().find(|o| o["order_number"] == lab_no).unwrap();
+    assert_eq!(paid["order_id"], lab.to_string());
+    assert_eq!(paid["order_kind"], "lab_registration");
+    assert_eq!(paid["status"], "awaiting_payment");
+    assert_eq!(paid["partner_name"], "Klinik Salinan Sintetis");
+    assert_eq!(
+        paid["care_recipient_id"],
+        p.owner_care_recipient_id.to_string()
+    );
+    assert_eq!(paid["payment"]["amount_idr"], 110_000);
+    assert_eq!(paid["payment"]["method_code"], method.as_str());
+    assert!(paid["payment"]["paid_at"].is_string());
+    assert_eq!(paid["refunds"], json!([]));
+    let unpaid = regs
+        .iter()
+        .find(|o| o["order_number"] == family_no)
+        .unwrap();
+    assert_eq!(unpaid["care_recipient_id"], family.to_string());
+    assert!(unpaid["payment"].is_null());
+    let consult = &doc["consultation_bookings"][0];
+    assert_eq!(consult["order_kind"], "consultation");
+    assert!(consult.get("consultation_mode").is_some());
+    let targets: Vec<String> = doc["in_app_notifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["target_id"].as_str().unwrap().to_string())
+        .collect();
+    // Terbaru dulu.
+    assert_eq!(targets, vec![n2.to_string(), n1.to_string()]);
+    assert_eq!(
+        doc["in_app_notifications"][0]["event_type"],
+        "complaint_replied"
+    );
+    // Negatif: tidak ada jejak pesanan, pembayaran, atau notifikasi akun lain; tanpa referensi payment gateway.
+    let text = doc.to_string();
+    for forbidden in [
+        foreign_no.clone(),
+        foreign_method.clone(),
+        foreign.to_string(),
+        foreign_n.to_string(),
+        other.owner_care_recipient_id.to_string(),
+        "PP-".to_string(),
+        "check_in_code".to_string(),
+    ] {
+        assert!(!text.contains(&forbidden), "{forbidden}: {text}");
+    }
+    let omitted: Vec<&str> = doc["omitted_categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["category"].as_str().unwrap())
+        .collect();
+    for gone in [
+        "clinic_lab_registrations",
+        "consultation_bookings",
+        "in_app_notifications",
+    ] {
+        assert!(!omitted.contains(&gone), "{gone}: {omitted:?}");
+    }
+    assert!(omitted.contains(&"lab_results"), "{omitted:?}");
+
+    // Salinan anggota keluarga: hanya pesanan anggota itu, tanpa notifikasi akun dan tanpa pesanan pemilik akun.
+    let doc = copy_of(&f, &p, "portability", family).await;
+    assert_eq!(
+        order_numbers(&doc, "clinic_lab_registrations"),
+        vec![family_no.clone()]
+    );
+    assert_eq!(doc["consultation_bookings"], json!([]));
+    assert_eq!(doc["in_app_notifications"], json!([]));
+    let text = doc.to_string();
+    for forbidden in [
+        lab_no.clone(),
+        consult_no.clone(),
+        foreign_no.clone(),
+        n1.to_string(),
+    ] {
+        assert!(!text.contains(&forbidden), "{forbidden}: {text}");
+    }
+
+    // Pasien lain: salinannya hanya memuat pesanan dan notifikasinya sendiri.
+    let doc = copy_of(&f, &other, "access_copy", other.owner_care_recipient_id).await;
+    assert_eq!(
+        order_numbers(&doc, "clinic_lab_registrations"),
+        vec![foreign_no]
+    );
+    assert_eq!(doc["consultation_bookings"], json!([]));
+    let targets: Vec<String> = doc["in_app_notifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["target_id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(targets, vec![foreign_n.to_string()]);
+    assert!(!doc.to_string().contains(&lab_no));
 }

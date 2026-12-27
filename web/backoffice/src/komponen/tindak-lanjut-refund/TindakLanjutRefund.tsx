@@ -200,7 +200,7 @@ export function TindakLanjutRefund({ csrfToken, klien }: TindakLanjutRefundProps
                   <tr key={r.refund_id}>
                     <td className="bo-angka rs-kol-lebar">{formatWib(r.created_at)}</td>
                     <th scope="row" className="bo-sel-ref rs-sel-utama">
-                      {r.order.order_number}
+                      <span className="bo-nomor-pesanan">{r.order.order_number}</span>
                       <span className="bo-sub">
                         {labelJenisPesanan(r.order.order_kind)} · {r.order.partner_name}
                       </span>

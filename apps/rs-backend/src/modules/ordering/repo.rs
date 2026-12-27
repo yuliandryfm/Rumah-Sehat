@@ -601,10 +601,57 @@ pub(super) async fn reminder_candidates(
     .map_err(map_db)
 }
 
+/// Dari sesi konsultasi `order_ids` yang mulai `starts` (berpasangan, dibaca lewat `consultation::api`, TD-743(a)),
+/// pesanan "Terkonfirmasi" yang punya lingkup pengingat PB-08 (`keys`, jarak `lead_secs` detik) yang waktunya sudah
+/// tiba, tidak lebih awal dari saat terkonfirmasi, dan belum diputuskan; aturan yang sama dengan
+/// [`reminder_candidates`]. Urut jadwal lalu ID, paling banyak `fetch` ID.
+pub(super) async fn consultation_reminder_candidates(
+    pool: &PgPool,
+    now: OffsetDateTime,
+    order_ids: &[Uuid],
+    starts: &[OffsetDateTime],
+    keys: &[String],
+    lead_secs: &[i64],
+    fetch: i64,
+) -> Result<Vec<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT o.id AS "order_id!"
+             FROM unnest($2::uuid[], $3::timestamptz[]) AS x(order_id, scheduled_start_at)
+             JOIN app.patient_order o ON o.id = x.order_id
+             JOIN app.order_state s ON s.patient_order_id = o.id
+             JOIN app.order_status_event e ON e.patient_order_id = o.id AND e.version = s.version
+            WHERE o.order_kind = 'consultation'
+              AND s.status = 'confirmed'
+              AND x.scheduled_start_at > $1
+              AND EXISTS (
+                    SELECT 1
+                      FROM unnest($4::text[], $5::bigint[]) AS p(reminder_key, lead_secs)
+                     WHERE x.scheduled_start_at - p.lead_secs::double precision * interval '1 second' <= $1
+                       AND x.scheduled_start_at - p.lead_secs::double precision * interval '1 second' >= e.created_at
+                       AND NOT EXISTS (SELECT 1 FROM app.order_reminder r
+                                        WHERE r.patient_order_id = o.id AND r.reminder_key = p.reminder_key))
+            ORDER BY x.scheduled_start_at ASC, o.id ASC
+            LIMIT $6"#,
+        now,
+        order_ids,
+        starts,
+        keys,
+        lead_secs,
+        fetch,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
 /// Pesanan "Terkonfirmasi" yang proyeksi statusnya dikunci untuk keputusan pengingat.
 pub(super) struct ReminderTarget {
     pub(super) patient_id: Uuid,
-    pub(super) scheduled_start_at: OffsetDateTime,
+    /// Jenis pesanan (`clinic_registration`, `lab_registration`, `consultation`).
+    pub(super) order_kind: String,
+    /// Jadwal pendaftaran klinik/lab (`appointment`); `None` untuk konsultasi (jadwal dibaca lewat
+    /// `consultation::api`).
+    pub(super) appointment_start_at: Option<OffsetDateTime>,
     /// Waktu event status yang berlaku (transisi ke "Terkonfirmasi").
     pub(super) confirmed_at: OffsetDateTime,
 }
@@ -618,10 +665,11 @@ pub(super) async fn lock_reminder_target(
 ) -> Result<Option<ReminderTarget>, RepoError> {
     sqlx::query_as!(
         ReminderTarget,
-        r#"SELECT o.patient_id, a.scheduled_start_at, e.created_at AS confirmed_at
+        r#"SELECT o.patient_id, o.order_kind, a.scheduled_start_at AS "appointment_start_at?",
+                  e.created_at AS confirmed_at
              FROM app.order_state s
              JOIN app.patient_order o ON o.id = s.patient_order_id
-             JOIN app.appointment a ON a.patient_order_id = o.id
+             LEFT JOIN app.appointment a ON a.patient_order_id = o.id
              JOIN app.order_status_event e ON e.patient_order_id = o.id AND e.version = s.version
             WHERE s.patient_order_id = $1
               AND s.status = 'confirmed'

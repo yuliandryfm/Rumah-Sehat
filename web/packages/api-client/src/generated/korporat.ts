@@ -6174,7 +6174,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Parameter tidak valid (cursor atau limit). */
+            /** @description Parameter tidak valid: limit, atau cursor yang bukan dari `data.next_cursor` daftar dan pesanan ini (dirusak, dari pesanan atau daftar lain, atau bentuk lama berisi ID peserta saja; TD-2240). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -6352,8 +6352,8 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). Pakai saringan `invitation_status` yang sama di
-                 *     setiap halaman.
+                 * @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque, hanya berlaku untuk pesanan yang sama; TD-2240).
+                 *     Pakai saringan `invitation_status` yang sama di setiap halaman.
                  */
                 cursor?: string;
                 /** @description Jumlah item (1-100, bawaan 20). */
@@ -6409,7 +6409,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Parameter tidak valid (cursor, limit, atau status undangan). */
+            /** @description Parameter tidak valid: limit, status undangan, atau cursor yang bukan dari `data.next_cursor` daftar dan pesanan ini (dirusak, dari pesanan atau daftar lain, atau bentuk lama berisi ID peserta saja; TD-2240). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -6570,7 +6570,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Parameter tidak valid (cursor atau limit). */
+            /** @description Parameter tidak valid: limit, atau cursor yang bukan dari `data.next_cursor` daftar dan pesanan ini (dirusak, dari pesanan atau daftar lain, atau bentuk lama berisi ID peserta saja; TD-2240). */
             422: {
                 headers: {
                     [name: string]: unknown;

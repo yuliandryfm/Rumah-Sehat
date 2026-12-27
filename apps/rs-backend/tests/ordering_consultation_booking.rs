@@ -41,7 +41,8 @@ use observability::EnvSource;
 use rs_backend::access_audit::AuditDenialRecorder;
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::ordering::api::{
-    ConsultationBooking, ConsultationBookingLimits, sweep_consultation_unpaid_anchors,
+    ConsultationBooking, ConsultationBookingLimits, UnpaidAnchorSettings,
+    sweep_appointment_reminders, sweep_consultation_unpaid_anchors, warn_if_cursor_stalled,
 };
 use rs_backend::modules::payment::api::{
     DokuSimulation, GatewayOrderRef, NotificationProcessor, PatientPaymentSink, PatientPayments,
@@ -1676,7 +1677,7 @@ async fn booking_reads_the_clock_again_after_locking_the_slot() {
 }
 
 // trace: TD-1301, TD-1315, ADR-038 butir 5 (KEPUTUSAN-2286), TD-1380 (kursor: pesanan di belakang kursor tidak
-// dibaca lagi, kursor maju melewati pesanan yang selesai dan tidak mundur): acuan consultation_unpaid untuk pesanan
+// dibaca lagi, kursor maju melewati pesanan yang selesai dan tidak mundur), TD-2200 (penahan kursor dilaporkan): acuan consultation_unpaid untuk pesanan
 // "Kedaluwarsa" tanpa bayar hanya sesudah scheduled_end_at; pesanan yang dikunci dilewati; ditulis sekali (putaran ulang tanpa efek), dengan
 // waktu event "Kedaluwarsa"; pesanan Terkonfirmasi tidak pernah diberi acuan; acuan pembatalan tidak disentuh; dana yang
 // masuk sesudah acuan = late_unavailable tanpa tangkapan (US-802 AC5 hanya sebelum batas konfirmasi B <= akhir sesi)
@@ -1745,6 +1746,26 @@ async fn expired_unpaid_sessions_are_anchored_only_after_they_end() {
     assert!(unpaid_anchor_cursor(&w).await.unwrap() >= a_key);
     // Kursor dipindah tepat sebelum A (hanya test; aplikasi tidak pernah memundurkan kursor).
     put_unpaid_anchor_cursor(&w, (a_key.0 - time::Duration::microseconds(1), a_key.1)).await;
+
+    // TD-2200: A tepat sesudah kursor, sesinya sudah berakhir (±15 menit pada jam job), tetapi dipegang transaksi lain:
+    // putaran melaporkan A sebagai penahan kursor; peringatan hanya bila melewati ambang.
+    let lock = hold_order_lock(&w, order_a).await;
+    let r = sweep_consultation_unpaid_anchors(&w.app, &after_end(), 50, Duration::ZERO)
+        .await
+        .unwrap();
+    lock.rollback().await.unwrap();
+    let stall = r.stalled.unwrap_or_else(|| panic!("{r:?}"));
+    assert_eq!(stall.patient_order_id, order_a, "{r:?}");
+    assert!(
+        stall.ended_for >= Duration::from_secs(14 * 60)
+            && stall.ended_for <= Duration::from_secs(17 * 60),
+        "{r:?}"
+    );
+    assert!(warn_if_cursor_stalled(&r, Duration::from_secs(60)));
+    assert!(!warn_if_cursor_stalled(
+        &r,
+        UnpaidAnchorSettings::DEFAULT.stall_alert
+    ));
 
     // Sesudah kunci lepas: kedua DEK beracuan consultation_unpaid pada waktu event "Kedaluwarsa"; halaman kecil (1)
     // menguji pemindaian berhalaman.
@@ -3061,4 +3082,235 @@ async fn funds_during_or_after_a_paid_session_are_recorded_as_duplicate_payments
             other => panic!("{target} ulang: {other:?}"),
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// US-1002 untuk konsultasi (TD-743(a)): pengingat jadwal PB-08 (seed migrasi US-812: `reminder_1` = 24 jam,
+// `reminder_2` = 1 jam) atas sesi konsultasi "Terkonfirmasi" yang dipesan dan dibayar lewat jalur sungguhan.
+// Isolasi (DB dipakai bersama secara paralel): sesi dijadwalkan puluhan tahun ke depan (offset berbeda per test, jauh
+// dari tahun 2081-2087 milik `ordering_appointment_reminder`) dan putaran memakai jam aplikasi tetap dekat jadwal itu,
+// sehingga putaran hanya melihat pesanan test ini; pemeriksaan per pesanan/akun.
+
+/// Menit dari sekarang ke sekitar 63 tahun lagi (jauh dari jadwal test lain); `extra_hours` memisahkan slot satu test.
+fn far_future_minutes(years: i32, extra_hours: i32) -> i32 {
+    years * 525_960 + extra_hours * 60
+}
+
+/// Jam mulai sesi pesanan (disalin dari slot saat memesan).
+async fn session_start(w: &World, order: Uuid) -> time::OffsetDateTime {
+    sqlx::query_scalar(
+        "SELECT scheduled_start_at FROM app.consultation_session WHERE patient_order_id = $1",
+    )
+    .bind(order)
+    .fetch_one(&w.app)
+    .await
+    .unwrap()
+}
+
+async fn remind(w: &World, at: time::OffsetDateTime) {
+    let r = sweep_appointment_reminders(&w.app, &FixedClock::new(at), 200)
+        .await
+        .unwrap();
+    assert_eq!(r.failed, 0, "{r:?}");
+}
+
+/// Lingkup pengingat yang tercatat untuk pesanan: `(reminder_key, outcome)` urut lingkup.
+async fn reminders_of(w: &World, order: Uuid) -> Vec<(String, String)> {
+    sqlx::query_as(
+        "SELECT reminder_key, outcome FROM app.order_reminder WHERE patient_order_id = $1 ORDER BY reminder_key",
+    )
+    .bind(order)
+    .fetch_all(&w.app)
+    .await
+    .unwrap()
+}
+
+/// Notifikasi pengingat (kejadian `%_reminder`) di kotak akun: `(event_type, template_code, target_type, target_id,
+/// params)`.
+async fn reminder_inbox(
+    w: &World,
+    account: Uuid,
+) -> Vec<(String, String, Option<String>, Option<Uuid>, String)> {
+    sqlx::query_as(
+        "SELECT event_type, template_code, target_type, target_id, params::text FROM app.in_app_notification \
+          WHERE recipient_account_id = $1 AND event_type LIKE '%\\_reminder' ORDER BY created_at, id",
+    )
+    .bind(account)
+    .fetch_all(&w.app)
+    .await
+    .unwrap()
+}
+
+/// Payload job email pengingat untuk akun (payload hanya kode kejadian dan ID akun).
+async fn reminder_email_jobs(w: &World, account: Uuid) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT payload::text FROM app.job WHERE job_type = 'notification_email' AND dedupe_key LIKE $1 \
+            AND payload ->> 'event' LIKE '%\\_reminder' ORDER BY created_at, id",
+    )
+    .bind(format!("%:{}", account.hyphenated()))
+    .fetch_all(&w.app)
+    .await
+    .unwrap()
+}
+
+fn reminder_pairs(v: &[(&str, &str)]) -> Vec<(String, String)> {
+    v.iter()
+        .map(|(a, b)| ((*a).to_string(), (*b).to_string()))
+        .collect()
+}
+
+// trace: US-1002 AC1 untuk konsultasi (TD-743(a); PB-08 24 jam dan 1 jam sebelum sesi; matriks EP-10 email + di dalam
+// aplikasi), TC-US-1002-1, AB-73 (isi hanya kode kejadian dan ID pesanan, tanpa keluhan atau nama tenaga kesehatan),
+// ADR-007 (sekali per lingkup); sesi untuk anggota keluarga diingatkan ke akun pemesan
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn paid_consultations_are_reminded_24h_and_1h_before_the_session_once_each() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let q = w.patient().await;
+    let child = w.family_member(&p).await;
+    let f = w.health_worker("doctor", 30_000).await;
+    let slot = w.slot(f.health_worker_id, far_future_minutes(63, 0)).await;
+    let mut b = body(&p, f.health_worker_id, slot, Some(COMPLAINT), PRICE);
+    b["care_recipient_id"] = json!(child.hyphenated().to_string());
+    let r = w.book_with(&p, new_id(), &b).await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+    let order = order_of(&r);
+    let reference = w.pay_qris(&p, order).await;
+    w.notify(&reference, PRICE).await;
+    assert_eq!(w.status(order).await.0, "confirmed");
+    let start = session_start(&w, order).await;
+
+    remind(
+        &w,
+        start - time::Duration::hours(24) - time::Duration::minutes(1),
+    )
+    .await;
+    assert!(reminders_of(&w, order).await.is_empty());
+    assert!(reminder_inbox(&w, p.account_id).await.is_empty());
+
+    remind(&w, start - time::Duration::hours(24)).await;
+    assert_eq!(
+        reminders_of(&w, order).await,
+        reminder_pairs(&[("reminder_1", "sent")])
+    );
+    let items = reminder_inbox(&w, p.account_id).await;
+    assert_eq!(items.len(), 1, "{items:?}");
+    let (event, template, target_type, target_id, params) = &items[0];
+    assert_eq!(
+        (
+            event.as_str(),
+            template.as_str(),
+            target_type.as_deref(),
+            *target_id
+        ),
+        (
+            "consultation_reminder",
+            "consultation_reminder",
+            Some("patient_order"),
+            Some(order)
+        )
+    );
+    assert_eq!(params, "{}");
+    let jobs = reminder_email_jobs(&w, p.account_id).await;
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    assert!(jobs[0].contains("consultation_reminder"), "{}", jobs[0]);
+    for forbidden in [
+        COMPLAINT,
+        "batuk",
+        "Nakes",
+        "Anak",
+        &order.hyphenated().to_string(),
+    ] {
+        assert!(
+            !jobs[0].contains(forbidden),
+            "payload memuat {forbidden}: {}",
+            jobs[0]
+        );
+    }
+    // Akun lain tidak menerima apa pun.
+    assert!(reminder_inbox(&w, q.account_id).await.is_empty());
+
+    // Putaran ulang sebelum 1 jam: tidak ada yang baru (idempoten).
+    remind(&w, start - time::Duration::hours(24)).await;
+    remind(&w, start - time::Duration::hours(2)).await;
+    assert_eq!(reminder_inbox(&w, p.account_id).await.len(), 1);
+
+    remind(&w, start - time::Duration::hours(1)).await;
+    assert_eq!(
+        reminders_of(&w, order).await,
+        reminder_pairs(&[("reminder_1", "sent"), ("reminder_2", "sent")])
+    );
+    let items = reminder_inbox(&w, p.account_id).await;
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert!(
+        items
+            .iter()
+            .all(|i| i.0 == "consultation_reminder" && i.3 == Some(order))
+    );
+
+    // Sesudah keduanya dan setelah sesi mulai: tidak ada pengingat lagi.
+    remind(&w, start - time::Duration::minutes(10)).await;
+    remind(&w, start + time::Duration::minutes(10)).await;
+    assert_eq!(reminder_inbox(&w, p.account_id).await.len(), 2);
+}
+
+// trace: US-1002 AC3 untuk konsultasi (TD-743(a)), TC-US-1002-3: sesi dibatalkan pasien sesudah bayar tidak
+// diingatkan; NEG: belum dibayar ("Menunggu pembayaran"), sudah "Berlangsung", dan tenaga kesehatan tidak hadir
+// (bukan "Terkonfirmasi") tidak diingatkan; sesi Terkonfirmasi di putaran yang sama tetap diingatkan
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelled_unpaid_or_running_consultations_are_never_reminded() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 30_000).await;
+    let base = far_future_minutes(64, 0);
+
+    let (cancelled, _) = w.confirmed(&p, &f, base).await;
+    let r = w.cancel_paid(&p, cancelled, json!(PRICE)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(w.status(cancelled).await.0, "cancelled_by_patient");
+
+    let (running, _) = w.confirmed(&p, &f, base + 120).await;
+    let v = w.version_of(running).await;
+    w.advance(running, v + 1, "confirmed", "in_progress").await;
+
+    let (no_show, _) = w.confirmed(&p, &f, base + 180).await;
+    let v = w.version_of(no_show).await;
+    w.advance(no_show, v + 1, "confirmed", "health_worker_no_show")
+        .await;
+
+    let (kept, _) = w.confirmed(&p, &f, base + 240).await;
+
+    // Dipesan terakhir: batas satu pesanan menunggu bayar per tenaga kesehatan (LIMITS).
+    let unpaid_slot = w.slot(f.health_worker_id, base + 60).await;
+    let r = w.book(&p, f.health_worker_id, unpaid_slot).await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+    let unpaid = order_of(&r);
+
+    let first = session_start(&w, cancelled).await;
+    let last = session_start(&w, kept).await;
+    // Setiap waktu pengingat setiap sesi tiba (24 jam dan 1 jam sebelum sesi paling akhir mencakup semuanya).
+    remind(&w, last - time::Duration::hours(24)).await;
+    // Email pengingat pertama sudah terkirim (job selesai) sebelum pengingat kedua; job email yang masih menunggu
+    // menyerap kejadian sama berikutnya (deduplikasi antrean).
+    sqlx::query(
+        "UPDATE app.job SET status = 'succeeded', finished_at = now() \
+          WHERE job_type = 'notification_email' AND dedupe_key LIKE $1",
+    )
+    .bind(format!("%:{}", p.account_id.hyphenated()))
+    .execute(&w.owner)
+    .await
+    .unwrap();
+    remind(&w, first - time::Duration::hours(1)).await;
+    remind(&w, last - time::Duration::hours(1)).await;
+    for order in [cancelled, unpaid, running, no_show] {
+        assert!(reminders_of(&w, order).await.is_empty(), "{order}");
+    }
+    assert_eq!(
+        reminders_of(&w, kept).await,
+        reminder_pairs(&[("reminder_1", "sent"), ("reminder_2", "sent")])
+    );
+    let items = reminder_inbox(&w, p.account_id).await;
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert!(items.iter().all(|i| i.3 == Some(kept)), "{items:?}");
+    assert_eq!(reminder_email_jobs(&w, p.account_id).await.len(), 2);
 }

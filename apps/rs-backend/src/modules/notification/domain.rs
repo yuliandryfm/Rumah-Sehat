@@ -35,6 +35,12 @@ pub enum NotificationEvent {
     /// Pengingat jadwal layanan terjadwal "Terkonfirmasi" (US-1002 AC1; matriks "Pengingat jadwal (PB-08)": email dan
     /// di dalam aplikasi). Entitas = pesanan; isi tanpa nama layanan, rekanan, atau waktu (dibaca di detail pesanan).
     AppointmentReminder,
+    /// Pengingat jadwal sesi konsultasi online "Terkonfirmasi" (US-1002 AC1 untuk konsultasi, TD-743(a); matriks
+    /// "Pengingat jadwal (PB-08)": email dan di dalam aplikasi). Kejadian tersendiri karena sesi online tidak punya
+    /// lokasi atau kode check-in, dan supaya aplikasi membuka detail pesanan konsultasi
+    /// (`GET /patient/v1/consultation-bookings/{order_id}`). Entitas = pesanan; isi tanpa nama tenaga kesehatan,
+    /// keluhan, atau waktu (AB-73).
+    ConsultationReminder,
     /// Jadwal layanan korporat yang ditautkan peserta diubah Layanan Pelanggan (`[USER]` KEPUTUSAN-1791 "peserta diberi
     /// tahu"). Kejadian ini tidak ada di matriks EP-10; kanal mengikuti baris gangguan layanan terjadwal oleh rekanan
     /// ("Pesanan dibatalkan rekanan": email dan di dalam aplikasi). Entitas = pesanan korporat; isi tanpa waktu, lokasi,
@@ -82,13 +88,14 @@ pub enum NotificationEvent {
 
 impl NotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::IdentityApproved,
         Self::IdentityRejected,
         Self::ComplaintReplied,
         Self::DataSubjectRequestCompleted,
         Self::DataSubjectRequestRejected,
         Self::AppointmentReminder,
+        Self::ConsultationReminder,
         Self::CorporateServiceRescheduled,
         Self::PaymentSucceeded,
         Self::CorporateServiceScheduled,
@@ -111,6 +118,7 @@ impl NotificationEvent {
             Self::DataSubjectRequestCompleted => "data_subject_request_completed",
             Self::DataSubjectRequestRejected => "data_subject_request_rejected",
             Self::AppointmentReminder => "appointment_reminder",
+            Self::ConsultationReminder => "consultation_reminder",
             Self::CorporateServiceRescheduled => "corporate_service_rescheduled",
             Self::PaymentSucceeded => "payment_succeeded",
             Self::CorporateServiceScheduled => "corporate_service_scheduled",
@@ -138,6 +146,7 @@ impl NotificationEvent {
             | Self::DataSubjectRequestCompleted
             | Self::DataSubjectRequestRejected
             | Self::AppointmentReminder
+            | Self::ConsultationReminder
             | Self::CorporateServiceRescheduled
             | Self::PaymentSucceeded
             | Self::CorporateServiceScheduled
@@ -162,6 +171,7 @@ impl NotificationEvent {
             | Self::DataSubjectRequestCompleted
             | Self::DataSubjectRequestRejected
             | Self::AppointmentReminder
+            | Self::ConsultationReminder
             | Self::CorporateServiceRescheduled
             | Self::PaymentSucceeded
             | Self::CorporateServiceScheduled
@@ -194,6 +204,7 @@ impl NotificationEvent {
                 "data_subject_request"
             }
             Self::AppointmentReminder
+            | Self::ConsultationReminder
             | Self::PaymentSucceeded
             | Self::RegistrationCheckedIn
             | Self::RegistrationCompleted
@@ -220,6 +231,7 @@ impl NotificationEvent {
             Self::DataSubjectRequestCompleted => Some(catalog::data_subject_request_decision(true)),
             Self::DataSubjectRequestRejected => Some(catalog::data_subject_request_decision(false)),
             Self::AppointmentReminder => Some(catalog::appointment_reminder()),
+            Self::ConsultationReminder => Some(catalog::consultation_reminder()),
             Self::CorporateServiceRescheduled => Some(catalog::corporate_service_rescheduled()),
             Self::PaymentSucceeded => Some(catalog::payment_succeeded()),
             Self::CorporateServiceScheduled => Some(catalog::corporate_service_scheduled()),
@@ -555,5 +567,21 @@ mod tests {
         assert_eq!(e.template(), Some(catalog::appointment_reminder()));
         assert_eq!(e.target_type(), "patient_order");
         assert_eq!(NotificationEvent::parse("appointment_reminder"), Some(e));
+    }
+
+    // trace: US-1002 AC1 untuk konsultasi (TD-743(a)): kanal sama dengan pengingat layanan, templat sendiri tanpa
+    // lokasi/check-in, tujuan = pesanan
+    #[test]
+    fn consultation_reminder_uses_email_and_inbox_with_its_own_template() {
+        let e = NotificationEvent::ConsultationReminder;
+        assert!(e.sends_email() && e.shows_in_app() && !e.carries_subject());
+        assert_eq!(e.template(), Some(catalog::consultation_reminder()));
+        assert_ne!(
+            e.template(),
+            NotificationEvent::AppointmentReminder.template()
+        );
+        assert_eq!(e.target_type(), "patient_order");
+        assert_eq!(e.code(), "consultation_reminder");
+        assert_eq!(NotificationEvent::parse("consultation_reminder"), Some(e));
     }
 }

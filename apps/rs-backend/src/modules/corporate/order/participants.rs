@@ -479,16 +479,21 @@ pub(super) async fn order_participants(
     // Parameter halaman diperiksa sesudah kepemilikan: pesanan perusahaan lain selalu `404`, apa pun query-nya.
     let q = page?;
     let limit = page_size(q.limit)?;
-    let cursor = parse_cursor(q.cursor)?;
     let now = clock.now();
-    let after = match cursor {
+    // Kursor membawa posisi utuh (TD-2240): sah hanya untuk urutan HR pesanan ini dan peserta di snapshot-nya.
+    let after = match q.cursor {
         None => None,
-        Some(id) => Some(
-            repo::snapshot_cursor(pool, client_id, order_id, id, repo::SnapshotOrder::Hr)
+        Some(text) => {
+            let c = repo::SnapshotCursor::decode(text, repo::SnapshotOrder::Hr, order_id)
+                .ok_or_else(cursor_invalid)?;
+            if !repo::snapshot_contains(pool, client_id, order_id, c.participant_id)
                 .await
                 .map_err(db_error)?
-                .ok_or_else(cursor_invalid)?,
-        ),
+            {
+                return Err(cursor_invalid());
+            }
+            Some(c)
+        }
     };
     let counts = InvitationCounts::from_rows(
         repo::invitation_status_counts(pool, client_id, order_id, now)
@@ -528,7 +533,7 @@ pub(super) async fn order_participants(
     rows.truncate(usize::try_from(limit).map_err(|_| CorporateError::Internal("limit"))?);
     let next_cursor = if has_more {
         rows.last()
-            .map(|r| r.corporate_participant_id.hyphenated().to_string())
+            .map(|r| r.cursor().encode(repo::SnapshotOrder::Hr, order_id))
     } else {
         None
     };
