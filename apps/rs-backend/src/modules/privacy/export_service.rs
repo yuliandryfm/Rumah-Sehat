@@ -5,20 +5,23 @@
 //!   Selesai; masa unduh 7 hari sejak Selesai.
 //! - URL unduh ([`download_url`]): autentikasi ulang `auth_time` ≤ 5 menit (`401` `2008` tanpa efek, US-1604 AC2 seperti
 //!   US-1602 AC1). Unduhan pertama menyusun salinan dari modul pemilik datanya (lewat `api.rs` masing-masing: `profile`,
-//!   `ordering`, `payment`, `notification`; TD-1420), menulis
+//!   `ordering`, `payment`, `notification`; TD-1420; keterangan riwayat status pesanan dibuka modul `ordering` dengan
+//!   keyring DEK, TD-2361), menulis
 //!   objek ke bucket `export` di luar transaksi, lalu `stored_file`, `data_export_package`, dan event E-12 di satu
 //!   `audit::in_audited_tx`. Unduhan berikutnya hanya menulis E-12. Setiap unduhan menerbitkan URL baru berumur
 //!   pendek (`DOWNLOAD_URL_TTL`, ADR-018 butir 3) setelah E-12 di-commit; berkas hanya dapat dibuka akun pemohon
 //!   (`FileAccess::Owner`).
 //!
-//! Tidak pernah mencatat isi salinan, URL, nomor permintaan, atau ID subjek di application log.
+//! Tidak pernah mencatat isi salinan (termasuk keterangan riwayat status yang sudah dibuka), URL, nomor permintaan, atau
+//! ID subjek di application log.
 
 use super::dsr_domain::{DataSubjectRequestType, RequestStatus};
 use super::dsr_repo::{self, RepoError, RequestHeader};
 use super::export_domain::{
     AccountContact, AddressRecord, ConsultationDetail, DocumentInput, ExportFormat, IdentityRecord,
     NotificationRecord, OrderDetail, OrderRecord, PaymentRecord, PersonRecord, RefundRecord,
-    RegistrationDetail, available_until, build_document, produces_copy, still_downloadable,
+    RegistrationDetail, StatusEventRecord, UnpaidAttemptRecord, available_until, build_document,
+    produces_copy, still_downloadable,
 };
 use super::export_repo::{self as repo, NewPackage};
 use crate::modules::corporate::api as corporate;
@@ -161,6 +164,9 @@ pub(super) struct Ctx<'a> {
     pub(super) clock: &'a dyn Clock,
     pub(super) storage: &'a FileStorage,
     pub(super) identity: &'a IdentityServices,
+    /// Keyring DEK untuk membuka keterangan riwayat status pesanan (TD-2361); `None` = belum terpasang (salinan yang
+    /// memuat keterangan dijawab `503`, bukan disalin tanpa isi).
+    pub(super) keyring: Option<&'a dyn crypto::DataKeyring>,
 }
 
 /// Keadaan salinan satu permintaan.
@@ -347,6 +353,36 @@ fn order_record<'a>(
                     .collect()
             })
             .unwrap_or_default(),
+        unpaid_payment_attempts: paid
+            .map(|p| {
+                p.unpaid_attempts
+                    .iter()
+                    .map(|a| UnpaidAttemptRecord {
+                        created_at: a.created_at,
+                        method_code: &a.method_code,
+                        method_name: &a.method_name,
+                        amount_idr: a.amount_idr,
+                        expires_at: a.expires_at,
+                        status: a.status,
+                        status_updated_at: a.status_updated_at,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        status_history: o
+            .status_history
+            .iter()
+            .map(|e| StatusEventRecord {
+                version: e.version,
+                from_status: e.from_status.as_deref(),
+                to_status: &e.to_status,
+                reason_code: e.reason_code.as_deref(),
+                actor_type: &e.actor_type,
+                created_at: e.created_at,
+                has_note: e.has_note,
+                note: e.note.as_ref().map(|n| n.expose().as_str()),
+            })
+            .collect(),
     }
 }
 
@@ -388,7 +424,7 @@ async fn assemble(
     };
     // Pesanan hanya milik pasien pemohon (`patient_order.patient_id`); salinan anggota keluarga hanya pesanan anggota itu.
     let order_scope = (!subject.is_account_owner).then_some(subject.id);
-    let orders = ordering::orders_for_data_export(ctx.pool, patient_id, order_scope)
+    let orders = ordering::orders_for_data_export(ctx.pool, ctx.keyring, patient_id, order_scope)
         .await
         .map_err(ordering_error)?;
     let order_ids: Vec<Uuid> = orders.iter().map(|o| o.order_id).collect();
@@ -453,6 +489,7 @@ async fn assemble(
                 template_code: &n.template_code,
                 target_type: n.target_type.as_deref(),
                 target_id: n.target_id,
+                order_kind: n.order_kind.as_deref(),
                 read_at: n.read_at,
             })
             .collect(),

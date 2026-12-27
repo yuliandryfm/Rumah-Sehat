@@ -168,6 +168,7 @@ pub(super) async fn cancel_unpaid(
                 actor_partner_id: None,
                 reason_code: None,
                 correlation_id,
+                at: now,
             };
             let step = status_flow::transition(
                 &mut store,

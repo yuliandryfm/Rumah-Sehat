@@ -9,8 +9,15 @@
 //!   jadwal, nama layanan, harga saat memesan; konsultasi juga mode, durasi, nama dan profesi tenaga kesehatan (yang
 //!   melayani, sudah tampil di riwayat pasien), dan penanda ada/tidaknya keluhan awal. Tidak ikut: kode check-in (kode
 //!   pakai di lokasi rekanan, setara kredensial), ID eksternal dan referensi rekanan, harga rekanan dan margin
-//!   (AB-13), isi keluhan awal yang terenkripsi (belum ada jalur baca pasien, KEPUTUSAN-2290), dan riwayat status
-//!   beserta catatannya (dinyatakan di `omitted_categories` salinan).
+//!   (AB-13), dan isi keluhan awal yang terenkripsi (belum ada jalur baca pasien, KEPUTUSAN-2290; dinyatakan di
+//!   `omitted_categories` salinan).
+//! - Riwayat status setiap pesanan (TD-2361): versi, status asal dan tujuan, kode alasan, jenis pelaku (tanpa ID akun
+//!   atau rekanan pelaku), waktu, dan keterangan teks bebas `note_enc` yang dibuka dengan DEK wadah `status_note`
+//!   pesanan itu (AAD = ID baris event, [`EncryptionContext::ORDER_STATUS_EVENT_NOTE`]). Keterangan hanya dibuka untuk
+//!   salinan milik pasien pemesan dan tidak pernah ke log, audit, atau galat. Wadah yang sudah dimusnahkan
+//!   (crypto-shredding) = keterangan tidak lagi ada (`has_note` tetap `true`, `note` kosong), pola ringkasan hasil
+//!   korporat; amplop atau wadah yang tidak cocok = galat internal tanpa salinan sebagian (pola nama metode TD-2362).
+//!   Keyring belum terpasang sementara ada keterangan = [`OrderingError::Unavailable`] (bukan disalin tanpa isi).
 //! - Detail yang tidak ditemukan (sesi atau pendaftaran) dikembalikan `None`, bukan galat, agar salinan tetap memuat
 //!   pesanannya.
 
@@ -20,7 +27,8 @@ use super::service::{catalog_err, repo_err};
 use crate::modules::catalog::api as catalog;
 use crate::modules::consultation::api as consultation;
 use crate::modules::practitioner::api as practitioner;
-use foundation::Uuid;
+use crypto::{Container, ContainerType, CryptoError, DataKey, DataKeyring, EncryptionContext};
+use foundation::{Sensitive, Uuid};
 use sqlx::PgPool;
 use std::collections::HashMap;
 use time::OffsetDateTime;
@@ -59,8 +67,29 @@ pub struct ExportedConsultation {
     pub has_chief_complaint: bool,
 }
 
+/// Satu baris riwayat status pesanan di salinan (TD-2361). `Debug` tidak pernah memuat isi keterangan.
+#[derive(Debug, Clone)]
+pub struct ExportedStatusEvent {
+    /// Nomor urut riwayat (mulai 1).
+    pub version: i32,
+    /// Status asal; `None` untuk event pertama.
+    pub from_status: Option<String>,
+    /// Status tujuan.
+    pub to_status: String,
+    /// Kode alasan atau pemicu; `None` bila tanpa kode.
+    pub reason_code: Option<String>,
+    /// Jenis pelaku (`patient`, `system`, `partner_admin`, ...); ID pelaku tidak ikut.
+    pub actor_type: String,
+    /// Waktu perubahan.
+    pub created_at: OffsetDateTime,
+    /// Baris ini menyimpan keterangan teks bebas (walau isinya sudah dimusnahkan).
+    pub has_note: bool,
+    /// Isi keterangan; `None` bila tanpa keterangan atau wadahnya sudah dimusnahkan.
+    pub note: Option<Sensitive<String>>,
+}
+
 /// Satu pesanan pasien di salinan data pribadi.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ExportedOrder {
     /// ID pesanan.
     pub order_id: Uuid,
@@ -86,6 +115,8 @@ pub struct ExportedOrder {
     pub registration: Option<ExportedRegistration>,
     /// Detail sesi (pesanan konsultasi).
     pub consultation: Option<ExportedConsultation>,
+    /// Riwayat status, versi naik (TD-2361).
+    pub status_history: Vec<ExportedStatusEvent>,
 }
 
 impl ExportedOrder {
@@ -105,11 +136,13 @@ fn sorted_unique(mut ids: Vec<Uuid>) -> Vec<Uuid> {
     ids
 }
 
-/// US-1604 AC1: pesanan pendaftaran klinik/lab dan konsultasi pasien `patient_id`, terbaru dulu; `care_recipient_id`
-/// `Some` = hanya pesanan untuk penerima layanan itu (salinan anggota keluarga). Hanya membaca, tanpa audit
+/// US-1604 AC1: pesanan pendaftaran klinik/lab dan konsultasi pasien `patient_id`, terbaru dulu, beserta riwayat
+/// statusnya (TD-2361); `care_recipient_id` `Some` = hanya pesanan untuk penerima layanan itu (salinan anggota
+/// keluarga). `keyring` membuka keterangan riwayat status; hanya wajib bila ada keterangan. Hanya membaca, tanpa audit
 /// (pemanggil mencatat E-12 unduhan salinan).
 pub async fn orders_for_data_export(
     pool: &PgPool,
+    keyring: Option<&dyn DataKeyring>,
     patient_id: Uuid,
     care_recipient_id: Option<Uuid>,
 ) -> Result<Vec<ExportedOrder>, OrderingError> {
@@ -143,6 +176,8 @@ pub async fn orders_for_data_export(
                 .collect();
         (sessions, labels)
     };
+    let order_ids: Vec<Uuid> = rows.iter().map(|r| r.order_id).collect();
+    let mut history = status_history(pool, keyring, patient_id, &order_ids).await?;
     let partner_ids = sorted_unique(rows.iter().map(|r| r.partner_id).collect());
     let partners: HashMap<Uuid, String> = catalog::partner_cards(pool, &partner_ids)
         .await
@@ -194,7 +229,129 @@ pub async fn orders_for_data_export(
                 quoted_price_idr: r.quoted_price_idr,
                 registration,
                 consultation,
+                status_history: history.remove(&r.order_id).unwrap_or_default(),
             }
         })
         .collect())
+}
+
+/// Riwayat status pesanan `order_ids` milik pasien `patient_id` per pesanan, versi naik, dengan keterangan dibuka.
+async fn status_history(
+    pool: &PgPool,
+    keyring: Option<&dyn DataKeyring>,
+    patient_id: Uuid,
+    order_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<ExportedStatusEvent>>, OrderingError> {
+    let rows = repo::status_events_of_orders(pool, patient_id, order_ids)
+        .await
+        .map_err(repo_err)?;
+    let mut keys: HashMap<Uuid, Option<DataKey>> = HashMap::new();
+    let mut out: HashMap<Uuid, Vec<ExportedStatusEvent>> = HashMap::new();
+    for r in rows {
+        let (has_note, note) = match (r.note_enc.as_deref(), r.note_data_key_id) {
+            (Some(enc), Some(key_id)) => {
+                let note = open_note(
+                    pool,
+                    keyring,
+                    &mut keys,
+                    (r.patient_order_id, r.id),
+                    key_id,
+                    enc,
+                )
+                .await?;
+                (true, note)
+            }
+            // CHECK `ck_order_status_event_note` menjamin keduanya ada atau keduanya kosong.
+            (None, None) => (false, None),
+            _ => return Err(OrderingError::Internal("status_note_corrupt")),
+        };
+        out.entry(r.patient_order_id)
+            .or_default()
+            .push(ExportedStatusEvent {
+                version: r.version,
+                from_status: r.from_status,
+                to_status: r.to_status,
+                reason_code: r.reason_code,
+                actor_type: r.actor_type,
+                created_at: r.created_at,
+                has_note,
+                note,
+            });
+    }
+    Ok(out)
+}
+
+/// Membuka keterangan event `event_id` pesanan `order_id` (DEK wadah `status_note` pesanan, AAD = baris event). DEK
+/// dibuka sekali per wadah per salinan (`keys`); wadah dimusnahkan = `None`. Galat lain tidak membawa isi apa pun.
+async fn open_note(
+    pool: &PgPool,
+    keyring: Option<&dyn DataKeyring>,
+    keys: &mut HashMap<Uuid, Option<DataKey>>,
+    (order_id, event_id): (Uuid, Uuid),
+    data_key_id: Uuid,
+    note_enc: &[u8],
+) -> Result<Option<Sensitive<String>>, OrderingError> {
+    let Some(keyring) = keyring else {
+        tracing::error!("patient_data_export_status_note_keyring_missing");
+        return Err(OrderingError::Unavailable);
+    };
+    if let std::collections::hash_map::Entry::Vacant(e) = keys.entry(data_key_id) {
+        e.insert(open_key(pool, keyring, order_id, data_key_id).await?);
+    }
+    let Some(Some(key)) = keys.get(&data_key_id) else {
+        return Ok(None);
+    };
+    // Wadah lain (DEK pesanan lain) gagal di keyring; amplop dipindah dari baris lain gagal di AAD.
+    if key.container() != Container::new(ContainerType::StatusNote, order_id) {
+        return Err(note_error(CryptoError::ContainerMismatch));
+    }
+    let plain = key
+        .open(
+            EncryptionContext::ORDER_STATUS_EVENT_NOTE,
+            event_id,
+            note_enc,
+        )
+        .map_err(note_error)?;
+    String::from_utf8(plain.expose().to_vec())
+        .map(|s| Some(Sensitive::new(s)))
+        .map_err(|_| note_error(CryptoError::DecryptionFailed))
+}
+
+/// DEK wadah `status_note` pesanan `order_id`; `None` bila sudah dimusnahkan.
+async fn open_key(
+    pool: &PgPool,
+    keyring: &dyn DataKeyring,
+    order_id: Uuid,
+    data_key_id: Uuid,
+) -> Result<Option<DataKey>, OrderingError> {
+    let record = {
+        let mut conn = pool.acquire().await.map_err(db)?;
+        crypto::load_data_key(&mut conn, data_key_id)
+            .await
+            .map_err(note_error)?
+            .ok_or_else(|| note_error(CryptoError::ContainerMismatch))?
+    };
+    match keyring
+        .open_data_key(&record, Container::new(ContainerType::StatusNote, order_id))
+        .await
+    {
+        Ok(key) => Ok(Some(key)),
+        // Dimusnahkan (retensi atau permintaan hapus): keterangannya sudah tidak ada.
+        Err(CryptoError::KeyShredded) => Ok(None),
+        Err(e) => Err(note_error(e)),
+    }
+}
+
+/// Galat membuka keterangan: OpenBao atau database tidak tersedia = `Unavailable`; selain itu galat internal. Hanya
+/// nama kejadian ke log, tanpa ID, amplop, atau isi.
+fn note_error(e: CryptoError) -> OrderingError {
+    match e {
+        CryptoError::KmsUnavailable | CryptoError::KmsTimeout | CryptoError::Store => {
+            OrderingError::Unavailable
+        }
+        _ => {
+            tracing::error!("patient_data_export_status_note_unreadable");
+            OrderingError::Internal("status_note")
+        }
+    }
 }

@@ -132,6 +132,14 @@ impl EncryptionContext {
         container_type: ContainerType::StatusNote,
     };
 
+    /// `order_status_event.note_enc`: keterangan teks bebas riwayat status pesanan pasien (misalnya alasan pembatalan),
+    /// wadah `status_note` satu pesanan (`container_id` = `patient_order.id`, AAD = ID baris event; DD §0.7, A8.2).
+    /// Dibuka untuk salinan data pribadi pasien (US-1604, TD-2361).
+    pub const ORDER_STATUS_EVENT_NOTE: Self = Self {
+        id: "order_status_event.note_enc",
+        container_type: ContainerType::StatusNote,
+    };
+
     /// `complaint_ticket_message.body_enc`: teks pesan tiket keluhan (dapat memuat data kesehatan yang
     /// ditulis pasien), wadah `complaint_ticket` (DD §0.7, A16.4; KEPUTUSAN-43; migrasi US-1103).
     pub const COMPLAINT_TICKET_MESSAGE_BODY: Self = Self {
@@ -246,6 +254,7 @@ impl EncryptionContext {
     pub const ALL: &'static [Self] = &[
         Self::IDENTITY_DOCUMENT_NIK,
         Self::IDENTITY_VERIFICATION_REQUEST_STATUS_EVENT_NOTE,
+        Self::ORDER_STATUS_EVENT_NOTE,
         Self::COMPLAINT_TICKET_MESSAGE_BODY,
         Self::CAR_REQUEST_REQUESTER_NAME,
         Self::CAR_REQUEST_NOTE,

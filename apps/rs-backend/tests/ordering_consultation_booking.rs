@@ -685,6 +685,17 @@ impl World {
 
     /// Notifikasi DOKU tiruan langsung (nominal bebas), lalu diproses penerima kanal pasien.
     async fn notify(&self, reference: &str, amount: i64) -> ProcessOutcome {
+        self.notify_with(reference, amount, Arc::new(SystemClock))
+            .await
+    }
+
+    /// Seperti [`World::notify`], dengan jam aplikasi penerima kanal pasien `clock` (TD-2520).
+    async fn notify_with(
+        &self,
+        reference: &str,
+        amount: i64,
+        clock: Arc<dyn Clock>,
+    ) -> ProcessOutcome {
         let sim = Arc::new(DokuSimulation::new(self.app.clone(), SIM_PAGE).unwrap());
         let ingested = sim
             .notify(
@@ -699,10 +710,7 @@ impl World {
             self.app.clone(),
             Arc::clone(&sim) as Arc<dyn PaymentGateway>,
         )
-        .with_patient_sink(Arc::new(PatientPaymentSink::new(
-            self.app.clone(),
-            Arc::new(SystemClock),
-        )))
+        .with_patient_sink(Arc::new(PatientPaymentSink::new(self.app.clone(), clock)))
         .process(ingested.notification_id)
         .await
     }
@@ -1446,17 +1454,17 @@ async fn patient_cancels_an_unpaid_booking_and_the_slot_is_free_again() {
     assert_eq!(w.holds(order).await, 1);
     // 45 menit kemudian menurut jam aplikasi (instruksi berakhir bersama penahanan PB-07 30 menit, job belum berjalan):
     // pembatalan menutup instruksi yang lewat masa berlaku lalu membatalkan pesanan.
-    let later = world_with(
-        Some(LIMITS),
-        Arc::new(FixedClock::new(
-            SystemClock.now() + time::Duration::minutes(45),
-        )),
-    )
-    .await;
+    let later_at = whole_second(SystemClock.now() + time::Duration::minutes(45));
+    let later = world_with(Some(LIMITS), Arc::new(FixedClock::new(later_at))).await;
     let lp = later.same_patient(&p).await;
     let r = later.post(&lp, &cancel, None, &json!({})).await;
     assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
     assert_eq!(r.json()["data"]["status"], "cancelled_by_patient");
+    // TD-2520: waktu event pembatalan = jam aplikasi, bukan jam DB.
+    assert_eq!(
+        status_event_times(&w, order).await.last(),
+        Some(&("cancelled_by_patient".to_string(), later_at))
+    );
     common::assert_sukses(
         "POST",
         "/patient/v1/consultation-bookings/{order_id}/cancel",
@@ -3313,4 +3321,300 @@ async fn cancelled_unpaid_or_running_consultations_are_never_reminded() {
     assert_eq!(items.len(), 2, "{items:?}");
     assert!(items.iter().all(|i| i.3 == Some(kept)), "{items:?}");
     assert_eq!(reminder_email_jobs(&w, p.account_id).await.len(), 2);
+}
+
+/// Jam `t` tanpa pecahan detik (presisi `timestamptz` mikrodetik; perbandingan persis dengan nilai DB).
+fn whole_second(t: time::OffsetDateTime) -> time::OffsetDateTime {
+    t.replace_nanosecond(0).unwrap()
+}
+
+/// Riwayat status pesanan `(to_status, created_at)` urut versi.
+async fn status_event_times(w: &World, order: Uuid) -> Vec<(String, time::OffsetDateTime)> {
+    sqlx::query_as(
+        "SELECT to_status, created_at FROM app.order_status_event WHERE patient_order_id = $1 ORDER BY version",
+    )
+    .bind(order)
+    .fetch_all(&w.app)
+    .await
+    .unwrap()
+}
+
+// trace: TD-2520 (waktu event status pesanan = jam aplikasi `Clock`, KEPUTUSAN-131, bukan `DEFAULT now()` DB); US-1002
+// AC2 batas inklusif (`domain::plan_reminders`: pengingat yang waktunya tepat pada saat terkonfirmasi tetap dikirim);
+// NEG: terkonfirmasi satu detik sesudah waktu pengingat 1 jam = tidak diingatkan, walau jam DB saat transaksi lebih awal
+// dari waktu pengingat itu (sebelum TD-2520 pengingat ini terkirim karena waktu event diambil dari jam DB)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn order_status_events_use_the_application_clock_so_the_reminder_boundary_holds() {
+    // Jam aplikasi pemesanan 5 menit di depan jam DB (selisih jam DB dan aplikasi).
+    let booked_at = whole_second(SystemClock.now() + time::Duration::minutes(5));
+    let w = world_with(Some(LIMITS), Arc::new(FixedClock::new(booked_at))).await;
+    let p = w.patient().await;
+    let f1 = w.health_worker("doctor", 365).await;
+    let f2 = w.health_worker("doctor", 365).await;
+    // Sesi ±91 menit lagi menurut jam DB: waktu pengingat 1 jam ±31 menit lagi, masih di dalam penahanan PB-07 (30 menit
+    // dari jam pemesanan, ±35 menit lagi), dan jauh sesudah jam DB saat dana diproses.
+    let on_time_slot = w.slot(f1.health_worker_id, 91).await;
+    let late_slot = w.slot(f2.health_worker_id, 91).await;
+    let r = w.book(&p, f1.health_worker_id, on_time_slot).await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+    let on_time = order_of(&r);
+    let r = w.book(&p, f2.health_worker_id, late_slot).await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+    let late = order_of(&r);
+    for order in [on_time, late] {
+        assert_eq!(
+            status_event_times(&w, order).await,
+            [("awaiting_payment".to_string(), booked_at)]
+        );
+    }
+
+    // Dana diterima dengan jam aplikasi penerima: tepat pada waktu pengingat 1 jam, dan satu detik sesudahnya.
+    let on_time_at = session_start(&w, on_time).await - time::Duration::hours(1);
+    let late_at =
+        session_start(&w, late).await - time::Duration::hours(1) + time::Duration::seconds(1);
+    for (order, at) in [(on_time, on_time_at), (late, late_at)] {
+        let reference = w.pay_qris(&p, order).await;
+        w.notify_with(&reference, PRICE, Arc::new(FixedClock::new(at)))
+            .await;
+        assert_eq!(w.status(order).await.0, "confirmed");
+        assert_eq!(
+            status_event_times(&w, order).await,
+            [
+                ("awaiting_payment".to_string(), booked_at),
+                ("confirmed".to_string(), at)
+            ]
+        );
+    }
+    // Jam DB sesudah konfirmasi masih jauh sebelum waktu pengingat pesanan `late`: dengan `DEFAULT now()` waktu event
+    // lebih awal dari waktu pengingat dan pengingat itu terkirim (batas bergeser).
+    let db_now: time::OffsetDateTime = sqlx::query_scalar("SELECT now()")
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+    assert!(
+        db_now < late_at - time::Duration::minutes(20),
+        "{db_now} {late_at}"
+    );
+
+    // Tepat pada saat terkonfirmasi (batas inklusif): pengingat 1 jam dikirim; pengingat 24 jam sudah lewat.
+    remind(&w, on_time_at).await;
+    assert_eq!(
+        reminders_of(&w, on_time).await,
+        reminder_pairs(&[("reminder_2", "sent")])
+    );
+    // NEG: terkonfirmasi sesudah waktu pengingat 1 jam = tidak ada pengingat sama sekali.
+    remind(&w, late_at).await;
+    remind(&w, late_at + time::Duration::minutes(10)).await;
+    assert!(reminders_of(&w, late).await.is_empty());
+    let items = reminder_inbox(&w, p.account_id).await;
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0].3, Some(on_time), "{items:?}");
+}
+
+// --- TD-2281: US-1002 AC2 untuk konsultasi (dikonfirmasi sesudah waktu pengingat lewat) -------------------------
+
+impl World {
+    /// Pesanan pada slot baru `start_minutes` menit lagi (dipesan dan dicoba bayar QRIS lewat rute sungguhan) yang
+    /// "Terkonfirmasi" tepat `before` sebelum jadwal sesinya. Isolasi waktu konfirmasi (TD-2281):
+    /// `order_status_event.created_at` = jam penerima pembayaran (TD-2520), dan jalur bayar sungguhan butuh jam itu
+    /// sebelum kedaluwarsa slot, sehingga tidak dapat diletakkan dekat jadwal sesi puluhan tahun ke depan. Karena itu penerimaan dan
+    /// tangkapan dana percobaan itu (syarat `tg_order_state_paid_guard`) ditulis role migrasi, lalu transisi Menunggu
+    /// pembayaran → Terkonfirmasi ditulis langsung dengan waktu eksplisit (pola `ordering_appointment_reminder::event`).
+    /// Jalur pembayaran sungguhan sudah diuji test AC1/AC3 di atas. Mengembalikan (pesanan, jadwal).
+    async fn confirmed_before_start(
+        &self,
+        p: &Patient,
+        f: &Fixture,
+        start_minutes: i32,
+        before: time::Duration,
+    ) -> (Uuid, time::OffsetDateTime) {
+        let slot = self.slot(f.health_worker_id, start_minutes).await;
+        let r = self.book(p, f.health_worker_id, slot).await;
+        assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+        let order = order_of(&r);
+        assert_eq!(self.status(order).await.0, "awaiting_payment");
+        let start = session_start(self, order).await;
+        let confirmed_at = start - before;
+        let reference = self.pay_qris(p, order).await;
+        let (attempt, amount): (Uuid, i64) = sqlx::query_as(
+            "SELECT id, amount_idr FROM app.payment_attempt WHERE gateway_order_ref = $1",
+        )
+        .bind(&reference)
+        .fetch_one(&self.app)
+        .await
+        .unwrap();
+        let receipt = new_id();
+        let mut tx = self.owner.begin().await.unwrap();
+        sqlx::query(
+            "INSERT INTO app.payment_receipt (id, payment_attempt_id, patient_order_id, amount_received_idr, \
+                 received_at, outcome) VALUES ($1, $2, $3, $4, $5, 'captured')",
+        )
+        .bind(receipt)
+        .bind(attempt)
+        .bind(order)
+        .bind(amount)
+        .bind(confirmed_at)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.payment_capture (id, patient_order_id, payment_receipt_id, payment_attempt_id, \
+                 amount_idr) VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(new_id())
+        .bind(order)
+        .bind(receipt)
+        .bind(attempt)
+        .bind(amount)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let version = self.version_of(order).await + 1;
+        sqlx::query(
+            "INSERT INTO app.order_status_event \
+               (id, patient_order_id, order_kind, version, from_status, to_status, actor_type, correlation_id, \
+                created_at) \
+             SELECT $1, o.id, o.order_kind, $3, 'awaiting_payment', 'confirmed', 'system', $4, $5 \
+               FROM app.patient_order o WHERE o.id = $2",
+        )
+        .bind(new_id())
+        .bind(order)
+        .bind(version)
+        .bind(new_id())
+        .bind(confirmed_at)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        let n = sqlx::query(
+            "UPDATE app.order_state SET status = 'confirmed', version = $2, updated_at = now() \
+              WHERE patient_order_id = $1 AND version = $2 - 1",
+        )
+        .bind(order)
+        .bind(version)
+        .execute(&self.app)
+        .await
+        .unwrap()
+        .rows_affected();
+        assert_eq!(n, 1, "proyeksi status tidak berpindah");
+        assert_eq!(self.status(order).await.0, "confirmed");
+        // Dasar aturan AC2 = waktu event "Terkonfirmasi" yang berlaku, bukan jam sistem saat test berjalan.
+        let at: time::OffsetDateTime = sqlx::query_scalar(
+            "SELECT e.created_at FROM app.order_state s \
+               JOIN app.order_status_event e ON e.patient_order_id = s.patient_order_id AND e.version = s.version \
+              WHERE s.patient_order_id = $1",
+        )
+        .bind(order)
+        .fetch_one(&self.app)
+        .await
+        .unwrap();
+        assert_eq!(at, confirmed_at);
+        (order, start)
+    }
+}
+
+// trace: US-1002 AC2 untuk konsultasi (TD-743(a), TD-2281), TC-US-1002-2: sesi dikonfirmasi 23 jam sebelum mulai
+// (waktu pengingat 24 jam sudah lewat) hanya menerima pengingat 1 jam; pengingat 24 jam yang basi tidak dikirim, tidak
+// dicatat, dan tidak menyusul. NEG: putaran sebelum waktu pengingat 1 jam tidak mengirim apa pun; putaran sesudahnya
+// tidak mengirim ulang
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn consultation_booked_after_the_first_reminder_time_only_gets_the_remaining_one() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 30_000).await;
+    let (order, start) = w
+        .confirmed_before_start(&p, &f, far_future_minutes(65, 0), time::Duration::hours(23))
+        .await;
+
+    for at in [
+        start - time::Duration::hours(23),
+        start - time::Duration::hours(22),
+        start - time::Duration::hours(2),
+        start - time::Duration::hours(1) - time::Duration::seconds(1),
+    ] {
+        remind(&w, at).await;
+    }
+    assert!(reminders_of(&w, order).await.is_empty());
+    assert!(reminder_inbox(&w, p.account_id).await.is_empty());
+    assert!(reminder_email_jobs(&w, p.account_id).await.is_empty());
+
+    remind(&w, start - time::Duration::minutes(45)).await;
+    assert_eq!(
+        reminders_of(&w, order).await,
+        reminder_pairs(&[("reminder_2", "sent")])
+    );
+    let items = reminder_inbox(&w, p.account_id).await;
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(
+        (items[0].0.as_str(), items[0].3),
+        ("consultation_reminder", Some(order))
+    );
+    assert_eq!(reminder_email_jobs(&w, p.account_id).await.len(), 1);
+
+    remind(&w, start - time::Duration::minutes(5)).await;
+    remind(&w, start + time::Duration::minutes(5)).await;
+    assert_eq!(
+        reminders_of(&w, order).await,
+        reminder_pairs(&[("reminder_2", "sent")])
+    );
+    assert_eq!(reminder_inbox(&w, p.account_id).await.len(), 1);
+}
+
+// trace: US-1002 AC2 untuk konsultasi (TD-2281), TC-US-1002-2 batas: NEG dikonfirmasi 30 menit sebelum mulai (kedua
+// waktu pengingat sudah lewat) tidak menerima pengingat apa pun sampai sesi mulai; NEG dikonfirmasi satu detik sesudah
+// waktu pengingat 24 jam tidak menerima pengingat 24 jam (hanya 1 jam); dikonfirmasi tepat pada waktu pengingat 24 jam
+// masih menerimanya (batas inklusif, `domain::plan_reminders`)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn consultation_confirmed_after_a_reminder_time_never_gets_that_reminder() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 30_000).await;
+    let base = far_future_minutes(66, 0);
+    let (late, late_start) = w
+        .confirmed_before_start(&p, &f, base, time::Duration::minutes(30))
+        .await;
+    let (just_after, after_start) = w
+        .confirmed_before_start(
+            &p,
+            &f,
+            base + 120,
+            time::Duration::hours(24) - time::Duration::seconds(1),
+        )
+        .await;
+    let (on_time, on_time_start) = w
+        .confirmed_before_start(&p, &f, base + 240, time::Duration::hours(24))
+        .await;
+
+    // Waktu pengingat 24 jam setiap sesi (urut waktu), lalu 1 jam, 10 menit sebelum, dan sesudah tiap sesi mulai.
+    for start in [late_start, after_start, on_time_start] {
+        remind(&w, start - time::Duration::hours(24)).await;
+    }
+    assert!(reminders_of(&w, late).await.is_empty());
+    assert!(reminders_of(&w, just_after).await.is_empty());
+    assert_eq!(
+        reminders_of(&w, on_time).await,
+        reminder_pairs(&[("reminder_1", "sent")])
+    );
+    for start in [late_start, after_start, on_time_start] {
+        remind(&w, start - time::Duration::hours(1)).await;
+        remind(&w, start - time::Duration::minutes(10)).await;
+        remind(&w, start + time::Duration::minutes(5)).await;
+    }
+    assert!(reminders_of(&w, late).await.is_empty(), "{late}");
+    assert_eq!(
+        reminders_of(&w, just_after).await,
+        reminder_pairs(&[("reminder_2", "sent")])
+    );
+    assert_eq!(
+        reminders_of(&w, on_time).await,
+        reminder_pairs(&[("reminder_1", "sent"), ("reminder_2", "sent")])
+    );
+    let items = reminder_inbox(&w, p.account_id).await;
+    let per_order = |o: Uuid| items.iter().filter(|i| i.3 == Some(o)).count();
+    assert_eq!(
+        (per_order(late), per_order(just_after), per_order(on_time)),
+        (0, 1, 2),
+        "{items:?}"
+    );
+    assert_eq!(items.len(), 3, "{items:?}");
 }

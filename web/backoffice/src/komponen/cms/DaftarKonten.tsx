@@ -78,6 +78,9 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
   const [info, setInfo] = useState<string | null>(null);
   const [hapusId, setHapusId] = useState<string | null>(null);
   const [sibuk, setSibuk] = useState(false);
+  // Ponsel (TD-2506): empat filter dilipat di balik satu tombol supaya daftar langsung terlihat; desktop selalu terbuka.
+  const [filterTerbuka, setFilterTerbuka] = useState(false);
+  const idFilter = useId();
 
   const muat = useCallback(
     async (cursor?: string) => {
@@ -140,6 +143,12 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
   };
 
   const terhapus = status === "deleted";
+  const filterAktif = [
+    kanal === "" ? null : `Kanal: ${LABEL_KANAL[kanal]}`,
+    status === "" ? null : `Status: ${LABEL_STATUS[status]}`,
+    halaman === "" ? null : `Halaman situs: ${LABEL_HALAMAN[halaman]}`,
+    jenis === "" ? null : `Jenis: ${LABEL_JENIS[jenis]}`,
+  ].filter((f): f is string => f !== null);
   const target = item?.find((k) => k.content_id === hapusId);
 
   return (
@@ -153,7 +162,20 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
       }
     >
       <p className="bo-bantu">Promo hanya informasi dan tidak mengubah harga di aplikasi maupun katalog korporat.</p>
-      <div className="bo-filter-baris" role="group" aria-label="Saring konten">
+      <button
+        type="button"
+        className="bo-filter-lipat"
+        aria-expanded={filterTerbuka}
+        aria-controls={idFilter}
+        onClick={() => { setFilterTerbuka((b) => !b); }}
+      >
+        <span className="bo-filter-lipat__teks">
+          <strong>Filter</strong>
+          <span className="bo-sub">{filterAktif.length === 0 ? "Semua konten" : filterAktif.join(" · ")}</span>
+        </span>
+        <Icon name="chevron_right" size={20} className="bo-filter-lipat__panah" />
+      </button>
+      <div id={idFilter} className="bo-filter-baris bo-filter-baris--lipat" data-terbuka={filterTerbuka ? "" : undefined} role="group" aria-label="Saring konten">
         <Pilihan label="Kanal" nilai={kanal} semua="Semua" opsi={URUTAN_KANAL.map((v) => ({ v, l: LABEL_KANAL[v] }))} onUbah={setKanal} />
         <Pilihan label="Status" nilai={status} semua="Semua" opsi={URUTAN_STATUS.map((v) => ({ v, l: LABEL_STATUS[v] }))} onUbah={setStatus} />
         <Pilihan label="Halaman situs" nilai={halaman} semua="Semua" opsi={URUTAN_HALAMAN.map((v) => ({ v, l: LABEL_HALAMAN[v] }))} onUbah={setHalaman} />

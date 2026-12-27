@@ -206,6 +206,25 @@ describe("layar penutupan manual", () => {
     expect(await pelanggaranA11y(container)).toEqual([]);
   });
 
+  // trace: US-1925 AC5, TD-2505 (invoice tidak ada dijawab 422 per isian, bukan 404)
+  test("nomor invoice tidak ditemukan: pesan server tampil di isian Nomor invoice", async () => {
+    const gagal = galatPenyelesaian(
+      422,
+      amplopGalat(RC.dataTidakValid, [{ field: "invoice_number", code: "not_found", message: "Nomor invoice tidak ditemukan" }], "Data tidak valid"),
+    );
+    const ajukanPenutupan = vi.fn(() => Promise.resolve(gagal));
+    const { container } = render(<DaftarPenutupan csrfToken="t" klien={klienUji({ ajukanPenutupan })} />);
+    fireEvent.change(screen.getByLabelText("Nomor invoice"), { target: { value: "IV-000000-TIDAKADA" } });
+    fireEvent.change(screen.getByLabelText("Alasan penutupan"), { target: { value: "Klinik tidak dapat melaksanakan." } });
+    fireEvent.click(screen.getByRole("button", { name: "Ajukan untuk persetujuan" }));
+    expect(await screen.findByText("Pengajuan belum terkirim")).toBeTruthy();
+    const isian = screen.getByLabelText("Nomor invoice");
+    expect(isian.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText("Nomor invoice tidak ditemukan")).toBeTruthy();
+    expect(screen.queryByText(/Periksa nomornya/)).toBeNull();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
   // trace: US-1925 AC6, AC8
   test("status pesanan berubah sejak diajukan: setuju dinonaktifkan", async () => {
     const api = klienUji({

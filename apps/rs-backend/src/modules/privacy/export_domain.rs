@@ -8,12 +8,14 @@
 //!   (bentuknya belum ditetapkan dokumen; PDF butuh dependensi baru, HTML butuh perluasan CHECK `mime_type`): belum
 //!   dibuat dan tidak ada di kontrak.
 //! - Isi: profil, identitas, dan anggota keluarga dari modul `profile`; pendaftaran klinik/lab dan pemesanan konsultasi
-//!   beserta pembayaran yang diterima dan refundnya dari modul `ordering` dan `payment`; isi kotak notifikasi di dalam
-//!   aplikasi dari modul `notification` (TD-1420, KEPUTUSAN-3440..3443). Kategori lain di US-1604 AC1 (isi chat,
-//!   catatan konsultasi, resep) belum ada di sistem sehingga tidak ada datanya. Data yang sudah ada di modul lain
-//!   tetapi belum disusun (tiket keluhan, riwayat persetujuan, berkas dokumen identitas, kepesertaan program
-//!   perusahaan, isi keluhan awal konsultasi, riwayat status pesanan, percobaan pembayaran yang tidak dibayar, hasil
-//!   lab) dan rekam jejak pemrosesan dari audit dinyatakan terang di `omitted_categories` ([`OMITTED_CATEGORIES`],
+//!   beserta riwayat statusnya (dengan keterangan yang dibuka, TD-2361) dari modul `ordering`, pembayaran yang
+//!   diterima, percobaan pembayaran yang tidak dibayar (TD-2361), dan refundnya dari modul `payment`; isi kotak
+//!   notifikasi di dalam aplikasi beserta jenis pesanan tujuannya (TD-2460) dari modul `notification` (TD-1420,
+//!   KEPUTUSAN-3440..3443). Kategori lain di US-1604 AC1 (isi chat, catatan konsultasi, resep) belum ada di sistem
+//!   sehingga tidak ada datanya. Data yang sudah ada di modul lain tetapi belum disusun (tiket keluhan, riwayat
+//!   persetujuan, berkas dokumen identitas, kepesertaan program perusahaan, isi keluhan awal konsultasi, dana yang
+//!   diterima tanpa mengonfirmasi pesanan, hasil lab) dan rekam jejak pemrosesan dari audit dinyatakan terang di
+//!   `omitted_categories` ([`OMITTED_CATEGORIES`],
 //!   usulan TD US-1604-A; KEPUTUSAN-1752, KEPUTUSAN-2502). Setiap kategori baru yang mulai tersimpan di sistem wajib
 //!   masuk salinan atau daftar ini.
 //! - Cakupan per subjek (TC-US-1604-2): salinan pemilik akun memuat pesanan semua penerima layanan akun itu (pemilik
@@ -62,14 +64,9 @@ pub(super) const OMITTED_CATEGORIES: &[(&str, &str, &str)] = &[
         "Isi keluhan awal yang Anda tulis saat memesan konsultasi tersimpan terenkripsi dan belum disertakan; salinan hanya menandai ada atau tidaknya keluhan awal.",
     ),
     (
-        "order_status_history",
+        "uncaptured_payment_receipts",
         "not_yet_included",
-        "Riwayat perubahan status pesanan beserta catatannya belum disertakan; salinan memuat status terakhir setiap pesanan.",
-    ),
-    (
-        "unpaid_payment_attempts",
-        "not_yet_included",
-        "Percobaan pembayaran yang tidak dibayar (metode yang dipilih dan batas bayarnya) belum disertakan; salinan memuat pembayaran yang diterima dan refund.",
+        "Dana yang diterima tetapi tidak mengonfirmasi pesanan (misalnya pembayaran ganda, nominal tidak sesuai, atau pembayaran terlambat) belum disertakan sebagai pembayaran; refund atas dana itu, bila ada, tercantum di refund pesanannya.",
     ),
     (
         "lab_results",
@@ -163,6 +160,29 @@ pub(super) struct PaymentRecord<'a> {
     pub(super) method_name: &'a str,
 }
 
+/// Satu percobaan pembayaran tanpa dana masuk (TD-2361).
+pub(super) struct UnpaidAttemptRecord<'a> {
+    pub(super) created_at: OffsetDateTime,
+    pub(super) method_code: &'a str,
+    pub(super) method_name: &'a str,
+    pub(super) amount_idr: i64,
+    pub(super) expires_at: OffsetDateTime,
+    pub(super) status: &'a str,
+    pub(super) status_updated_at: OffsetDateTime,
+}
+
+/// Satu baris riwayat status pesanan (TD-2361). `note` = isi keterangan yang sudah dibuka; tidak pernah ke log.
+pub(super) struct StatusEventRecord<'a> {
+    pub(super) version: i32,
+    pub(super) from_status: Option<&'a str>,
+    pub(super) to_status: &'a str,
+    pub(super) reason_code: Option<&'a str>,
+    pub(super) actor_type: &'a str,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) has_note: bool,
+    pub(super) note: Option<&'a str>,
+}
+
 /// Satu refund pesanan (status dari sudut pandang pasien).
 pub(super) struct RefundRecord {
     pub(super) status: &'static str,
@@ -210,6 +230,10 @@ pub(super) struct OrderRecord<'a> {
     pub(super) detail: OrderDetail<'a>,
     pub(super) payment: Option<PaymentRecord<'a>>,
     pub(super) refunds: Vec<RefundRecord>,
+    /// Percobaan pembayaran tanpa dana masuk, terbaru dulu (TD-2361).
+    pub(super) unpaid_payment_attempts: Vec<UnpaidAttemptRecord<'a>>,
+    /// Riwayat status, versi naik (TD-2361).
+    pub(super) status_history: Vec<StatusEventRecord<'a>>,
 }
 
 /// Satu notifikasi di kotak notifikasi akun.
@@ -219,6 +243,8 @@ pub(super) struct NotificationRecord<'a> {
     pub(super) template_code: &'a str,
     pub(super) target_type: Option<&'a str>,
     pub(super) target_id: Option<foundation::Uuid>,
+    /// Jenis pesanan tujuan bila tujuan pesanan pasien (TD-2460).
+    pub(super) order_kind: Option<&'a str>,
     pub(super) read_at: Option<OffsetDateTime>,
 }
 
@@ -287,6 +313,37 @@ fn order(o: &OrderRecord<'_>) -> Result<Value, DocumentError> {
             }))
         })
         .collect::<Result<Vec<_>, DocumentError>>()?;
+    let unpaid = o
+        .unpaid_payment_attempts
+        .iter()
+        .map(|a| {
+            Ok(json!({
+                "created_at": ts(a.created_at)?,
+                "method_code": a.method_code,
+                "method_name": a.method_name,
+                "amount_idr": a.amount_idr,
+                "expires_at": ts(a.expires_at)?,
+                "status": a.status,
+                "status_updated_at": ts(a.status_updated_at)?,
+            }))
+        })
+        .collect::<Result<Vec<_>, DocumentError>>()?;
+    let history = o
+        .status_history
+        .iter()
+        .map(|e| {
+            Ok(json!({
+                "version": e.version,
+                "from_status": e.from_status,
+                "to_status": e.to_status,
+                "reason_code": e.reason_code,
+                "actor_type": e.actor_type,
+                "changed_at": ts(e.created_at)?,
+                "has_note": e.has_note,
+                "note": e.note,
+            }))
+        })
+        .collect::<Result<Vec<_>, DocumentError>>()?;
     let mut v = json!({
         "order_id": o.order_id.hyphenated().to_string(),
         "order_number": o.order_number,
@@ -298,7 +355,9 @@ fn order(o: &OrderRecord<'_>) -> Result<Value, DocumentError> {
         "created_at": ts(o.created_at)?,
         "quoted_price_idr": o.quoted_price_idr,
         "payment": payment,
+        "unpaid_payment_attempts": unpaid,
         "refunds": refunds,
+        "status_history": history,
     });
     let obj = v.as_object_mut().ok_or(DocumentError)?;
     match &o.detail {
@@ -359,6 +418,7 @@ fn notification(n: &NotificationRecord<'_>) -> Result<Value, DocumentError> {
         "template_code": n.template_code,
         "target_type": n.target_type,
         "target_id": n.target_id.map(|id| id.hyphenated().to_string()),
+        "order_kind": n.order_kind,
         "read_at": opt_ts(n.read_at)?,
     }))
 }
@@ -537,17 +597,17 @@ mod tests {
                 "identity_document",
                 "corporate_program_participation",
                 "consultation_chief_complaint",
-                "order_status_history",
-                "unpaid_payment_attempts",
+                "uncaptured_payment_receipts",
                 "lab_results",
                 "processing_history"
             ]
         );
-        assert_eq!(v["omitted_categories"][8]["reason"], "not_yet_available");
-        assert_eq!(v["omitted_categories"][7]["reason"], "not_yet_included");
+        assert_eq!(v["omitted_categories"][7]["reason"], "not_yet_available");
+        assert_eq!(v["omitted_categories"][6]["reason"], "not_yet_included");
+        assert_eq!(v["omitted_categories"][5]["reason"], "not_yet_included");
         assert_eq!(v["omitted_categories"][0]["reason"], "not_yet_included");
         assert!(
-            v["omitted_categories"][7]["note"]
+            v["omitted_categories"][6]["note"]
                 .as_str()
                 .unwrap()
                 .contains("menunggu keputusan")
@@ -609,6 +669,37 @@ mod tests {
                         created_at: at,
                         updated_at: at,
                     }],
+                    unpaid_payment_attempts: vec![UnpaidAttemptRecord {
+                        created_at: datetime!(2027-03-01 01:00 UTC),
+                        method_code: "VA_SINTETIS",
+                        method_name: "VA Sintetis",
+                        amount_idr: 112_500,
+                        expires_at: datetime!(2027-03-01 01:30 UTC),
+                        status: "cancelled",
+                        status_updated_at: datetime!(2027-03-01 01:10 UTC),
+                    }],
+                    status_history: vec![
+                        StatusEventRecord {
+                            version: 1,
+                            from_status: None,
+                            to_status: "awaiting_payment",
+                            reason_code: None,
+                            actor_type: "patient",
+                            created_at: at,
+                            has_note: false,
+                            note: None,
+                        },
+                        StatusEventRecord {
+                            version: 2,
+                            from_status: Some("awaiting_payment"),
+                            to_status: "cancelled_by_patient",
+                            reason_code: Some("patient_request"),
+                            actor_type: "patient",
+                            created_at: at,
+                            has_note: true,
+                            note: Some("Keterangan sintetis"),
+                        },
+                    ],
                 },
                 OrderRecord {
                     order_id: consult,
@@ -631,6 +722,8 @@ mod tests {
                     })),
                     payment: None,
                     refunds: vec![],
+                    unpaid_payment_attempts: vec![],
+                    status_history: vec![],
                 },
                 OrderRecord {
                     order_id: bare,
@@ -645,6 +738,8 @@ mod tests {
                     detail: OrderDetail::Registration(None),
                     payment: None,
                     refunds: vec![],
+                    unpaid_payment_attempts: vec![],
+                    status_history: vec![],
                 },
             ],
             notifications: vec![NotificationRecord {
@@ -653,6 +748,7 @@ mod tests {
                 template_code: "identity_approved",
                 target_type: Some("identity_verification_request"),
                 target_id: Some(target),
+                order_kind: None,
                 read_at: None,
             }],
         };
@@ -666,6 +762,21 @@ mod tests {
         assert_eq!(regs[0]["payment"]["method_code"], "QRIS");
         assert_eq!(regs[0]["payment"]["method_name"], "QRIS Sintetis");
         assert_eq!(regs[0]["refunds"][0]["status"], "succeeded");
+        // TD-2361: percobaan tak dibayar dan riwayat status beserta keterangannya.
+        let attempt = &regs[0]["unpaid_payment_attempts"][0];
+        assert_eq!(attempt["method_name"], "VA Sintetis");
+        assert_eq!(attempt["expires_at"], "2027-03-01T01:30:00Z");
+        assert_eq!(attempt["status"], "cancelled");
+        let history = regs[0]["status_history"].as_array().unwrap();
+        assert_eq!(history.len(), 2);
+        assert!(history[0]["from_status"].is_null());
+        assert_eq!(history[0]["has_note"], false);
+        assert!(history[0]["note"].is_null());
+        assert_eq!(history[1]["to_status"], "cancelled_by_patient");
+        assert_eq!(history[1]["reason_code"], "patient_request");
+        assert_eq!(history[1]["note"], "Keterangan sintetis");
+        assert_eq!(regs[1]["unpaid_payment_attempts"], json!([]));
+        assert_eq!(regs[1]["status_history"], json!([]));
         // Detail yang tidak ditemukan: pesanan tetap disalin dengan nilai kosong.
         assert_eq!(regs[1]["status"], "expired");
         assert!(regs[1]["service_name"].is_null());
@@ -681,6 +792,7 @@ mod tests {
             target.to_string()
         );
         assert!(v["in_app_notifications"][0]["read_at"].is_null());
+        assert!(v["in_app_notifications"][0]["order_kind"].is_null());
         // Minimisasi: tanpa kode check-in, referensi penyedia, atau harga rekanan/margin.
         let text = v.to_string();
         for forbidden in [

@@ -20,8 +20,9 @@
   .bo-tabel.rs-tabel-ringkas .rs-ringkas-ponsel { font-weight: 400; }
   .bo-tabel.rs-tabel-ringkas .rs-ringkas-ponsel .bo-angka { white-space: normal; }
   .bo-tabel.rs-tabel-ringkas thead th { white-space: normal; }
-  /* Lencana berlabel panjang (mis. "Perjanjian korporat tidak berlaku") membungkus daripada melebarkan kolom. */
-  .bo-tabel.rs-tabel-ringkas .rs-badge { white-space: normal; text-align: left; border-radius: 12px; }
+  /* Lencana berlabel panjang (mis. "Perjanjian korporat tidak berlaku") membungkus daripada melebarkan kolom; lencana
+     pendek `.rs-badge--utuh` (@rs/ui, TD-2500) tetap satu baris. */
+  .bo-tabel.rs-tabel-ringkas .rs-badge:not(.rs-badge--utuh) { white-space: normal; text-align: left; border-radius: 12px; }
   .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr { padding: 12px 14px; border-top-color: var(--c-bo4h-garis); }
   .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr > :is(th, td) { padding: 0; }
   .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr > .rs-sel-aksi { text-align: left; }

@@ -221,7 +221,8 @@ pub(super) async fn mark_all_read(
 const EXPORT_BATCH: i64 = 1000;
 
 /// Satu notifikasi di salinan data pribadi (US-1604 AC1, TD-1420): sama dengan isi daftar kotak notifikasi (kode
-/// kejadian dan templat, tujuan ketuk, waktu dibuat, waktu dibaca), tanpa ID baris notifikasi.
+/// kejadian dan templat, tujuan ketuk beserta jenis pesanan tujuan, waktu dibuat, waktu dibaca), tanpa ID baris
+/// notifikasi.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InboxExportEntry {
     /// Waktu notifikasi dibuat.
@@ -234,6 +235,9 @@ pub struct InboxExportEntry {
     pub target_type: Option<String>,
     /// ID tujuan saat diketuk.
     pub target_id: Option<Uuid>,
+    /// Jenis pesanan tujuan bila tujuan `patient_order` dan pesanan milik akun ini (TD-2460, sama dengan daftar kotak
+    /// notifikasi TD-2282); selain itu `None`.
+    pub order_kind: Option<String>,
     /// Waktu dibaca; `None` bila belum dibaca.
     pub read_at: Option<OffsetDateTime>,
 }
@@ -244,7 +248,8 @@ pub struct InboxExportEntry {
 pub struct InboxExportError;
 
 /// US-1604 AC1 (TD-1420): seluruh isi kotak notifikasi akun `account_id`, terbaru dulu, dibaca per putaran
-/// [`EXPORT_BATCH`] baris sampai habis (tidak dipotong). Penerima = akun pemohon salinan yang sudah dipastikan
+/// [`EXPORT_BATCH`] baris sampai habis (tidak dipotong), dengan jenis pesanan tujuan per putaran (TD-2460: satu query
+/// per putaran, hanya pesanan milik akun ini). Penerima = akun pemohon salinan yang sudah dipastikan
 /// pemanggil (modul `privacy`); notifikasi akun lain tidak pernah ikut (query dibatasi `recipient_account_id`). Hanya
 /// membaca, tanpa audit.
 pub async fn inbox_for_data_export(
@@ -259,13 +264,18 @@ pub async fn inbox_for_data_export(
             .map_err(|_| InboxExportError)?;
         let full = i64::try_from(rows.len()).map_err(|_| InboxExportError)? == EXPORT_BATCH;
         after = rows.last().map(|r| r.id);
-        out.extend(rows.into_iter().map(|r| InboxExportEntry {
-            created_at: r.created_at,
-            event_type: r.event_type,
-            template_code: r.template_code,
-            target_type: r.target_type,
-            target_id: r.target_id,
-            read_at: r.read_at,
+        let mut items: Vec<InboxItem> = rows.into_iter().map(InboxItem::from).collect();
+        attach_order_kinds(pool, account_id, &mut items)
+            .await
+            .map_err(|_| InboxExportError)?;
+        out.extend(items.into_iter().map(|i| InboxExportEntry {
+            created_at: i.created_at,
+            event_type: i.event_type,
+            template_code: i.template_code,
+            target_type: i.target_type,
+            target_id: i.target_id,
+            order_kind: i.order_kind,
+            read_at: i.read_at,
         }));
         if !full {
             return Ok(out);

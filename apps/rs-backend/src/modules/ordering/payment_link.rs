@@ -535,6 +535,7 @@ pub(super) async fn system_transition<R: TransitionRules<OrderStatus> + Sync>(
     correlation_id: CorrelationId,
     action: &'static str,
     context: &AuditContext,
+    now: OffsetDateTime,
 ) -> Result<(AuditEvent, prepo::LockedRow), SystemTransitionError> {
     let locked = prepo::lock_for_payment(&mut *conn, order_id)
         .await
@@ -551,6 +552,7 @@ pub(super) async fn system_transition<R: TransitionRules<OrderStatus> + Sync>(
         actor_partner_id: None,
         reason_code,
         correlation_id,
+        at: now,
     };
     let step = status_flow::transition(&mut store, rules, to)
         .await
@@ -626,6 +628,7 @@ pub async fn confirm_paid_in_tx(
         correlation_id,
         "patient_order_paid",
         context,
+        now,
     )
     .await?;
     let msg = OutboundMessage {
@@ -666,13 +669,15 @@ pub async fn confirm_paid_in_tx(
 /// [`expire_elapsed_hold_in_tx`]: setiap jalan "Menunggu pembayaran" → "Kedaluwarsa" tidak meninggalkan penahanan
 /// (KEPUTUSAN-2320). Pesanan yang tidak lagi "Menunggu pembayaran" = [`SystemTransitionError::NotAllowed`] tanpa efek.
 /// Penahanan yang sudah tidak ada dicatat di log galat tanpa membatalkan transaksi: transaksi pemanggil mencatat dana
-/// yang masuk (antrean Keuangan RF-14), yang tidak boleh hilang karena data penahanan.
+/// yang masuk (antrean Keuangan RF-14), yang tidak boleh hilang karena data penahanan. `now` = jam aplikasi pemanggil,
+/// waktu event status (TD-2520).
 pub async fn expire_unpaid_in_tx(
     conn: &mut PgConnection,
     order_id: Uuid,
     reason_code: &'static str,
     correlation_id: CorrelationId,
     context: &AuditContext,
+    now: OffsetDateTime,
 ) -> Result<AuditEvent, SystemTransitionError> {
     let (event, _) = system_transition(
         &mut *conn,
@@ -683,6 +688,7 @@ pub async fn expire_unpaid_in_tx(
         correlation_id,
         "patient_order_expired",
         context,
+        now,
     )
     .await?;
     let released = prepo::delete_hold(&mut *conn, order_id)
@@ -750,6 +756,7 @@ pub async fn expire_elapsed_hold_in_tx(
             "pb_07_elapsed",
             correlation_id,
             context,
+            now,
         )
         .await
         .map(|(event, partner_id)| Some(ElapsedHoldExpiry { event, partner_id }));
@@ -763,6 +770,7 @@ pub async fn expire_elapsed_hold_in_tx(
         correlation_id,
         "patient_order_expired",
         context,
+        now,
     )
     .await?;
     let released = prepo::delete_hold(&mut *conn, order_id)

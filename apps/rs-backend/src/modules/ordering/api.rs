@@ -17,7 +17,8 @@ pub use super::consultation_retention::{
     sweep_consultation_unpaid_anchors, warn_if_cursor_stalled,
 };
 pub use super::data_export::{
-    ExportedConsultation, ExportedOrder, ExportedRegistration, orders_for_data_export,
+    ExportedConsultation, ExportedOrder, ExportedRegistration, ExportedStatusEvent,
+    orders_for_data_export,
 };
 pub use super::error::OrderingError;
 pub use super::finance_report::{

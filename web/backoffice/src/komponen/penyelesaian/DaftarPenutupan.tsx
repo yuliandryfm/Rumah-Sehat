@@ -68,8 +68,9 @@ export function DaftarPenutupan({ csrfToken, klien, onTerkirim }: DaftarPenutupa
     setSibuk(false);
     if (!h.ok) {
       const dariServer: Partial<Record<Isian, string>> = {};
+      // Invoice yang tidak ada dijawab API 422 per isian (`invoice_number`, kode `not_found`, TD-2505), bukan 404;
+      // pesannya dari server tampil di bawah isian Nomor invoice.
       for (const e of h.isian) if (e.field in { invoice_number: 1, reason: 1, manual_settlement_note_id: 1 }) dariServer[e.field as Isian] ??= e.message;
-      if (h.status === 404) dariServer.invoice_number = "Invoice tidak ditemukan. Periksa nomornya.";
       setGalatIsian(dariServer);
       setGalat(h);
       return;

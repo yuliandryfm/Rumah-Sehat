@@ -150,6 +150,28 @@ describe("DaftarKonten", () => {
     await waitFor(() => { expect(daftar).toHaveBeenLastCalledWith({ status: "deleted", channel: "site" }); });
   });
 
+  // trace: TD-2506 (filter terlipat di ponsel; CSS media query dibuktikan E2E DN-8)
+  test("ponsel: tombol Filter melipat keempat filter dan meringkas filter yang aktif", async () => {
+    const daftar = vi.fn(() => ok({ items: [], hasMore: false, nextCursor: null }));
+    render(<DaftarKonten csrfToken="c" klien={klienUji({ daftar })} />);
+    await screen.findByText("Tidak ada konten");
+    const tombol = screen.getByRole("button", { name: /^Filter/ });
+    const grup = screen.getByRole("group", { name: "Saring konten" });
+    expect(tombol.getAttribute("aria-expanded")).toBe("false");
+    expect(tombol.getAttribute("aria-controls")).toBe(grup.id);
+    expect(grup.hasAttribute("data-terbuka")).toBe(false);
+    expect(tombol.textContent).toContain("Semua konten");
+    fireEvent.click(tombol);
+    expect(tombol.getAttribute("aria-expanded")).toBe("true");
+    expect(grup.hasAttribute("data-terbuka")).toBe(true);
+    fireEvent.change(within(grup).getByLabelText("Kanal"), { target: { value: "site" } });
+    fireEvent.change(within(grup).getByLabelText("Status"), { target: { value: "deleted" } });
+    expect(tombol.textContent).toContain("Kanal: Situs · Status: Terhapus");
+    fireEvent.click(tombol);
+    expect(tombol.getAttribute("aria-expanded")).toBe("false");
+    expect(tombol.textContent).toContain("Status: Terhapus");
+  });
+
   test("hapus: alasan wajib (kosong ditolak tanpa memanggil API), lalu terkirim dengan alasan", async () => {
     const hapus = vi.fn(() => ok({ content_id: ID }));
     render(

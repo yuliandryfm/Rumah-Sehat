@@ -51,3 +51,42 @@ pub(super) async fn orders_of_patient(
     .await
     .map_err(map_db)
 }
+
+/// Satu baris riwayat status pesanan untuk salinan (US-1604 AC1, TD-2361): transisi, kode alasan, jenis pelaku, waktu,
+/// dan keterangan terenkripsi (dibuka di modul ini, tidak pernah ke log).
+pub(super) struct ExportStatusEventRow {
+    pub(super) id: Uuid,
+    pub(super) patient_order_id: Uuid,
+    pub(super) version: i32,
+    pub(super) from_status: Option<String>,
+    pub(super) to_status: String,
+    pub(super) reason_code: Option<String>,
+    pub(super) note_enc: Option<Vec<u8>>,
+    pub(super) note_data_key_id: Option<Uuid>,
+    pub(super) actor_type: String,
+    pub(super) created_at: OffsetDateTime,
+}
+
+/// Riwayat status pesanan `order_ids` milik pasien `patient_id` (gabung `patient_order.patient_id`: ID pesanan pasien
+/// lain tidak pernah menghasilkan baris, KU-03), urut pesanan lalu versi. Tanpa batas baris: salinan memuat seluruh
+/// riwayat.
+pub(super) async fn status_events_of_orders(
+    pool: &PgPool,
+    patient_id: Uuid,
+    order_ids: &[Uuid],
+) -> Result<Vec<ExportStatusEventRow>, RepoError> {
+    sqlx::query_as!(
+        ExportStatusEventRow,
+        "SELECT e.id, e.patient_order_id, e.version, e.from_status, e.to_status, e.reason_code, e.note_enc, \
+                e.note_data_key_id, e.actor_type, e.created_at \
+           FROM app.order_status_event e \
+           JOIN app.patient_order o ON o.id = e.patient_order_id AND o.order_kind = e.order_kind \
+          WHERE o.patient_id = $1 AND e.patient_order_id = ANY($2::uuid[]) \
+          ORDER BY e.patient_order_id, e.version",
+        patient_id,
+        order_ids,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}

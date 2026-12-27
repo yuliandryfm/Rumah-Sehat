@@ -229,6 +229,10 @@ async fn decide_order(
 /// Pesanan konsultasi calon pengingat (TD-743(a)): jadwal sesi dalam `(now, horizon]` dibaca per halaman lewat
 /// `consultation::api` (tabel milik modul konsultasi), lalu disaring `ordering` dengan aturan yang sama dengan
 /// pendaftaran klinik/lab. Paling banyak `batch` pesanan, jadwal terdekat dulu.
+///
+/// Setiap putaran mencatat satu log info (TD-2521): jumlah halaman sesi yang dibaca, jumlah calon, dan durasi
+/// pencarian dalam milidetik, tanpa data pribadi atau ID, supaya volume sapuan dapat dipantau. Durasi diukur dengan jam
+/// monoton proses, bukan `Clock` (bukan waktu bisnis).
 async fn consultation_candidates(
     pool: &PgPool,
     now: OffsetDateTime,
@@ -237,9 +241,12 @@ async fn consultation_candidates(
     leads: &[i64],
     batch: i64,
 ) -> Result<Vec<Uuid>, OrderingError> {
+    let started = tokio::time::Instant::now();
+    let mut pages: u32 = 0;
     let mut found = Vec::new();
     let mut after = (now, Uuid::nil());
     loop {
+        pages = pages.saturating_add(1);
         let page = {
             let mut conn = pool
                 .acquire()
@@ -273,7 +280,18 @@ async fn consultation_candidates(
             break;
         }
     }
+    log_consultation_scan(pages, found.len(), started.elapsed());
     Ok(found)
+}
+
+/// Log info satu putaran pencarian calon pengingat konsultasi (TD-2521): hanya angka, tanpa ID atau data pribadi.
+fn log_consultation_scan(pages: u32, candidates: usize, elapsed: Duration) {
+    tracing::info!(
+        pages,
+        candidates,
+        duration_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+        "consultation_reminder_scan"
+    );
 }
 
 /// Satu putaran pengingat jadwal (US-1002) pada jam `clock`, paling banyak `batch` pesanan per jenis jadwal
@@ -355,5 +373,36 @@ mod tests {
         for kind in ["clinic_registration", "lab_registration"] {
             assert_eq!(reminder_event(kind), NotificationEvent::AppointmentReminder);
         }
+    }
+
+    // trace: TD-2521 (satu log info per putaran: halaman, calon, durasi; tanpa ID atau data pribadi)
+    #[test]
+    fn consultation_scan_logs_pages_candidates_and_duration_only() {
+        use observability::LogLevel;
+        use observability::log::{Component, JsonLogLayer, LogSink, MemorySink};
+        let app = MemorySink::default();
+        let sec = MemorySink::default();
+        let layer = JsonLogLayer::new(
+            Component::Worker,
+            LogLevel::Info,
+            Arc::new(FixedClock::new(
+                time::macros::datetime!(2027-03-02 15:00 UTC),
+            )),
+        )
+        .with_sinks(
+            Arc::new(app.clone()) as Arc<dyn LogSink>,
+            Arc::new(sec.clone()) as Arc<dyn LogSink>,
+        );
+        observability::log::with_default_for_test(layer, || {
+            log_consultation_scan(3, 7, Duration::from_millis(1_234));
+        });
+        let text = app.text();
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert!(text.contains("consultation_reminder_scan"), "{text}");
+        assert!(text.contains("\"level\":\"info\""), "{text}");
+        for field in ["\"pages\":3", "\"candidates\":7", "\"duration_ms\":1234"] {
+            assert!(text.contains(field), "{field} tidak ada: {text}");
+        }
+        assert!(sec.text().trim().is_empty(), "{}", sec.text());
     }
 }

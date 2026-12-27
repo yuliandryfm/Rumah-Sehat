@@ -266,6 +266,10 @@ pub(super) async fn insert_hold(conn: &mut PgConnection, h: &NewHold<'_>) -> Res
 /// Jalur tulis status satu pesanan (ADR-008 butir 2). Pelaku pasien (`actor_account_id` terisi), sistem rekanan
 /// (`actor_partner_id` terisi, US-404/US-1404), atau sistem (keduanya `None`, mis. konfirmasi setelah pembayaran US-802
 /// AC2 dan kedaluwarsa nominal berbeda AC3).
+///
+/// `at` = jam aplikasi pemanggil (`Clock`, KEPUTUSAN-131) yang ditulis ke `order_status_event.created_at` (TD-2520): aturan
+/// yang membandingkan waktu event dengan jam aplikasi (mis. batas inklusif pengingat US-1002 AC2,
+/// `domain::plan_reminders`) tidak bergeser oleh selisih jam DB dan aplikasi. `DEFAULT now()` di kolom hanya cadangan.
 pub(super) struct OrderStatusStore<'c> {
     pub(super) conn: &'c mut PgConnection,
     pub(super) order_id: Uuid,
@@ -275,6 +279,7 @@ pub(super) struct OrderStatusStore<'c> {
     pub(super) actor_partner_id: Option<Uuid>,
     pub(super) reason_code: Option<&'static str>,
     pub(super) correlation_id: CorrelationId,
+    pub(super) at: OffsetDateTime,
 }
 
 impl StatusStore<OrderStatus> for OrderStatusStore<'_> {
@@ -301,11 +306,11 @@ impl StatusStore<OrderStatus> for OrderStatusStore<'_> {
         let n = sqlx::query!(
             "INSERT INTO app.order_status_event \
                  (id, patient_order_id, order_kind, version, from_status, to_status, reason_code, actor_type, \
-                  actor_account_id, actor_partner_id, correlation_id) \
+                  actor_account_id, actor_partner_id, correlation_id, created_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, \
                      CASE WHEN $8::uuid IS NOT NULL THEN 'patient' \
                           WHEN $9::uuid IS NOT NULL THEN 'partner_system' ELSE 'system' END, \
-                     $8, $9, $10) \
+                     $8, $9, $10, $11) \
              ON CONFLICT ON CONSTRAINT uq_order_status_event_patient_order_id_version DO NOTHING",
             self.event_id,
             self.order_id,
@@ -317,6 +322,7 @@ impl StatusStore<OrderStatus> for OrderStatusStore<'_> {
             self.actor_account_id,
             self.actor_partner_id,
             self.correlation_id.as_uuid(),
+            self.at,
         )
         .execute(&mut *self.conn)
         .await

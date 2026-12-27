@@ -45,7 +45,7 @@
 
   /* Temuan rekonsiliasi: kolom Tingkat sempit, lencana membungkus bila perlu. */
   .bo-tabel-temuan .rs-sel-tingkat { width: 1%; }
-  .bo-tabel-temuan .rs-sel-tingkat .rs-badge { white-space: normal; }
+  .bo-tabel-temuan .rs-sel-tingkat .rs-badge:not(.rs-badge--utuh) { white-space: normal; }
 
   /* TD-1760: daftar istilah-nilai (`.bo-dl`) di panel sempit: label di atas nilai satu kolom penuh, sehingga lencana dan
      nilai panjang (mis. "Lunas, menunggu jadwal") tidak terbelah di kolom nilai yang menyempit. Pola yang sama dengan

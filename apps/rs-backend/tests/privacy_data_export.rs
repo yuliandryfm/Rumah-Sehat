@@ -11,7 +11,10 @@
 //! tetap satu (TC-US-1604-3); salinan anggota keluarga hanya data anggota itu; masa unduh 7 hari inklusif (hari ke-7
 //! berlaku, sesudahnya tidak); belum Selesai dan jenis lain tidak tersedia; permintaan milik pasien lain 404 dan
 //! tercatat E-05 hasil gagal; badan bukan JSON 415; pesanan pendaftaran/konsultasi beserta pembayaran dan kotak
-//! notifikasi hanya milik akun pemohon (salinan anggota keluarga hanya pesanan anggota itu, tanpa notifikasi; TD-1420).
+//! notifikasi hanya milik akun pemohon (salinan anggota keluarga hanya pesanan anggota itu, tanpa notifikasi; TD-1420);
+//! riwayat status pesanan beserta keterangan yang dibuka, percobaan pembayaran tak dibayar, dan jenis pesanan tujuan
+//! notifikasi hanya milik pasien pemohon, keterangan tidak pernah ke log, wadah dimusnahkan = keterangan kosong,
+//! amplop dipindah = galat tanpa paket (TD-2361, TD-2460).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -32,7 +35,8 @@ use files::SeaweedFs;
 use foundation::{Clock, FixedClock, SystemClock, Uuid, new_id};
 use identity_support::{Patient, new_family_member, new_patient};
 use object_storage::GetOutcome;
-use observability::EnvSource;
+use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
+use observability::{EnvSource, LogLevel};
 use rs_backend::access_audit::AuditDenialRecorder;
 use rs_backend::app::{AppServices, AppState, build_router};
 use rs_backend::modules::notification::api::{NotificationEvent, notify_patient};
@@ -1044,4 +1048,577 @@ async fn copy_lists_own_orders_payments_and_notifications_but_never_another_acco
         .collect();
     assert_eq!(targets, vec![foreign_n.to_string()]);
     assert!(!doc.to_string().contains(&lab_no));
+}
+
+// ------------------------------------------- riwayat status, percobaan tak dibayar, jenis pesanan notifikasi (TD-2361/2460)
+
+/// Keyring uji dengan KEK uji yang sama dengan keyring fixture (DEK terbungkus dapat dibuka keduanya).
+fn test_keyring() -> crypto::Keyring<identity_support::TestKek> {
+    crypto::Keyring::new(
+        identity_support::TestKek,
+        crypto::KeyringConfig {
+            system: crypto::System::RuangSehat,
+            cache_ttl: time::Duration::minutes(5),
+            cache_capacity: 64,
+        },
+        Arc::new(SystemClock) as Arc<dyn Clock>,
+    )
+    .unwrap()
+}
+
+/// Cara keterangan riwayat status disegel.
+#[derive(Clone, Copy)]
+enum Seal {
+    /// AAD = baris event sendiri (benar).
+    Own,
+    /// AAD = baris lain (amplop dipindah/dirusak).
+    OtherRow,
+    /// AAD benar, tetapi baris `data_key`-nya sudah dimusnahkan (crypto-shredding: `wrapped_dek` kosong).
+    Shredded,
+}
+
+/// Riwayat status versi 2 pesanan `order` (`from` → `to`, pelaku pasien `actor` atau sistem) dengan keterangan opsional
+/// yang disegel DEK baru wadah `status_note` pesanan itu; proyeksi ikut maju. Baris `data_key` yang dimusnahkan
+/// disisipkan lewat role pemilik skema dalam keadaan sudah dimusnahkan (keadaan akhir pekerja privasi; trigger satu arah
+/// hanya menjaga UPDATE).
+async fn advance(
+    app: &PgPool,
+    owner: &PgPool,
+    order: Uuid,
+    kind: &str,
+    (from, to): (&str, &str),
+    actor: Option<Uuid>,
+    note: Option<(&str, Seal)>,
+) {
+    let event = new_id();
+    let mut sealed: Option<(Vec<u8>, Uuid)> = None;
+    if let Some((text, seal)) = note {
+        let (row, dek) = test_keyring()
+            .create_data_key(crypto::Container::new(
+                crypto::ContainerType::StatusNote,
+                order,
+            ))
+            .await
+            .unwrap();
+        let aad_row = match seal {
+            Seal::Own | Seal::Shredded => event,
+            Seal::OtherRow => new_id(),
+        };
+        let enc = dek
+            .seal(
+                crypto::EncryptionContext::ORDER_STATUS_EVENT_NOTE,
+                aad_row,
+                text.as_bytes(),
+            )
+            .unwrap();
+        if matches!(seal, Seal::Shredded) {
+            sqlx::query(
+                "INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref, shredded_at, \
+                                           shred_reason) \
+                 VALUES ($1, 'status_note', $2, NULL, $3, now(), 'erasure_request')",
+            )
+            .bind(row.id)
+            .bind(order)
+            .bind(&row.kek_ref)
+            .execute(owner)
+            .await
+            .unwrap();
+        } else {
+            let mut conn = app.acquire().await.unwrap();
+            crypto::insert_data_key(&mut conn, &row).await.unwrap();
+        }
+        sealed = Some((enc, row.id));
+    }
+    sqlx::query(
+        "INSERT INTO app.order_status_event (id, patient_order_id, order_kind, version, from_status, to_status, \
+                                             reason_code, note_enc, note_data_key_id, actor_type, actor_account_id, \
+                                             correlation_id) \
+         VALUES ($1, $2, $3, 2, $4, $5, $6, $7, $8, $9, $10, $11)",
+    )
+    .bind(event)
+    .bind(order)
+    .bind(kind)
+    .bind(from)
+    .bind(to)
+    .bind(actor.is_none().then_some("pb_07_elapsed"))
+    .bind(sealed.as_ref().map(|(enc, _)| enc.clone()))
+    .bind(sealed.as_ref().map(|(_, key)| *key))
+    .bind(if actor.is_some() { "patient" } else { "system" })
+    .bind(actor)
+    .bind(new_id())
+    .execute(app)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE app.order_state SET status = $2, version = 2 WHERE patient_order_id = $1")
+        .bind(order)
+        .bind(to)
+        .execute(app)
+        .await
+        .unwrap();
+}
+
+/// Percobaan pembayaran tanpa dana masuk untuk pesanan `order` (harga terkunci dan tarif metode baru; riwayat `pending`
+/// lalu `status` bila bukan `pending`); mengembalikan kode metode (nama tampilannya [`method_name`]).
+async fn unpaid_attempt(
+    owner: &PgPool,
+    account_id: Uuid,
+    order: Uuid,
+    (price, rule): (Uuid, Uuid),
+    total: i64,
+    status: &str,
+) -> String {
+    let (fee, lock, attempt) = (new_id(), new_id(), new_id());
+    let code = format!("VA{}", random_code(6));
+    let mut offset = [0u8; 2];
+    crypto::fill_random(&mut offset).unwrap();
+    sqlx::query(
+        "INSERT INTO app.payment_method_fee (id, segment, method_code, display_name, fee_type, charged_to, \
+             effective_from) \
+         VALUES ($1, 'patient', $2, $4, 'none', 'patient', \
+                 TIMESTAMPTZ '2999-01-01 00:00:00+00' + make_interval(secs => $3))",
+    )
+    .bind(fee)
+    .bind(&code)
+    .bind(f64::from(u16::from_le_bytes(offset)))
+    .bind(method_name(&code))
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.order_price_lock (id, created_by, patient_order_id, partner_service_price_id, \
+             margin_rule_id, margin_type, margin_percent_bp, service_partner_total_idr, service_margin_total_idr, \
+             service_price_total_idr, shipping_fee_idr, payment_method_fee_id, payment_method_code, \
+             transaction_fee_idr, expected_mdr_idr, expected_partner_share_idr, total_idr) \
+         VALUES ($1, $2, $3, $4, $5, 'percent', 1000, $6 - 10000, 10000, $6, 0, $7, $8, 0, NULL, $6 - 10000, $6)",
+    )
+    .bind(lock)
+    .bind(account_id)
+    .bind(order)
+    .bind(price)
+    .bind(rule)
+    .bind(total)
+    .bind(fee)
+    .bind(&code)
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.payment_attempt (id, created_by, patient_order_id, order_price_lock_id, idempotency_key, \
+             gateway_provider, gateway_order_ref, payment_method_code, amount_idr, due_minutes, expires_at) \
+         VALUES ($1, $2, $3, $4, $5, 'doku_simulation', \
+                 'PP-' || to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYMMDD') || '-' || $6, $7, $8, 60, \
+                 now() + interval '1 hour')",
+    )
+    .bind(attempt)
+    .bind(account_id)
+    .bind(order)
+    .bind(lock)
+    .bind(new_id())
+    .bind(random_code(6))
+    .bind(&code)
+    .bind(total)
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.payment_attempt_status_event (id, payment_attempt_id, version, from_status, to_status, \
+             actor_type, actor_account_id, correlation_id) VALUES ($1, $2, 1, NULL, 'pending', 'patient', $3, $4)",
+    )
+    .bind(new_id())
+    .bind(attempt)
+    .bind(account_id)
+    .bind(new_id())
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.payment_attempt_state (payment_attempt_id, status, version, patient_order_id) \
+         VALUES ($1, 'pending', 1, $2)",
+    )
+    .bind(attempt)
+    .bind(order)
+    .execute(owner)
+    .await
+    .unwrap();
+    if status != "pending" {
+        sqlx::query(
+            "INSERT INTO app.payment_attempt_status_event (id, payment_attempt_id, version, from_status, to_status, \
+                 actor_type, correlation_id) VALUES ($1, $2, 2, 'pending', $3, 'system', $4)",
+        )
+        .bind(new_id())
+        .bind(attempt)
+        .bind(status)
+        .bind(new_id())
+        .execute(owner)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE app.payment_attempt_state SET status = $2, version = 2 WHERE payment_attempt_id = $1",
+        )
+        .bind(attempt)
+        .bind(status)
+        .execute(owner)
+        .await
+        .unwrap();
+    }
+    code
+}
+
+/// Notifikasi kejadian `event` bertujuan `subject` untuk akun `account_id`.
+async fn notify_event(
+    pool: &PgPool,
+    event: NotificationEvent,
+    account_id: Uuid,
+    subject: Uuid,
+    at: OffsetDateTime,
+) {
+    let mut tx = pool.begin().await.unwrap();
+    notify_patient(&mut tx, event, account_id, subject, &FixedClock::new(at))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// Penangkap application log dan security log thread ini (runtime test satu thread: server uji ikut tertangkap).
+fn capture_logs() -> (MemorySink, MemorySink, tracing::subscriber::DefaultGuard) {
+    let (app, sec) = (MemorySink::default(), MemorySink::default());
+    let layer = JsonLogLayer::new(Component::Api, LogLevel::Info, Arc::new(SystemClock))
+        .with_sinks(
+            Arc::new(app.clone()) as Arc<dyn LogSink>,
+            Arc::new(sec.clone()) as Arc<dyn LogSink>,
+        );
+    (app, sec, set_default_for_test(layer))
+}
+
+fn order_of<'a>(doc: &'a Value, category: &str, number: &str) -> &'a Value {
+    doc[category]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["order_number"] == number)
+        .unwrap_or_else(|| panic!("{number} tidak ada di {category}: {doc}"))
+}
+
+// trace: TD-2361 (riwayat status pesanan beserta keterangannya yang dibuka hanya untuk salinan pasien pemesan, dan
+// percobaan pembayaran tanpa dana masuk, masuk salinan US-1604 AC1); TD-2460 (jenis pesanan tujuan notifikasi di
+// salinan); KU-03 (riwayat, keterangan, percobaan, dan jenis pesanan pasien lain tidak pernah ikut); keterangan tidak
+// pernah ke log; wadah yang dimusnahkan = keterangan kosong dengan penanda `has_note`
+#[tokio::test(flavor = "current_thread")]
+async fn copy_carries_status_history_notes_unpaid_attempts_and_order_kinds_of_own_orders_only() {
+    let f = Fixture::new().await;
+    let owner = owner_pool().await;
+    let p = new_patient(&f.pool).await;
+    let other = new_patient(&f.pool).await;
+    let (partner, price, rule) = order_partner(&f.pool, &owner).await;
+    const NOTE: &str = "Keterangan sintetis pembatalan pasien";
+    const SHREDDED_NOTE: &str = "Keterangan sintetis yang dimusnahkan";
+    const FOREIGN_NOTE: &str = "Keterangan sintetis pasien lain";
+
+    // Pasien: klinik dibatalkan pasien dengan keterangan, setelah dua percobaan tak dibayar (dibatalkan, lalu
+    // kedaluwarsa); lab dibayar (percobaan yang dibayar bukan "tidak dibayar"); konsultasi kedaluwarsa oleh sistem
+    // dengan keterangan yang wadahnya kemudian dimusnahkan.
+    let (clinic, clinic_no) = open_order(
+        &f.pool,
+        p.account_id,
+        p.owner_care_recipient_id,
+        partner,
+        "clinic_registration",
+    )
+    .await;
+    let cancelled_method = unpaid_attempt(
+        &owner,
+        p.account_id,
+        clinic,
+        (price, rule),
+        111_000,
+        "cancelled",
+    )
+    .await;
+    let expired_method = unpaid_attempt(
+        &owner,
+        p.account_id,
+        clinic,
+        (price, rule),
+        112_000,
+        "expired",
+    )
+    .await;
+    advance(
+        &f.pool,
+        &owner,
+        clinic,
+        "clinic_registration",
+        ("awaiting_payment", "cancelled_by_patient"),
+        Some(p.account_id),
+        Some((NOTE, Seal::Own)),
+    )
+    .await;
+    let (lab, lab_no) = open_order(
+        &f.pool,
+        p.account_id,
+        p.owner_care_recipient_id,
+        partner,
+        "lab_registration",
+    )
+    .await;
+    let paid_method = capture(&owner, p.account_id, lab, (price, rule), 110_000).await;
+    let (consult, consult_no) = open_order(
+        &f.pool,
+        p.account_id,
+        p.owner_care_recipient_id,
+        partner,
+        "consultation",
+    )
+    .await;
+    advance(
+        &f.pool,
+        &owner,
+        consult,
+        "consultation",
+        ("awaiting_payment", "expired"),
+        None,
+        Some((SHREDDED_NOTE, Seal::Shredded)),
+    )
+    .await;
+
+    // Pasien lain: pesanan dengan keterangan dan percobaan tak dibayar sendiri.
+    let (foreign, foreign_no) = open_order(
+        &f.pool,
+        other.account_id,
+        other.owner_care_recipient_id,
+        partner,
+        "clinic_registration",
+    )
+    .await;
+    let foreign_method = unpaid_attempt(
+        &owner,
+        other.account_id,
+        foreign,
+        (price, rule),
+        99_000,
+        "cancelled",
+    )
+    .await;
+    advance(
+        &f.pool,
+        &owner,
+        foreign,
+        "clinic_registration",
+        ("awaiting_payment", "cancelled_by_patient"),
+        Some(other.account_id),
+        Some((FOREIGN_NOTE, Seal::Own)),
+    )
+    .await;
+
+    // Notifikasi pasien: pembayaran pesanan lab (jenis pesanan ikut), keluhan dibalas (bukan pesanan), dan, negatif,
+    // tujuan pesanan milik pasien lain (jenisnya tidak pernah terbuka).
+    notify_event(
+        &f.pool,
+        NotificationEvent::PaymentSucceeded,
+        p.account_id,
+        lab,
+        f.t0 - Duration::hours(3),
+    )
+    .await;
+    let complaint = new_id();
+    notify(&f.pool, p.account_id, complaint, f.t0 - Duration::hours(2)).await;
+    notify_event(
+        &f.pool,
+        NotificationEvent::PaymentSucceeded,
+        p.account_id,
+        foreign,
+        f.t0 - Duration::hours(1),
+    )
+    .await;
+
+    let (app_log, sec_log, guard) = capture_logs();
+    let doc = copy_of(&f, &p, "access_copy", p.owner_care_recipient_id).await;
+    drop(guard);
+
+    // Riwayat status klinik: versi 1 tanpa keterangan, versi 2 dengan keterangan yang dibuka.
+    let clinic_doc = order_of(&doc, "clinic_lab_registrations", &clinic_no);
+    let history = clinic_doc["status_history"].as_array().unwrap();
+    assert_eq!(history.len(), 2, "{clinic_doc}");
+    assert_eq!(history[0]["version"], 1);
+    assert!(history[0]["from_status"].is_null());
+    assert_eq!(history[0]["to_status"], "awaiting_payment");
+    assert_eq!(history[0]["actor_type"], "patient");
+    assert_eq!(history[0]["has_note"], false);
+    assert!(history[0]["note"].is_null());
+    assert_eq!(history[1]["version"], 2);
+    assert_eq!(history[1]["from_status"], "awaiting_payment");
+    assert_eq!(history[1]["to_status"], "cancelled_by_patient");
+    assert_eq!(history[1]["has_note"], true);
+    assert_eq!(history[1]["note"], NOTE);
+    assert!(history[1]["changed_at"].is_string());
+    // Minimisasi: tanpa ID akun pelaku.
+    assert!(history[1].get("actor_account_id").is_none(), "{clinic_doc}");
+    assert!(!clinic_doc.to_string().contains(&p.account_id.to_string()));
+    // Percobaan tak dibayar klinik: keduanya, dengan nama metode dan batas bayar.
+    let attempts = clinic_doc["unpaid_payment_attempts"].as_array().unwrap();
+    let got: Vec<String> = attempts
+        .iter()
+        .map(|a| {
+            format!(
+                "{}:{}:{}",
+                a["method_code"].as_str().unwrap(),
+                a["status"].as_str().unwrap(),
+                a["amount_idr"].as_i64().unwrap()
+            )
+        })
+        .collect();
+    assert_eq!(
+        sorted(got),
+        sorted(vec![
+            format!("{cancelled_method}:cancelled:111000"),
+            format!("{expired_method}:expired:112000"),
+        ])
+    );
+    for a in attempts {
+        let code = a["method_code"].as_str().unwrap();
+        assert_eq!(a["method_name"], method_name(code).as_str());
+        assert!(a["expires_at"].is_string() && a["created_at"].is_string());
+        assert!(a["status_updated_at"].is_string());
+    }
+    // Lab dibayar: percobaan yang dibayar tidak dicantumkan sebagai tak dibayar.
+    let lab_doc = order_of(&doc, "clinic_lab_registrations", &lab_no);
+    assert_eq!(lab_doc["payment"]["method_code"], paid_method.as_str());
+    assert_eq!(lab_doc["unpaid_payment_attempts"], json!([]));
+    assert_eq!(lab_doc["status_history"].as_array().unwrap().len(), 1);
+    // Konsultasi: wadah keterangan dimusnahkan = penanda tetap, isi kosong; pelaku sistem dengan kode pemicu.
+    let consult_doc = order_of(&doc, "consultation_bookings", &consult_no);
+    let history = consult_doc["status_history"].as_array().unwrap();
+    assert_eq!(history.len(), 2, "{consult_doc}");
+    assert_eq!(history[1]["to_status"], "expired");
+    assert_eq!(history[1]["actor_type"], "system");
+    assert_eq!(history[1]["reason_code"], "pb_07_elapsed");
+    assert_eq!(history[1]["has_note"], true);
+    assert!(history[1]["note"].is_null(), "{consult_doc}");
+
+    // TD-2460: jenis pesanan tujuan hanya untuk pesanan milik akun ini (terbaru dulu).
+    let kinds: Vec<(String, Value)> = doc["in_app_notifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| {
+            (
+                n["target_id"].as_str().unwrap().to_string(),
+                n["order_kind"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            (foreign.to_string(), Value::Null),
+            (complaint.to_string(), Value::Null),
+            (lab.to_string(), json!("lab_registration")),
+        ]
+    );
+
+    // Kategori yang kini disalin tidak lagi di omitted_categories.
+    let omitted: Vec<&str> = doc["omitted_categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["category"].as_str().unwrap())
+        .collect();
+    for gone in ["order_status_history", "unpaid_payment_attempts"] {
+        assert!(!omitted.contains(&gone), "{gone}: {omitted:?}");
+    }
+    assert!(
+        omitted.contains(&"uncaptured_payment_receipts"),
+        "{omitted:?}"
+    );
+
+    // Negatif: tanpa isi keterangan yang dimusnahkan, keterangan/percobaan/pesanan pasien lain, atau referensi gateway.
+    let text = doc.to_string();
+    for forbidden in [
+        SHREDDED_NOTE.to_string(),
+        FOREIGN_NOTE.to_string(),
+        foreign_no.clone(),
+        foreign_method.clone(),
+        method_name(&foreign_method),
+        "PP-".to_string(),
+        "idempotency".to_string(),
+    ] {
+        assert!(!text.contains(&forbidden), "{forbidden}: {text}");
+    }
+    // Keterangan tidak pernah ke application log atau security log.
+    let logs = format!("{}\n{}", app_log.text(), sec_log.text());
+    for secret in [NOTE, SHREDDED_NOTE, FOREIGN_NOTE] {
+        assert!(!logs.contains(secret), "{secret}: {logs}");
+    }
+
+    // Salinan pasien lain hanya memuat riwayat dan percobaannya sendiri.
+    let doc = copy_of(&f, &other, "access_copy", other.owner_care_recipient_id).await;
+    let foreign_doc = order_of(&doc, "clinic_lab_registrations", &foreign_no);
+    assert_eq!(foreign_doc["status_history"][1]["note"], FOREIGN_NOTE);
+    assert_eq!(
+        foreign_doc["unpaid_payment_attempts"][0]["method_code"],
+        foreign_method.as_str()
+    );
+    let text = doc.to_string();
+    for forbidden in [
+        NOTE.to_string(),
+        cancelled_method,
+        expired_method,
+        clinic_no,
+        lab.to_string(),
+    ] {
+        assert!(!text.contains(&forbidden), "{forbidden}: {text}");
+    }
+}
+
+// trace: TD-2361 negatif (keterangan yang amplopnya dipindah dari baris lain tidak dapat dibuka: galat internal tanpa
+// salinan sebagian dan tanpa paket; isi keterangan tidak pernah ke respons atau log)
+#[tokio::test(flavor = "current_thread")]
+async fn tampered_status_note_fails_the_copy_without_partial_file_or_logged_note() {
+    let f = Fixture::new().await;
+    let p = new_patient(&f.pool).await;
+    let owner = owner_pool().await;
+    let (partner, _, _) = order_partner(&f.pool, &owner).await;
+    const NOTE: &str = "Keterangan sintetis yang dipindah";
+    let (order, _) = open_order(
+        &f.pool,
+        p.account_id,
+        p.owner_care_recipient_id,
+        partner,
+        "clinic_registration",
+    )
+    .await;
+    advance(
+        &f.pool,
+        &owner,
+        order,
+        "clinic_registration",
+        ("awaiting_payment", "cancelled_by_patient"),
+        Some(p.account_id),
+        Some((NOTE, Seal::OtherRow)),
+    )
+    .await;
+    let id = f.submit(&p, "access_copy", p.owner_care_recipient_id).await;
+    f.complete(id, f.t0).await;
+
+    let (app_log, sec_log, guard) = capture_logs();
+    let r = f
+        .post(
+            &download_path(id),
+            &f.fresh(&p),
+            &json!({ "format": "machine_readable" }),
+        )
+        .await;
+    drop(guard);
+    assert_eq!(r.status, 500, "{}", r.body);
+    assert_eq!(rc(&r), "9001", "{}", r.body);
+    assert!(!r.body.contains(NOTE), "{}", r.body);
+    // Tidak ada paket atau berkas sebagian.
+    assert!(f.packages(id).await.is_empty());
+    let logs = format!("{}\n{}", app_log.text(), sec_log.text());
+    assert!(
+        logs.contains("patient_data_export_status_note_unreadable"),
+        "{logs}"
+    );
+    assert!(!logs.contains(NOTE), "{logs}");
+    assert!(!logs.contains(&order.to_string()), "{logs}");
 }

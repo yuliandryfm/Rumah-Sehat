@@ -461,6 +461,7 @@ async fn take_over_hold(
             "pb_07_elapsed",
             principal.correlation_id(),
             context,
+            now,
         )
         .await
         .map_err(tx_system)?;
@@ -620,6 +621,7 @@ async fn write_booking(
         actor_partner_id: None,
         reason_code: None,
         correlation_id: principal.correlation_id(),
+        at: locked_now,
     };
     status_flow::transition(
         &mut store,

@@ -283,6 +283,12 @@
   line-height: var(--t-body-sm-line);
   font-weight: var(--t-label-weight);
 }
+/* Lencana pendek (mis. "1 tinggi", "Bersih", TD-2500) tidak pernah dipecah dua baris, juga di tabel ringkas ponsel
+   yang membolehkan lencana berlabel panjang membungkus. Aturan pembungkus lencana panjang wajib mengecualikan kelas ini
+   (`.rs-badge:not(.rs-badge--utuh)`). */
+.rs-badge.rs-badge--utuh {
+  white-space: nowrap;
+}
 .rs-badge--info {
   background: var(--c-mint);
   color: var(--c-primary-strong); /* K6 */

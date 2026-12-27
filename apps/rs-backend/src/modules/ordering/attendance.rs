@@ -383,6 +383,7 @@ pub async fn apply_partner_status_in_tx(
         actor_partner_id: Some(partner_id),
         reason_code: None,
         correlation_id,
+        at: now,
     };
     let step = match reported {
         PartnerReportedStatus::CheckedIn => {
@@ -510,6 +511,7 @@ async fn close_one(
                         correlation_id,
                         COMPLETED_ACTION,
                         &context,
+                        now,
                     )
                     .await
                 }
@@ -523,6 +525,7 @@ async fn close_one(
                         correlation_id,
                         NO_SHOW_ACTION,
                         &context,
+                        now,
                     )
                     .await
                 }

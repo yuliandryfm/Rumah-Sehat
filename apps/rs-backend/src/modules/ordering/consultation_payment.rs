@@ -376,6 +376,7 @@ async fn consultation_system_transition<R: TransitionRules<OrderStatus> + Sync>(
     correlation_id: CorrelationId,
     action: &'static str,
     context: &AuditContext,
+    now: OffsetDateTime,
 ) -> Result<(AuditEvent, crepo::LockedConsultationRow), SystemTransitionError> {
     let locked = crepo::lock_consultation(&mut *conn, order_id)
         .await
@@ -390,6 +391,7 @@ async fn consultation_system_transition<R: TransitionRules<OrderStatus> + Sync>(
         actor_partner_id: None,
         reason_code,
         correlation_id,
+        at: now,
     };
     let step = status_flow::transition(&mut store, rules, to)
         .await
@@ -410,13 +412,14 @@ async fn consultation_system_transition<R: TransitionRules<OrderStatus> + Sync>(
 /// Menjadikan pesanan konsultasi `order_id` "Kedaluwarsa" oleh sistem dengan alasan `reason_code` dan menghapus
 /// penahanannya di transaksi yang sama (invarian butir 3.5): job PB-07, pengambilalihan penahanan, nominal berbeda, dan
 /// tidak dapat dilayani. Pesanan yang tidak lagi menunggu pembayaran = [`SystemTransitionError::NotAllowed`] tanpa efek.
-/// Mengembalikan event E-09 dan klinik penaung.
+/// Mengembalikan event E-09 dan klinik penaung. `now` = jam aplikasi pemanggil, waktu event status (TD-2520).
 pub async fn expire_unpaid_consultation_in_tx(
     conn: &mut PgConnection,
     order_id: Uuid,
     reason_code: &'static str,
     correlation_id: CorrelationId,
     context: &AuditContext,
+    now: OffsetDateTime,
 ) -> Result<(AuditEvent, Uuid), SystemTransitionError> {
     let (event, locked) = consultation_system_transition(
         &mut *conn,
@@ -427,6 +430,7 @@ pub async fn expire_unpaid_consultation_in_tx(
         correlation_id,
         "patient_order_expired",
         context,
+        now,
     )
     .await?;
     // "Menunggu pembayaran" ⇔ tepat satu penahanan (butir 3.5); selain itu invarian rusak.
@@ -477,6 +481,7 @@ pub async fn confirm_consultation_paid_in_tx(
         correlation_id,
         "patient_order_paid",
         context,
+        now,
     )
     .await?;
     let session = consultation::session_of_order(&mut *conn, order_id)

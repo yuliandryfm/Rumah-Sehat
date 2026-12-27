@@ -286,10 +286,21 @@ test("DN-3 (TD-2000): daftar rekonsiliasi: putaran job harian dan Jalankan sekar
   await expect(baris.nth(1).locator(".rs-ringkas-ponsel")).toContainText("Job harian");
   await expect(baris.nth(2).locator(".rs-ringkas-ponsel")).toContainText("Job harian");
   for (const i of [0, 1, 2]) await expect(baris.nth(i).locator(".rs-ringkas-ponsel")).toContainText("SIMULASI");
-  // Lencana temuan tetap di kolom sendiri dan di dalam layar; tautan tanggal bisnis membuka detail.
-  const lencana = await baris.nth(1).locator(".rs-badge:visible").last().boundingBox();
+  // Lencana temuan tetap di kolom sendiri, di dalam layar, dan satu baris (TD-2500: "1 tinggi" tidak dipecah).
+  const sel = baris.nth(1).locator(".rs-badge--utuh");
+  await expect(sel).toHaveText(/1 tinggi/);
+  const lencana = await sel.boundingBox();
   expect((lencana?.x ?? 999) + (lencana?.width ?? 0)).toBeLessThanOrEqual(PONSEL.width + 0.5);
-  await terjangkau(baris.nth(1).getByRole("link"), "Tautan putaran kemarin", true);
+  const tinggiBaris = await sel.evaluate((e) => parseFloat(getComputedStyle(e).lineHeight));
+  expect(lencana?.height ?? 999, "lencana temuan satu baris").toBeLessThan(tinggiBaris * 2);
+  // TD-2503: detail dibuka lewat "Lihat ›" (pola daftar Back Office lain), satu-satunya tautan di baris.
+  await expect(baris.nth(1).getByRole("link")).toHaveCount(1);
+  const lihat = baris.nth(1).getByRole("link", { name: /^Buka putaran .+, Job harian, selesai / });
+  await expect(lihat).toHaveText("Lihat");
+  await terjangkau(lihat, "Lihat putaran kemarin");
+  await lihat.click();
+  await keuangan.waitForURL(`**/rekonsiliasi-pembayaran/${putaranKemarin}`);
+  await expect(keuangan.getByText(/^Job harian · /)).toBeVisible();
   await keuangan.setViewportSize(DESKTOP);
 });
 
@@ -509,12 +520,29 @@ test("DN-8: konten: dibuat dan ditayangkan dari editor di 390 px; daftar aktif (
   await tidakMelebar(konten, "dialog hapus konten");
   await dHapus.getByRole("button", { name: "Hapus" }).click();
   await expect(konten.getByText("Konten dihapus. Konten dapat dipulihkan dari filter Terhapus.")).toBeVisible();
+  // TD-2506: di 390 px empat filter terlipat di balik tombol Filter; daftar langsung terlihat di bawahnya.
+  const tombolFilter = konten.getByRole("button", { name: /^Filter/ });
+  await expect(tombolFilter).toHaveAttribute("aria-expanded", "false");
+  await expect(tombolFilter).toContainText("Semua konten");
+  await expect(konten.getByLabel("Status")).toBeHidden();
+  await terjangkau(tombolFilter, "Tombol Filter");
+  await tombolFilter.click();
+  await expect(tombolFilter).toHaveAttribute("aria-expanded", "true");
   await konten.getByLabel("Status").selectOption({ label: "Terhapus" });
+  await expect(tombolFilter).toContainText("Status: Terhapus");
   const terhapus = konten.getByRole("table", { name: "Daftar konten" });
   await expect(terhapus.locator("tbody tr").filter({ hasText: judulHapus })).toHaveCount(1);
   const ht = { nama: "dn8-konten-terhapus", sembunyi: ["Dihapus", "Alasan"], kunci: ["Judul", "Aksi"] };
   await periksaPonsel(konten, terhapus, ht);
   await expect(terhapus.locator("tbody tr").filter({ hasText: judulHapus }).locator(".rs-ringkas-ponsel")).toContainText(alasan);
   await terjangkau(terhapus.locator("tbody tr").filter({ hasText: judulHapus }).getByRole("button", { name: "Pulihkan" }), "Pulihkan konten");
+  // Dilipat lagi: ringkasan tetap menyebut filter aktif. Desktop: tombol tidak ada, keempat filter selalu terbuka.
+  await tombolFilter.click();
+  await expect(konten.getByLabel("Status")).toBeHidden();
+  await expect(tombolFilter).toContainText("Status: Terhapus");
+  await foto(konten, "dn8-konten-filter-terlipat-ponsel");
   await konten.setViewportSize(DESKTOP);
+  await expect(tombolFilter).toBeHidden();
+  for (const l of ["Kanal", "Status", "Halaman situs", "Jenis"]) await expect(konten.getByRole("group", { name: "Saring konten" }).getByLabel(l)).toBeVisible();
+  await foto(konten, "dn8-konten-terhapus-desktop");
 });

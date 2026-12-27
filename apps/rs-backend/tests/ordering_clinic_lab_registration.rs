@@ -1283,6 +1283,20 @@ async fn new_consent_version_must_be_accepted_before_booking_after_its_effective
     let r = w.book(&p, &key(), &body(p.owner, &o, PRICE)).await;
     assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
     assert_eq!(w.fake.calls(), 1);
+    // TD-2520: waktu event "Menunggu pembayaran" = jam aplikasi (2201), bukan jam DB.
+    let order: Uuid = r.json()["data"]["order_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let at: time::OffsetDateTime = sqlx::query_scalar(
+        "SELECT created_at FROM app.order_status_event WHERE patient_order_id = $1 AND version = 1",
+    )
+    .bind(order)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(at, datetime!(2201-06-01 00:00:00 UTC));
 }
 
 // trace: TD-736/TD-708 pemeriksaan ulang di transaksi pemesanan (pola US-107 `service_eligibility_in_tx`): penarikan

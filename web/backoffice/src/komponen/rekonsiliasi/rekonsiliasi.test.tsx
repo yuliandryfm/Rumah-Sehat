@@ -148,9 +148,18 @@ describe("layar rekonsiliasi pembayaran", () => {
     // Jenis dan label SIMULASI di kolom desktop dan di ringkasan ponsel (TD-1542); hanya satu yang terlihat per ukuran layar.
     expect(within(tabel).getAllByText("Job harian")).toHaveLength(2);
     expect(within(tabel).getByText("1 tinggi")).toBeTruthy();
+    // TD-2500: lencana temuan pendek tidak dipecah dua baris di 390 px (aturan bersama `.rs-badge--utuh`, dibuktikan E2E).
+    expect(within(tabel).getByText("1 tinggi").closest(".rs-badge")?.classList.contains("rs-badge--utuh")).toBe(true);
     expect(within(tabel).getAllByText("SIMULASI")).toHaveLength(2);
+    // TD-2503: jalan ke detail lewat "Lihat ›" seperti daftar Back Office lain; tanggal bisnis bukan lagi tautan.
+    const tautan = within(tabel).getAllByRole("link");
+    expect(tautan).toHaveLength(1);
+    expect(tautan[0]?.textContent).toBe("Lihat");
+    expect(tautan[0]?.className).toBe("bo-tautan-baris");
+    expect(tautan[0]?.getAttribute("href")).toBe(`/rekonsiliasi-pembayaran/${ID}`);
+    expect(tautan[0]?.getAttribute("aria-label")).toMatch(/^Buka putaran .+, Job harian, selesai .+ WIB$/);
     periksaTabelRingkas(tabel, {
-      tetap: ["Tanggal bisnis", "Temuan"],
+      tetap: ["Tanggal bisnis", "Temuan", "Aksi"],
       sembunyi: ["Jenis", "Percobaan dicek", "Pelunasan dibandingkan", "Selesai"],
       label: ["Jenis", "Percobaan dicek", "Pelunasan dibandingkan", "Selesai"],
     });

@@ -477,6 +477,7 @@ async fn write_booking(
         actor_partner_id: None,
         reason_code: None,
         correlation_id: principal.correlation_id(),
+        at: b.now,
     };
     status_flow::transition(&mut store, &PatientCreates, OrderStatus::AwaitingPayment)
         .await

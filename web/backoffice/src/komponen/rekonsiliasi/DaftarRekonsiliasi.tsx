@@ -117,6 +117,9 @@ export function DaftarRekonsiliasi({ csrfToken, klien, buka }: DaftarRekonsilias
                 <th scope="col" className="rs-kol-lebar">
                   Selesai
                 </th>
+                <th scope="col">
+                  <span className="bo-sr">Aksi</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -126,9 +129,7 @@ export function DaftarRekonsiliasi({ csrfToken, klien, buka }: DaftarRekonsilias
                 return (
                   <tr key={p.reconciliation_run_id}>
                     <th scope="row" className="rs-sel-utama">
-                      <Link href={ruteRekonsiliasi(p.reconciliation_run_id)} prefetch={false}>
-                        {formatTanggal(p.business_date)}
-                      </Link>
+                      <strong>{formatTanggal(p.business_date)}</strong>
                       <span className="bo-sub">{penyedia.label}</span>
                       <RingkasPonsel
                         butir={[
@@ -160,10 +161,23 @@ export function DaftarRekonsiliasi({ csrfToken, klien, buka }: DaftarRekonsilias
                     <td className="bo-kanan bo-angka rs-kol-lebar">{p.checked_attempt_count}</td>
                     <td className="bo-kanan bo-angka rs-kol-lebar">{p.checked_capture_count}</td>
                     <td>
-                      <Badge tone={t.tone}>{t.label}</Badge>
+                      <Badge tone={t.tone} className="rs-badge--utuh">
+                        {t.label}
+                      </Badge>
                       {p.truncated ? <span className="bo-sub">Sebagian; sisanya putaran berikutnya</span> : null}
                     </td>
                     <td className="rs-kol-lebar">{formatWib(p.finished_at)}</td>
+                    <td className="bo-kanan">
+                      <Link
+                        className="bo-tautan-baris"
+                        href={ruteRekonsiliasi(p.reconciliation_run_id)}
+                        prefetch={false}
+                        aria-label={`Buka putaran ${formatTanggal(p.business_date)}, ${labelPemicu(p.trigger_kind)}, selesai ${formatWib(p.finished_at)}`}
+                      >
+                        Lihat
+                        <Icon name="chevron_right" size={16} />
+                      </Link>
+                    </td>
                   </tr>
                 );
               })}

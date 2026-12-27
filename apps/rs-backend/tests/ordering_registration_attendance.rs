@@ -486,6 +486,18 @@ impl World {
         .unwrap()
     }
 
+    /// Waktu event status terakhir (TD-2520: jam aplikasi pemanggil, bukan jam DB).
+    async fn last_event_at(&self, order: Uuid) -> OffsetDateTime {
+        sqlx::query_scalar(
+            "SELECT created_at FROM app.order_status_event WHERE patient_order_id = $1 \
+              ORDER BY version DESC LIMIT 1",
+        )
+        .bind(order)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
     async fn events_of(&self, order: Uuid, action: &str) -> Vec<Value> {
         sqlx::query_scalar(
             "SELECT payload FROM app.audit_outbox \
@@ -640,6 +652,8 @@ async fn partner_checks_in_and_completes_on_the_service_day_and_wrong_requests_a
     assert_eq!(r.header("cache-control"), Some("no-store"));
     common::assert_sukses("POST", "/partner/v1/registration-status");
     assert_eq!(w.status(a.id).await, "checked_in");
+    // TD-2520: waktu event = jam aplikasi (2005), bukan jam DB.
+    assert_eq!(w.last_event_at(a.id).await, now);
     let h = w.history(a.id).await;
     assert_eq!(
         h.last().unwrap(),
@@ -1039,6 +1053,11 @@ async fn worker_completes_at_partner_day_end_and_marks_no_show_only_after_partne
         .unwrap();
     assert_eq!(w.status(in_wib.id).await, "checked_in");
     assert_eq!(w.status(in_wit.id).await, "completed");
+    // TD-2520: waktu event transisi sistem = jam aplikasi putaran (2003), bukan jam DB.
+    assert_eq!(
+        w.last_event_at(in_wit.id).await,
+        datetime!(2003-05-10 16:59 UTC)
+    );
     // Slot `received` sudah berakhir tetapi hari WIB belum: tetap Terkonfirmasi, pasien terlambat masih dapat
     // check-in di hari yang sama (KEPUTUSAN-1827, owner B).
     for o in [&received, &abandoned, &not_integrated, &later] {
@@ -1084,6 +1103,9 @@ async fn worker_completes_at_partner_day_end_and_marks_no_show_only_after_partne
     r2.unwrap();
     assert_eq!(w.status(in_wib.id).await, "completed");
     assert_eq!(w.status(received.id).await, "patient_no_show");
+    for o in [&in_wib, &received] {
+        assert_eq!(w.last_event_at(o.id).await, datetime!(2003-05-10 17:00 UTC));
+    }
     assert_eq!(
         w.history(received.id).await.last().unwrap(),
         &(

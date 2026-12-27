@@ -278,6 +278,7 @@ impl PatientPaymentSink {
                                         reason,
                                         correlation_id,
                                         &context,
+                                        now,
                                     )
                                     .await
                                     .map_err(order_error)?,
@@ -291,6 +292,7 @@ impl PatientPaymentSink {
                                     reason,
                                     correlation_id,
                                     &context,
+                                    now,
                                 )
                                 .await
                                 .map_err(order_error)?;
