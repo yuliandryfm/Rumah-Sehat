@@ -6,6 +6,7 @@ import * as halaman from "../../app/(terautentikasi)/audit-log/page.tsx";
 import { buatKlienAudit, galatAudit, type KlienAudit } from "../../lib/audit/klien.ts";
 import {
   FILTER_KOSONG,
+  formatWaktuLokalWib,
   formatWibDetik,
   periksaFilter,
   queryDariFilter,
@@ -17,6 +18,7 @@ import {
 import { ITEM_NAV, menuUntuk } from "../../lib/navigasi.ts";
 import { PanelAuditLog, ringkasFilterAudit } from "./PanelAuditLog.tsx";
 import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
+import { pasangLayar } from "../fokus-panel-uji.ts";
 
 const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
 const AKTOR = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c";
@@ -267,10 +269,34 @@ describe("filter terlipat di ponsel", () => {
   test("ringkasFilterAudit: label dan nilai berurutan, nilai kosong dan spasi dilewati", () => {
     expect(ringkasFilterAudit(FILTER_KOSONG)).toEqual([]);
     expect(ringkasFilterAudit({ ...FILTER_KOSONG, dari: "2027-03-01T08:00", peran: "  ", ip: " 198.51.100.1 ", hasil: "success" })).toEqual([
-      "Dari: 2027-03-01 08:00",
+      "Dari: 1 Mar 2027, 08.00 WIB",
       "Hasil: Sukses",
       "IP: 198.51.100.1",
     ]);
+  });
+
+  // trace: TD-2621 (ringkasan filter memakai format tanggal Back Office, bukan YYYY-MM-DD HH:mm mentah)
+  test("ringkasan waktu Dari dan Sampai memakai format tanggal Indonesia WIB seperti kolom waktu", async () => {
+    expect(ringkasFilterAudit({ ...FILTER_KOSONG, dari: "2027-03-01T08:00", sampai: "2027-12-31T23:59" })).toEqual([
+      "Dari: 1 Mar 2027, 08.00 WIB",
+      "Sampai: 31 Des 2027, 23.59 WIB",
+    ]);
+    const daftar = vi.fn(() => ok({ items: [item()], hasMore: false, nextCursor: null }));
+    render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ daftar })} />);
+    await screen.findByText("E-07 Verifikasi identitas");
+    const tombol = screen.getByRole("button", { name: /^Filter/ });
+    fireEvent.click(tombol);
+    fireEvent.change(screen.getByLabelText("Dari (WIB)"), { target: { value: "2027-03-01T08:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cari" }));
+    await waitFor(() => { expect(daftar).toHaveBeenCalledTimes(2); });
+    expect(tombol.textContent).toContain("Dari: 1 Mar 2027, 08.00 WIB");
+    expect(tombol.textContent).not.toContain("2027-03-01");
+  });
+
+  test("negatif: waktu tidak lengkap tidak menjadi tanda hubung, tetap tampil apa adanya", () => {
+    expect(formatWaktuLokalWib("2027-03-01T08")).toBe("2027-03-01 08");
+    expect(formatWaktuLokalWib("bukan waktu")).toBe("bukan waktu");
+    expect(formatWaktuLokalWib("2027-03-01T08:00")).toBe("1 Mar 2027, 08.00 WIB");
   });
 });
 
@@ -605,5 +631,54 @@ describe("tabel audit log di ponsel", () => {
       sembunyi: ["Waktu (WIB)", "Aktor", "Objek", "Alamat IP"],
       label: ["Waktu", "IP", "Aktor", "Objek"],
     });
+  });
+});
+
+// trace: TD-2620 (standar TD-2501: panel detail di bawah tabel di ponsel digulir ke layar dan fokus ke judul)
+describe("panel detail event di ponsel", () => {
+  test("Lihat di ponsel: panel Detail event digulir ke layar setelah detail tiba dan fokus pindah ke judul event", async () => {
+    const { gulir, pulihkan } = pasangLayar({ ponsel: true });
+    try {
+      render(<PanelAuditLog csrfToken="csrf" klien={klienUji()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /Lihat/ }));
+      const panel = await screen.findByRole("region", { name: "Detail event" });
+      await within(panel).findByTestId("detail-event-id");
+      await waitFor(() => { expect(gulir).toHaveBeenCalledTimes(1); });
+      expect(gulir.mock.contexts[0]).toBe(panel);
+      expect(gulir.mock.calls[0]?.[0]).toEqual({ block: "start", behavior: "smooth" });
+      expect(document.activeElement).toBe(within(panel).getByRole("heading", { level: 2 }));
+    } finally {
+      pulihkan();
+    }
+  });
+
+  test("negatif: detail gagal dimuat di ponsel: panel tetap digulir dan menerima fokus agar galatnya terbaca", async () => {
+    const { gulir, pulihkan } = pasangLayar({ ponsel: true, kurangiGerak: true });
+    try {
+      render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ detail: () => gagal(500) })} />);
+      fireEvent.click(await screen.findByRole("button", { name: /Lihat/ }));
+      const panel = await screen.findByRole("region", { name: "Detail event" });
+      await within(panel).findByText("Detail gagal dimuat");
+      await waitFor(() => { expect(gulir).toHaveBeenCalledTimes(1); });
+      expect(gulir.mock.calls[0]?.[0]).toEqual({ block: "start", behavior: "auto" });
+      expect(document.activeElement).toBe(panel);
+    } finally {
+      pulihkan();
+    }
+  });
+
+  test("negatif: desktop (panel di samping tabel) tidak digulir dan fokus tidak dipindah", async () => {
+    const { gulir, pulihkan } = pasangLayar({ ponsel: false });
+    try {
+      render(<PanelAuditLog csrfToken="csrf" klien={klienUji()} />);
+      const tombol = await screen.findByRole("button", { name: /Lihat/ });
+      tombol.focus();
+      fireEvent.click(tombol);
+      await within(await screen.findByRole("region", { name: "Detail event" })).findByTestId("detail-event-id");
+      expect(gulir).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(tombol);
+    } finally {
+      pulihkan();
+    }
   });
 });

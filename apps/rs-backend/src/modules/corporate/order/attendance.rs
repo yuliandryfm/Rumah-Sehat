@@ -15,7 +15,11 @@
 //! - pesanan Terjadwal atau Selesai (selain itu `409` `3290`), dan hari layanan sudah tiba: tanggal "sekarang" di zona
 //!   jadwal tidak sebelum tanggal jadwal (selain itu `409` `3291`); penjaga database `tg_co_attendance_guard` mengulang
 //!   keduanya;
-//! - status sama dengan status berlaku = tidak ditulis (dihitung `unchanged_count`);
+//! - status dan konfirmasi identitas sama dengan baris berlaku = tidak ditulis (dihitung `unchanged_count`);
+//! - konfirmasi identitas di lokasi (`identity_confirmed`, US-1915 AC4, UP-87 `[USER] C21-P4`): pencatat menyatakan
+//!   identitas peserta sudah dicocokkan di lokasi layanan; hanya untuk status Hadir (selain itu `422` per field), bawaan
+//!   `false`. Baris berlaku Hadir + dikonfirmasi = syarat rilis hasil lab lengkap ke akun tertaut
+//!   (`participant_result.rs`). Cara pencocokan `[TIDAK DIKETAHUI]` (PT-66);
 //! - E-09 `corporate_attendance_recorded` per pesanan dan status, subjek = peserta yang berubah, tanpa nama.
 //!
 //! HR (US-1912): rekap per pesanan berisi jumlah hadir, tidak hadir, belum dicatat, dan daftar peserta (nama, nomor
@@ -30,7 +34,7 @@
 //! nama untuk semua baris; KEPUTUSAN-3202).
 //!
 //! Belum dibangun (menunggu keputusan, tidak dikarang): batas akhir pencatatan atau koreksi setelah pesanan Selesai,
-//! konfirmasi identitas di lokasi untuk rilis hasil (US-1915 AC4, PT-66), dan penutupan pesanan menjadi Selesai.
+//! cara pencocokan identitas di lokasi (PT-66), dan penutupan pesanan menjadi Selesai.
 
 use super::domain::ParticipantIdentity;
 use super::participant_repo::{self as snapshot_repo, SnapshotCursor, SnapshotOrder};
@@ -78,6 +82,7 @@ static ATTENDANCE_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
     &[
         FieldRule::value("attendance_status"),
         FieldRule::value("recorded_count"),
+        FieldRule::value("identity_confirmed"),
     ],
 );
 
@@ -154,6 +159,7 @@ struct CurrentRow {
     corporate_participant_id: Uuid,
     status: String,
     source: String,
+    identity_confirmed: bool,
     created_at: OffsetDateTime,
 }
 
@@ -163,6 +169,8 @@ pub(super) struct Current {
     id: Uuid,
     pub(super) status: AttendanceStatus,
     pub(super) source: AttendanceSource,
+    /// Identitas peserta dicocokkan di lokasi (US-1915 AC4).
+    pub(super) identity_confirmed: bool,
     pub(super) recorded_at: OffsetDateTime,
 }
 
@@ -174,7 +182,7 @@ async fn current_rows(
 ) -> Result<HashMap<Uuid, Current>, CorporateError> {
     let rows = sqlx::query_as!(
         CurrentRow,
-        r#"SELECT a.id, a.corporate_participant_id, a.status, a.source, a.created_at
+        r#"SELECT a.id, a.corporate_participant_id, a.status, a.source, a.identity_confirmed, a.created_at
            FROM app.corporate_order_attendance a
            WHERE a.corporate_order_id = $1 AND a.corporate_client_id = $2
              AND NOT EXISTS (SELECT 1 FROM app.corporate_order_attendance n
@@ -194,6 +202,7 @@ async fn current_rows(
                 .ok_or_else(|| corrupt("attendance_status"))?,
             source: AttendanceSource::parse(&r.source)
                 .ok_or_else(|| corrupt("attendance_source"))?,
+            identity_confirmed: r.identity_confirmed,
             recorded_at: r.created_at,
         };
         // Rantai lurus (uq_co_attendance_previous): satu baris berlaku per peserta.
@@ -205,6 +214,8 @@ async fn current_rows(
 }
 
 /// Status pesanan dan apakah hari layanan sudah tiba menurut `now` (tanggal di zona jadwal; `None` = belum berjadwal).
+/// Jadwal = jadwal berlaku (revisi terakhir `corporate_order_schedule_change`, atau jadwal awal; KEPUTUSAN-1791), sama
+/// dengan penjaga database `fn_co_attendance_guard` (migrasi `20261227450000`).
 pub(super) struct OrderGate {
     pub(super) status: String,
     pub(super) service_day_reached: Option<bool>,
@@ -220,11 +231,16 @@ pub(super) async fn order_gate(
     sqlx::query_as!(
         OrderGate,
         r#"SELECT st.status,
-                  ($3::timestamptz AT TIME ZONE s.time_zone)::date >= (s.starts_at AT TIME ZONE s.time_zone)::date
+                  ($3::timestamptz AT TIME ZONE COALESCE(ch.time_zone, s.time_zone))::date
+                    >= (COALESCE(ch.starts_at, s.starts_at) AT TIME ZONE COALESCE(ch.time_zone, s.time_zone))::date
                     AS "service_day_reached?"
            FROM app.corporate_order_state st
            LEFT JOIN app.corporate_order_schedule s
              ON s.corporate_order_id = st.corporate_order_id AND s.corporate_client_id = st.corporate_client_id
+           LEFT JOIN LATERAL (
+             SELECT c.starts_at, c.time_zone FROM app.corporate_order_schedule_change c
+              WHERE c.corporate_order_id = st.corporate_order_id AND c.corporate_client_id = st.corporate_client_id
+              ORDER BY c.revision DESC LIMIT 1) ch ON true
            WHERE st.corporate_order_id = $1 AND st.corporate_client_id = $2"#,
         order_id,
         client_id,
@@ -245,11 +261,16 @@ pub(super) async fn lock_order_gate(
     sqlx::query_as!(
         OrderGate,
         r#"SELECT st.status,
-                  ($3::timestamptz AT TIME ZONE s.time_zone)::date >= (s.starts_at AT TIME ZONE s.time_zone)::date
+                  ($3::timestamptz AT TIME ZONE COALESCE(ch.time_zone, s.time_zone))::date
+                    >= (COALESCE(ch.starts_at, s.starts_at) AT TIME ZONE COALESCE(ch.time_zone, s.time_zone))::date
                     AS "service_day_reached?"
            FROM app.corporate_order_state st
            LEFT JOIN app.corporate_order_schedule s
              ON s.corporate_order_id = st.corporate_order_id AND s.corporate_client_id = st.corporate_client_id
+           LEFT JOIN LATERAL (
+             SELECT c.starts_at, c.time_zone FROM app.corporate_order_schedule_change c
+              WHERE c.corporate_order_id = st.corporate_order_id AND c.corporate_client_id = st.corporate_client_id
+              ORDER BY c.revision DESC LIMIT 1) ch ON true
            WHERE st.corporate_order_id = $1 AND st.corporate_client_id = $2
            FOR UPDATE OF st"#,
         order_id,
@@ -373,6 +394,7 @@ struct Target {
     client_id: Uuid,
     participant_id: Uuid,
     status: AttendanceStatus,
+    identity_confirmed: bool,
 }
 
 /// Pelaku pencatatan.
@@ -396,8 +418,8 @@ async fn insert_row(
     sqlx::query!(
         "INSERT INTO app.corporate_order_attendance \
              (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, recorded_by, \
-              partner_id, previous_id, correlation_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+              partner_id, previous_id, correlation_id, identity_confirmed) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         new_id(),
         t.order_id,
         t.participant_id,
@@ -408,6 +430,7 @@ async fn insert_row(
         partner_id,
         previous_id,
         correlation_id.as_uuid(),
+        t.identity_confirmed,
     )
     .execute(conn)
     .await
@@ -427,9 +450,9 @@ async fn insert_row(
 /// Hasil pencatatan satu permintaan.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AttendanceCounts {
-    /// Baris baru (status berubah atau baru dicatat).
+    /// Baris baru (status atau konfirmasi identitas berubah, atau baru dicatat).
     pub recorded: u64,
-    /// Status sama dengan status berlaku (tidak ditulis).
+    /// Status dan konfirmasi identitas sama dengan baris berlaku (tidak ditulis).
     pub unchanged: u64,
 }
 
@@ -459,10 +482,12 @@ async fn write(
             .ok_or(CorporateError::NotFound)?;
         check_recordable(&gate)?;
         let current = current_rows(&mut *conn, client_id, order_id).await?;
-        let mut changed: BTreeMap<AttendanceStatus, Vec<Uuid>> = BTreeMap::new();
+        let mut changed: BTreeMap<(AttendanceStatus, bool), Vec<Uuid>> = BTreeMap::new();
         for t in group {
             let now_current = current.get(&t.participant_id);
-            if now_current.map(|c| c.status) == Some(t.status) {
+            if now_current.map(|c| (c.status, c.identity_confirmed))
+                == Some((t.status, t.identity_confirmed))
+            {
                 counts.unchanged = counts.unchanged.saturating_add(1);
                 continue;
             }
@@ -475,15 +500,18 @@ async fn write(
             )
             .await?;
             counts.recorded = counts.recorded.saturating_add(1);
-            changed.entry(t.status).or_default().push(t.participant_id);
+            changed
+                .entry((t.status, t.identity_confirmed))
+                .or_default()
+                .push(t.participant_id);
         }
-        for (status, participants) in changed {
+        for (recorded, participants) in changed {
             events.push(recorded_event(
                 actor.clone(),
                 context,
                 client_id,
                 order_id,
-                status,
+                recorded,
                 &participants,
             )?);
         }
@@ -500,7 +528,7 @@ fn recorded_event(
     context: &AuditContext,
     client_id: Uuid,
     order_id: Uuid,
-    status: AttendanceStatus,
+    (status, identity_confirmed): (AttendanceStatus, bool),
     participants: &[Uuid],
 ) -> Result<AuditEvent, CorporateError> {
     let n = i64::try_from(participants.len()).map_err(|_| CorporateError::Internal("count"))?;
@@ -522,6 +550,11 @@ fn recorded_event(
         "recorded_count",
         None,
         Some(Value::Int(n)),
+    ))
+    .change(FieldChange::new(
+        "identity_confirmed",
+        None,
+        Some(Value::Bool(identity_confirmed)),
     ));
     for p in participants {
         e = e.subject(Subject::corporate_participant(*p));
@@ -541,13 +574,16 @@ pub(super) fn audited<T>(
 
 // ---------------------------------------------------------------- rekanan (Partner Integration API)
 
-/// Satu catatan dari rekanan: `participant_ref` (ID baris snapshot di `order_scheduled`) dan status.
+/// Satu catatan dari rekanan: `participant_ref` (ID baris snapshot di `order_scheduled`), status, dan konfirmasi
+/// identitas di lokasi.
 #[derive(Debug, Clone, Copy)]
 pub struct PartnerAttendanceRecord {
     /// ID peserta dalam pesanan yang dikirim di `order_scheduled` (US-1917).
     pub participant_ref: Uuid,
     /// Status yang dicatat klinik.
     pub status: AttendanceStatus,
+    /// Klinik menyatakan identitas peserta sudah dicocokkan di lokasi (US-1915 AC4); hanya untuk Hadir.
+    pub identity_confirmed: bool,
 }
 
 /// Galat pencatatan oleh rekanan.
@@ -629,6 +665,7 @@ pub async fn record_partner_attendance(
                 client_id: k.corporate_client_id,
                 participant_id: k.corporate_participant_id,
                 status: r.status,
+                identity_confirmed: r.identity_confirmed,
             })
         })
         .collect();
@@ -654,7 +691,7 @@ pub async fn record_partner_attendance(
 }
 
 /// Validasi bentuk pesan rekanan yang tidak bergantung data: 1-[`MAX_PARTNER_RECORDS`] catatan, `participant_ref` tidak
-/// berulang. Galat per field `records[i].participant_ref`.
+/// berulang, konfirmasi identitas hanya untuk Hadir. Galat per field `records[i].<isian>`.
 pub fn validate_partner_records(
     records: &[PartnerAttendanceRecord],
 ) -> Result<(), Vec<FieldError>> {
@@ -665,7 +702,33 @@ pub fn validate_partner_records(
             "Jumlah catatan harus 1 sampai 500",
         )]);
     }
-    duplicate_refs(records.iter().map(|r| r.participant_ref), "participant_ref")
+    let mut errors =
+        identity_without_attendance(records.iter().map(|r| (r.status, r.identity_confirmed)));
+    if let Err(dup) = duplicate_refs(records.iter().map(|r| r.participant_ref), "participant_ref") {
+        errors.extend(dup);
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+/// Konfirmasi identitas untuk peserta yang tidak Hadir (US-1915 AC4: konfirmasi hanya bagian dari catatan Hadir).
+pub(super) fn identity_without_attendance(
+    records: impl Iterator<Item = (AttendanceStatus, bool)>,
+) -> Vec<FieldError> {
+    records
+        .enumerate()
+        .filter(|(_, (status, confirmed))| *confirmed && *status != AttendanceStatus::Attended)
+        .map(|(i, _)| {
+            FieldError::new(
+                format!("records[{i}].identity_confirmed"),
+                "requires_attended",
+                "Konfirmasi identitas hanya untuk peserta yang hadir",
+            )
+        })
+        .collect()
 }
 
 pub(super) fn duplicate_refs(
@@ -1085,6 +1148,8 @@ pub(super) struct BackofficeItem {
     pub(super) employee_number: Option<String>,
     pub(super) attendance: AttendanceState,
     pub(super) source: Option<AttendanceSource>,
+    /// Identitas dicocokkan di lokasi menurut baris berlaku (US-1915 AC4); `false` bila belum dicatat.
+    pub(super) identity_confirmed: bool,
     pub(super) recorded_at: Option<OffsetDateTime>,
 }
 
@@ -1171,6 +1236,7 @@ pub(super) async fn backoffice_list(
                 employee_number: r.employee_number,
                 attendance: c.map(|c| c.status).into(),
                 source: c.map(|c| c.source),
+                identity_confirmed: c.is_some_and(|c| c.identity_confirmed),
                 recorded_at: c.map(|c| c.recorded_at),
             }
         })
@@ -1187,6 +1253,8 @@ pub(super) async fn backoffice_list(
 pub(super) struct BackofficeRecord {
     pub(super) participant_ref: Uuid,
     pub(super) status: AttendanceStatus,
+    /// Layanan Pelanggan menyatakan identitas dicocokkan di lokasi menurut laporan klinik (US-1915 AC4).
+    pub(super) identity_confirmed: bool,
 }
 
 /// Validasi bentuk permintaan Back Office: 1-[`MAX_BACKOFFICE_RECORDS`] catatan, `participant_ref` tidak berulang.
@@ -1200,8 +1268,16 @@ pub(super) fn validate_backoffice_records(
             "Jumlah catatan harus 1 sampai 100",
         )]));
     }
-    duplicate_refs(records.iter().map(|r| r.participant_ref), "participant_ref")
-        .map_err(CorporateError::Validation)
+    let mut errors =
+        identity_without_attendance(records.iter().map(|r| (r.status, r.identity_confirmed)));
+    if let Err(dup) = duplicate_refs(records.iter().map(|r| r.participant_ref), "participant_ref") {
+        errors.extend(dup);
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(CorporateError::Validation(errors))
+    }
 }
 
 /// Mencatat kehadiran dari laporan klinik oleh Layanan Pelanggan (KEPUTUSAN-1788) untuk pesanan `order_id`. Peserta di
@@ -1265,6 +1341,7 @@ pub(super) async fn backoffice_record(
                         client_id,
                         participant_id: *p,
                         status: r.status,
+                        identity_confirmed: r.identity_confirmed,
                     })
                 })
                 .collect();
@@ -1364,6 +1441,7 @@ mod tests {
                     } else {
                         AttendanceSource::Backoffice
                     },
+                    identity_confirmed: false,
                     recorded_at: OffsetDateTime::UNIX_EPOCH,
                 },
             );
@@ -1435,6 +1513,7 @@ mod tests {
         let rec = |r| PartnerAttendanceRecord {
             participant_ref: r,
             status: AttendanceStatus::Attended,
+            identity_confirmed: false,
         };
         assert!(validate_partner_records(&[rec(a), rec(new_id())]).is_ok());
         let e = validate_partner_records(&[rec(a), rec(new_id()), rec(a)]).unwrap_err();
@@ -1445,9 +1524,53 @@ mod tests {
         let bo = |r| BackofficeRecord {
             participant_ref: r,
             status: AttendanceStatus::Absent,
+            identity_confirmed: false,
         };
         let many: Vec<_> = (0..=MAX_BACKOFFICE_RECORDS).map(|_| bo(new_id())).collect();
         assert!(validate_backoffice_records(&many).is_err());
+    }
+
+    // trace: US-1915 AC4 (UP-87): konfirmasi identitas hanya bagian dari catatan Hadir; negatif untuk Tidak hadir di
+    // pesan rekanan maupun Back Office, galat per indeks bersama galat rujukan berulang.
+    #[test]
+    fn identity_confirmation_is_only_for_attended_participants() {
+        let rec = |r, status, identity_confirmed| PartnerAttendanceRecord {
+            participant_ref: r,
+            status,
+            identity_confirmed,
+        };
+        let a = new_id();
+        assert!(
+            validate_partner_records(&[
+                rec(a, AttendanceStatus::Attended, true),
+                rec(new_id(), AttendanceStatus::Absent, false),
+            ])
+            .is_ok()
+        );
+        let e = validate_partner_records(&[
+            rec(a, AttendanceStatus::Attended, true),
+            rec(new_id(), AttendanceStatus::Absent, true),
+            rec(a, AttendanceStatus::Attended, false),
+        ])
+        .unwrap_err();
+        let fields: Vec<&str> = e.iter().map(|f| f.field.as_str()).collect();
+        assert_eq!(
+            fields,
+            vec![
+                "records[1].identity_confirmed",
+                "records[2].participant_ref"
+            ]
+        );
+        let bo = BackofficeRecord {
+            participant_ref: new_id(),
+            status: AttendanceStatus::Absent,
+            identity_confirmed: true,
+        };
+        let Err(CorporateError::Validation(e)) = validate_backoffice_records(&[bo]) else {
+            panic!("harus 422");
+        };
+        assert_eq!(e[0].field, "records[0].identity_confirmed");
+        assert_eq!(e[0].code, "requires_attended");
     }
 
     // trace: ADR-009 butir 7 (kode aksi sah), KEPUTUSAN-1781 (Layanan Pelanggan)

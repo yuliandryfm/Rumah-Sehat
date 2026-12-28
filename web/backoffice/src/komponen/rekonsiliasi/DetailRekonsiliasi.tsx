@@ -10,7 +10,7 @@ import {
   type ItemRekonsiliasi,
   type KlienRekonsiliasi,
 } from "../../lib/rekonsiliasi/klien.ts";
-import { formatRupiah, formatSelisih, labelPemicu, labelPenyedia, labelStatus, labelTingkat, temuan } from "../../lib/rekonsiliasi/model.ts";
+import { formatRupiah, formatSelisih, labelPemicu, labelPenyedia, labelStatus, labelTingkat, namaMetode, temuan } from "../../lib/rekonsiliasi/model.ts";
 import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman, UbinKaca } from "../Halaman.tsx";
 import { BatasRekonsiliasi } from "./BatasRekonsiliasi.tsx";
@@ -80,7 +80,7 @@ function TabelTemuan({ judul, item, biaya }: { readonly judul: string; readonly 
                     {i.invoice_number}
                     <span className="bo-sub">{i.company_legal_name}</span>
                     <span className="bo-sub">
-                      {i.method_code} · {i.gateway_order_ref}
+                      {namaMetode(i)} · {i.gateway_order_ref}
                     </span>
                     <RingkasPonsel
                       butir={[

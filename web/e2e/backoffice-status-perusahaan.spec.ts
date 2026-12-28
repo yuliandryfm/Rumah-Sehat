@@ -207,3 +207,28 @@ test("NP-4: pengaktifan kembali ditolak bila NIB sudah dipakai perusahaan Aktif 
   expect(sql(E2E.dbSuperuser(), "SELECT status FROM app.corporate_client WHERE id = :'id'", { id: lama.id })).toBe("inactive");
   expect(await verifikator.content()).not.toContain(nib);
 });
+
+// trace: TD-2620 (standar TD-2501): di ponsel panel Detail perusahaan turun ke bawah tabel; sesudah Buka panel digulir
+// ke layar dan nama perusahaan menerima fokus, halaman tidak melebar.
+test("NP-5 (TD-2620): di 390 px panel Detail perusahaan digulir ke layar dan nama perusahaan difokus", async () => {
+  await verifikator.setViewportSize({ width: 390, height: 844 });
+  try {
+    await verifikator.goto(`${E2E.backoffice()}/perusahaan`);
+    await verifikator.getByLabel("Nama badan usaha atau NIB").fill(data.namaBadan);
+    await verifikator.getByRole("button", { name: "Cari" }).click();
+    const buka = verifikator.getByRole("button", { name: `Buka ${data.namaBadan}` });
+    await buka.scrollIntoViewIfNeeded();
+    await buka.click();
+    const panel = verifikator.getByRole("region", { name: "Detail perusahaan" });
+    const judul = panel.getByRole("heading", { level: 2, name: data.namaBadan });
+    await expect(judul).toBeFocused();
+    await expect(judul).toBeInViewport();
+    // Gulir halus selesai: awal panel berada di atas layar (scroll-margin-top), bukan sekadar terlihat sebagian.
+    await expect.poll(async () => (await panel.boundingBox())?.y ?? 999, { timeout: 5_000 }).toBeLessThan(60);
+    expect(await verifikator.evaluate(() => document.documentElement.scrollWidth), "halaman melebar di 390 px").toBeLessThanOrEqual(390);
+    const dir = process.env["E2E_CUPLIKAN_US1916"] ?? "";
+    if (dir !== "") await verifikator.screenshot({ path: `${dir}/daftar-perusahaan-sesudah-buka-ponsel.png` });
+  } finally {
+    await verifikator.setViewportSize({ width: 1440, height: 900 });
+  }
+});

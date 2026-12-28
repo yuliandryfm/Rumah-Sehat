@@ -367,6 +367,9 @@ pub(super) struct BackofficeAttendanceItemDto {
     /// Pencatat kehadiran berlaku; `null` bila belum dicatat.
     #[schema(required)]
     recorded_by: Option<BackofficeAttendanceSourceDto>,
+    /// Identitas peserta sudah dicocokkan di lokasi layanan menurut catatan berlaku (US-1915 AC4). Hasil lab lengkap
+    /// baru dirilis ke akun peserta bila Hadir dan `true`; `false` bila belum dicatat.
+    identity_confirmed: bool,
     /// Waktu kehadiran berlaku dicatat (RFC 3339); `null` bila belum dicatat.
     #[schema(required, format = DateTime, example = "2027-03-01T02:15:00Z")]
     recorded_at: Option<String>,
@@ -382,6 +385,7 @@ impl BackofficeAttendanceItemDto {
             employee_number: i.employee_number,
             attendance_status: i.attendance.into(),
             recorded_by: i.source.map(Into::into),
+            identity_confirmed: i.identity_confirmed,
             recorded_at: i.recorded_at.map(ts).transpose()?,
         })
     }
@@ -450,6 +454,10 @@ pub(super) struct BackofficeAttendanceRecordDto {
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
     participant_ref: String,
     status: BackofficeAttendanceRecordStatusDto,
+    /// Laporan klinik menyatakan identitas peserta sudah dicocokkan di lokasi layanan (US-1915 AC4). Hanya untuk
+    /// `attended`; bawaan `false`. Hasil lab lengkap baru dirilis ke akun peserta bila Hadir dan `true`.
+    #[serde(default)]
+    identity_confirmed: bool,
 }
 
 /// Catatan kehadiran dari laporan klinik: 1-100 peserta, masing-masing sekali.
@@ -560,6 +568,7 @@ fn parse_records(
             Ok(id) => out.push(BackofficeRecord {
                 participant_ref: id,
                 status: r.status.into(),
+                identity_confirmed: r.identity_confirmed,
             }),
             Err(_) => errors.push(FieldError::new(
                 format!("records[{i}].participant_ref"),
@@ -595,7 +604,7 @@ fn parse_records(
         (status = 409, description = "3290: pesanan belum Terjadwal atau Selesai. 3291: hari pelaksanaan belum tiba. 3005: kehadiran sedang dicatat bersamaan; coba lagi.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Isian tidak valid: jumlah catatan, rujukan peserta tidak valid, berulang, atau bukan peserta pesanan ini, status tidak dikenal, atau field tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid: jumlah catatan, rujukan peserta tidak valid, berulang, atau bukan peserta pesanan ini, status tidak dikenal, konfirmasi identitas untuk peserta yang tidak hadir (`records[i].identity_confirmed`), atau field tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 500, description = "Galat internal.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )

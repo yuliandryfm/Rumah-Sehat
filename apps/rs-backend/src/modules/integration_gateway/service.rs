@@ -493,9 +493,17 @@ pub(super) async fn record_registration_status(
     }
 }
 
-/// Pesan hasil lab yang isiannya sudah divalidasi bentuknya (`POST /partner/v1/lab-results`).
+/// Sasaran pesan hasil lab: pendaftaran lab (`POST /partner/v1/lab-results`) atau peserta pesanan korporat
+/// (`POST /partner/v1/corporate-lab-results`, US-1915).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum LabMessageTarget {
+    LabOrder(String),
+    CorporateParticipant(Uuid),
+}
+
+/// Pesan hasil lab yang isiannya sudah divalidasi bentuknya.
 pub(super) struct LabResultMessage {
-    pub(super) order_number: String,
+    pub(super) target: LabMessageTarget,
     pub(super) external_result_id: String,
     /// Slot PDF; `None` bila hasil hanya berisi nilai terstruktur.
     pub(super) upload_slot_id: Option<Uuid>,
@@ -539,6 +547,11 @@ fn lab_receive_error(e: lab::ReceiveError) -> GatewayError {
             "order_number",
             "unknown_order",
             "Nomor pesanan tidak dikenal sebagai pendaftaran lab rekanan ini",
+        )]),
+        E::UnknownParticipant => GatewayError::Validation(vec![FieldError::new(
+            "participant_ref",
+            "unknown_participant_ref",
+            "Peserta tidak dikenal untuk rekanan ini",
         )]),
         E::NotAccepting => GatewayError::LabResultNotAccepted,
         E::CorrectionReasonRequired => GatewayError::Validation(vec![FieldError::new(
@@ -675,7 +688,11 @@ async fn plan_rejected(
     use lab::ReceiveError as E;
     if matches!(
         e,
-        E::UnknownOrder | E::NotAccepting | E::CorrectionReasonRequired | E::NotACorrection
+        E::UnknownOrder
+            | E::UnknownParticipant
+            | E::NotAccepting
+            | E::CorrectionReasonRequired
+            | E::NotACorrection
     ) && let Some(stored) = peek_key(pool, client, idem, clock.now()).await?
     {
         return Ok(stored);
@@ -683,8 +700,8 @@ async fn plan_rejected(
     Err(lab_receive_error(e))
 }
 
-/// Hasil lab berupa PDF dan/atau nilai terstruktur dari sistem lab rekanan (US-901, TD-1100; ADR-014 butir 2-4,
-/// ADR-018). Urutan: kiriman ulang dikenali dulu (tanpa menyentuh berkas); pendaftaran dan versi diperiksa
+/// Hasil lab berupa PDF dan/atau nilai terstruktur dari sistem lab rekanan (US-901, TD-1100; peserta pesanan korporat
+/// US-1915; ADR-014 butir 2-4, ADR-018). Urutan: kiriman ulang dikenali dulu (tanpa menyentuh berkas); pendaftaran dan versi diperiksa
 /// (`lab_result`, hanya database); PDF di slot milik rekanan pemanggil, bila dikirim, divalidasi (jenis dari isi,
 /// ukuran, konten aktif); kunci wadah disiapkan dan nilai terstruktur dienkripsi (layanan kunci,
 /// sesudah slot terbukti dapat dipakai, TD-1108); lalu satu transaksi beraudit (E-06) dengan kunci idempotensi, baris
@@ -702,11 +719,15 @@ pub(super) async fn record_lab_result(
     if let Some(stored) = peek_key(pool, client, &idem, now).await? {
         return Ok(stored);
     }
+    let target = match &msg.target {
+        LabMessageTarget::LabOrder(n) => lab::ResultTarget::LabOrder(n),
+        LabMessageTarget::CorporateParticipant(r) => lab::ResultTarget::CorporateParticipant(*r),
+    };
     let planned = match lab::plan_partner_result(
         pool,
         lab::PartnerLabResult {
             partner_id: client.partner_id(),
-            order_number: &msg.order_number,
+            target,
             external_result_id: &msg.external_result_id,
             correction_reason: msg.correction_reason.as_deref(),
             tests: msg.tests.as_deref(),
@@ -781,12 +802,20 @@ pub(super) async fn record_lab_result(
             )
             .await
             .map_err(lab_receive_error)?;
-            let data = json!({
-                "order_number": recorded.order_number,
-                "external_result_id": recorded.external_result_id,
-                "version": recorded.version,
-                "received_at": received_at,
-            });
+            let data = match &recorded.target {
+                lab::RecordedTarget::LabOrder(order_number) => json!({
+                    "order_number": order_number,
+                    "external_result_id": recorded.external_result_id,
+                    "version": recorded.version,
+                    "received_at": received_at,
+                }),
+                lab::RecordedTarget::CorporateParticipant(participant_ref) => json!({
+                    "participant_ref": participant_ref.hyphenated().to_string(),
+                    "external_result_id": recorded.external_result_id,
+                    "version": recorded.version,
+                    "received_at": received_at,
+                }),
+            };
             store_key(&mut *conn, &tx_client, &idem, now, &data).await?;
             Ok((data, vec![event]))
         })

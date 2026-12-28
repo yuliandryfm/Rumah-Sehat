@@ -16,6 +16,7 @@ import {
   type Saringan,
 } from "../../lib/daftar-perusahaan/model.ts";
 import { DaftarPerusahaan } from "./DaftarPerusahaan.tsx";
+import { pasangLayar } from "../fokus-panel-uji.ts";
 
 beforeAll(() => {
   document.documentElement.lang = "id";
@@ -430,6 +431,38 @@ describe("penonaktifan dan pengaktifan kembali perusahaan (US-1916 AC2, TD-51)",
       expect(within(panel).queryByRole("button", { name: "Nonaktifkan perusahaan" })).toBeNull();
       expect(within(panel).queryByRole("button", { name: "Aktifkan kembali" })).toBeNull();
       r.unmount();
+    }
+  });
+});
+
+// trace: TD-2620 (standar TD-2501: panel detail di bawah tabel di ponsel digulir ke layar dan fokus ke judul)
+describe("panel Detail perusahaan di ponsel", () => {
+  test("Buka di ponsel: panel digulir ke layar sekali dan fokus pindah ke nama perusahaan; daftar HR yang tiba tidak menggulir ulang", async () => {
+    const { gulir, pulihkan } = pasangLayar({ ponsel: true });
+    try {
+      render(<DaftarPerusahaan csrfToken="c" klien={klien({ daftar: () => halaman([perusahaan()]), daftarHr: () => ok(daftarHr()) })} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Buka PT Sinar Contoh Nusantara" }));
+      const panel = await screen.findByRole("region", { name: "Detail perusahaan" });
+      await waitFor(() => { expect(gulir).toHaveBeenCalledTimes(1); });
+      expect(gulir.mock.contexts[0]).toBe(panel);
+      expect(document.activeElement).toBe(within(panel).getByRole("heading", { level: 2, name: "PT Sinar Contoh Nusantara" }));
+      await waitFor(() => { expect(within(panel).queryByLabelText("Memuat anggota HR")).toBeNull(); });
+      expect(gulir).toHaveBeenCalledTimes(1);
+    } finally {
+      pulihkan();
+    }
+  });
+
+  test("negatif: desktop (panel di samping tabel) tidak digulir; fokus tetap ke judul panel seperti sebelumnya", async () => {
+    const { gulir, pulihkan } = pasangLayar({ ponsel: false });
+    try {
+      render(<DaftarPerusahaan csrfToken="c" klien={klien({ daftar: () => halaman([perusahaan()]), daftarHr: () => ok(daftarHr()) })} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Buka PT Sinar Contoh Nusantara" }));
+      const panel = await screen.findByRole("region", { name: "Detail perusahaan" });
+      await waitFor(() => { expect(document.activeElement).toBe(within(panel).getByRole("heading", { level: 2 })); });
+      expect(gulir).not.toHaveBeenCalled();
+    } finally {
+      pulihkan();
     }
   });
 });

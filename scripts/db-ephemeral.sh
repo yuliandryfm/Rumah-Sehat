@@ -12,6 +12,8 @@
 # Perintah dijalankan dengan variabel (password acak sekali pakai, hanya untuk kontainer ini):
 #   RS_TEST_DB_APP_URL    login rs_api (anggota rs_app): hak runtime sungguhan
 #   RS_TEST_DB_RELAY_URL  login rs_audit_relay_login (anggota rs_audit_relay)
+#   RS_TEST_DB_PRIVACY_WORKER_URL  login rs_privacy_worker_login (anggota rs_privacy_worker): hak pekerja privasi
+#                         sungguhan, mis. pemusnahan DEK (ADR-013 butir 5, TD-2481)
 #   RS_TEST_DB_OWNER_URL  role dinamis dengan SET role = rs_migration (pemilik skema): untuk metadata
 #                         sqlx (DATABASE_URL `cargo sqlx prepare`), bukan untuk test hak akses
 # Sejak F1-T24 juga database audit ruang_sehat_audit (bootstrap db/roles/audit.sql, migrasi
@@ -169,6 +171,7 @@ fi
 # Password sekali pakai untuk role login runtime (bootstrap sengaja tanpa password, KEPUTUSAN-79).
 APP_PW="$(acak)"
 RELAY_PW="$(acak)"
+PRIVACY_PW="$(acak)"
 WRITER_PW="$(acak)"
 VERIFIER_PW="$(acak)"
 READER_PW="$(acak)"
@@ -178,6 +181,7 @@ if ! out="$(
     echo "SET client_min_messages = warning;"
     echo "SELECT format('ALTER ROLE rs_api PASSWORD %L', '$APP_PW') \\gexec"
     echo "SELECT format('ALTER ROLE rs_audit_relay_login PASSWORD %L', '$RELAY_PW') \\gexec"
+    echo "SELECT format('ALTER ROLE rs_privacy_worker_login PASSWORD %L', '$PRIVACY_PW') \\gexec"
     echo "SELECT format('ALTER ROLE rs_audit_writer_login PASSWORD %L', '$WRITER_PW') \\gexec"
     echo "SELECT format('ALTER ROLE rs_audit_verifier_login PASSWORD %L', '$VERIFIER_PW') \\gexec"
     echo "SELECT format('ALTER ROLE rs_audit_reader_login PASSWORD %L', '$READER_PW') \\gexec"
@@ -189,6 +193,7 @@ fi
 
 export RS_TEST_DB_APP_URL="postgres://rs_api:$APP_PW@127.0.0.1:$PORT/ruang_sehat?sslmode=disable"
 export RS_TEST_DB_RELAY_URL="postgres://rs_audit_relay_login:$RELAY_PW@127.0.0.1:$PORT/ruang_sehat?sslmode=disable"
+export RS_TEST_DB_PRIVACY_WORKER_URL="postgres://rs_privacy_worker_login:$PRIVACY_PW@127.0.0.1:$PORT/ruang_sehat?sslmode=disable"
 export RS_TEST_DB_OWNER_URL="$OWNER_URL"
 export RS_TEST_DB_AUDIT_WRITER_URL="postgres://rs_audit_writer_login:$WRITER_PW@127.0.0.1:$PORT/ruang_sehat_audit?sslmode=disable"
 export RS_TEST_DB_AUDIT_VERIFIER_URL="postgres://rs_audit_verifier_login:$VERIFIER_PW@127.0.0.1:$PORT/ruang_sehat_audit?sslmode=disable"

@@ -1317,7 +1317,8 @@ mod tests {
         // + 2 batalkan pendaftaran klinik/lab sesudah bayar (US-805: syarat pembatalan, batalkan dengan konfirmasi nominal)
         // + 1 riwayat konsultasi pasien (US-310 AC1, AC3)
         // + 2 batalkan pesanan konsultasi sesudah bayar (TD-1604: syarat pembatalan, batalkan dengan konfirmasi nominal)
-        assert_eq!(entries.len(), 89);
+        // + 1 hasil lab pemeriksaan korporat peserta (US-1915 AC1)
+        assert_eq!(entries.len(), 90);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {
@@ -1465,7 +1466,7 @@ mod tests {
     }
 
     // trace: US-1401 AC1, ADR-014 butir 3, KEPUTUSAN-120: endpoint Partner Integration API v1 (termasuk kehadiran
-    // peserta korporat, US-1917 AC4, dan hasil lab, US-901), semuanya klien integrasi; kebijakan klien integrasi tidak dipakai di luar /partner/v1/.
+    // peserta korporat, US-1917 AC4, hasil lab, US-901, dan hasil lab peserta korporat, US-1915), semuanya klien integrasi; kebijakan klien integrasi tidak dipakai di luar /partner/v1/.
     #[test]
     fn partner_router_is_partner_clients_only() {
         let router = partner_router();
@@ -1486,6 +1487,11 @@ mod tests {
                 (
                     "POST".to_string(),
                     "/partner/v1/corporate-attendance".to_string(),
+                    Policy::PartnerClient
+                ),
+                (
+                    "POST".to_string(),
+                    "/partner/v1/corporate-lab-results".to_string(),
                     Policy::PartnerClient
                 ),
                 (
@@ -1520,7 +1526,7 @@ mod tests {
             .iter()
             .filter(|(_, p)| **p == Policy::PartnerClient)
             .count();
-        assert_eq!(users, 7);
+        assert_eq!(users, 8);
     }
 
     // trace: ADR-028 butir 1, US-1904 AC3 (endpoint korporat hanya untuk HR, awalan /v1/corporate/)

@@ -98,6 +98,7 @@ const daftarKehadiran = (o: Partial<DaftarKehadiran> = {}): DaftarKehadiran => (
       employee_number: "EMP-001",
       attendance_status: "attended",
       recorded_by: "partner",
+      identity_confirmed: true,
       recorded_at: "2027-01-20T02:15:00Z",
     },
     {
@@ -107,6 +108,7 @@ const daftarKehadiran = (o: Partial<DaftarKehadiran> = {}): DaftarKehadiran => (
       employee_number: null,
       attendance_status: "not_recorded",
       recorded_by: null,
+      identity_confirmed: false,
       recorded_at: null,
     },
   ],
@@ -872,6 +874,7 @@ describe("ringkasan hasil peserta (US-1914, KEPUTUSAN-2600)", () => {
       employee_number: null,
       attendance_status: "attended" as const,
       recorded_by: "backoffice" as const,
+      identity_confirmed: false,
       recorded_at: "2027-01-20T02:15:00Z",
     }));
     const catatRingkasan = vi
@@ -909,6 +912,7 @@ describe("ringkasan hasil peserta (US-1914, KEPUTUSAN-2600)", () => {
       employee_number: null,
       attendance_status: "absent" as const,
       recorded_by: "backoffice" as const,
+      identity_confirmed: false,
       recorded_at: "2027-01-20T02:15:00Z",
     };
     const d = daftarKehadiran();

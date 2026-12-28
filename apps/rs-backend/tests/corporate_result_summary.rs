@@ -16,6 +16,8 @@
 //! Tidak hadir, belum dicatat, atau dikoreksi menjadi Tidak hadir `422` `not_attended` untuk seluruh permintaan
 //! (KEPUTUSAN-2813); peserta yang dihapus atau dianonimkan tanpa nama dan nomor induk di daftar, detail, dan ekspor
 //! (KEPUTUSAN-3106). Kehadiran dicatat lewat endpoint Back Office sungguhan (pola `corporate_attendance.rs`).
+//! Pemusnahan DEK lewat role pekerja privasi sungguhan (`RS_TEST_DB_PRIVACY_WORKER_URL`, TD-2481): ringkasan itu tampil
+//! "Ringkasan tidak tersedia"; `rs_api` tidak dapat memusnahkan dan DEK yang dimusnahkan tidak dapat dipulihkan.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -2013,4 +2015,132 @@ async fn removed_participants_sort_after_registered_ones_in_result_summaries() {
             "{csv}"
         );
     }
+}
+
+// trace: TD-2481; ADR-013 butir 5 (pemusnahan DEK hanya oleh `rs_privacy_worker`, satu arah KEPUTUSAN-66); US-1914 AC2,
+// AC5. DEK satu ringkasan dimusnahkan lewat role pekerja privasi sungguhan (login `rs_privacy_worker_login`), lalu
+// ekspor, daftar, dan detail HR menyatakan "Ringkasan tidak tersedia" untuk peserta itu walau DEK-nya sempat di cache
+// keyring. Negatif: role runtime `rs_api` tidak dapat memusnahkan DEK; DEK yang sudah dimusnahkan tidak dapat dipulihkan.
+#[tokio::test]
+async fn export_shows_a_summary_as_unavailable_after_its_key_is_destroyed_by_the_privacy_worker() {
+    let w = world().await;
+    let privacy = pool("RS_TEST_DB_PRIVACY_WORKER_URL").await;
+    let (c, b, cs) = w.scheduled_order().await;
+    let ani = w.member(&c, b.order, "Ani Musnah", Some("EMP-201")).await;
+    let bayu = w.member(&c, b.order, "Bayu Musnah", Some("EMP-202")).await;
+    for m in [ani, bayu] {
+        let p = w.linked(&c, b.order, m).await;
+        w.consent(&p, b.order, "granted").await;
+    }
+    w.attend(&cs, b.order, &[(ani, "attended"), (bayu, "attended")])
+        .await;
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path_record(b.order),
+            &json!({"records": [record(ani, "fit"), record(bayu, "fit_with_notes")]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Ekspor pertama membuka kedua DEK (cache keyring terisi).
+    let r = w.get("korporat", &c.hr, &path_export(b.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["content"].as_str().unwrap(),
+        "\u{FEFF}\"Nama\",\"Nomor induk karyawan\",\"Ringkasan\"\r\n\
+         \"Ani Musnah\",\"EMP-201\",\"Fit\"\r\n\
+         \"Bayu Musnah\",\"EMP-202\",\"Fit dengan catatan\"\r\n",
+        "{}",
+        r.body
+    );
+
+    let bayu_key: Uuid = sqlx::query_scalar(
+        "SELECT data_key_id FROM app.corporate_result_summary \
+         WHERE corporate_order_id = $1 AND corporate_participant_id = $2",
+    )
+    .bind(b.order)
+    .bind(bayu.participant)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    let shred = "UPDATE app.data_key SET wrapped_dek = NULL, shredded_at = now(), shred_reason = 'erasure_request' \
+                 WHERE id = $1";
+
+    // Negatif: role runtime tidak punya hak UPDATE atas data_key (42501); DEK tetap utuh.
+    let e = sqlx::query(shred)
+        .bind(bayu_key)
+        .execute(&w.app)
+        .await
+        .expect_err("rs_api tidak boleh memusnahkan DEK");
+    assert_eq!(
+        e.as_database_error().and_then(|d| d.code()).as_deref(),
+        Some("42501"),
+        "{e}"
+    );
+    let shredded: Option<time::OffsetDateTime> =
+        sqlx::query_scalar("SELECT shredded_at FROM app.data_key WHERE id = $1")
+            .bind(bayu_key)
+            .fetch_one(&w.app)
+            .await
+            .unwrap();
+    assert!(shredded.is_none());
+
+    // Pemusnahan lewat role pekerja privasi sungguhan.
+    let n = sqlx::query(shred)
+        .bind(bayu_key)
+        .execute(&privacy)
+        .await
+        .unwrap()
+        .rows_affected();
+    assert_eq!(n, 1);
+
+    // Negatif: satu arah; DEK yang sudah dimusnahkan tidak dapat dibungkus ulang, juga oleh pekerja privasi.
+    let e = sqlx::query(
+        "UPDATE app.data_key SET wrapped_dek = '\\x01'::bytea, shredded_at = NULL, shred_reason = NULL \
+         WHERE id = $1",
+    )
+    .bind(bayu_key)
+    .execute(&privacy)
+    .await
+    .expect_err("DEK yang dimusnahkan tidak boleh dipulihkan");
+    assert_eq!(
+        e.as_database_error().and_then(|d| d.code()).as_deref(),
+        Some("42501"),
+        "{e}"
+    );
+
+    let r = w.get("korporat", &c.hr, &path_export(b.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["content"].as_str().unwrap(),
+        "\u{FEFF}\"Nama\",\"Nomor induk karyawan\",\"Ringkasan\"\r\n\
+         \"Ani Musnah\",\"EMP-201\",\"Fit\"\r\n\
+         \"Bayu Musnah\",\"EMP-202\",\"Ringkasan tidak tersedia\"\r\n",
+        "{}",
+        r.body
+    );
+    let r = w.get("korporat", &c.hr, &path_list(b.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(conclusion_of(&r, ani), json!("fit"));
+    assert!(conclusion_of(&r, bayu).is_null());
+    let r = w
+        .get("korporat", &c.hr, &path_detail(b.order, bayu.participant))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.json()["data"]["conclusion"].is_null(), "{}", r.body);
+
+    // E-12 per ekspor tetap bersubjek semua baris berkas, tanpa nilai kesimpulan.
+    let exported = w
+        .events_of(b.order, "corporate_result_summary_exported")
+        .await;
+    assert_eq!(exported.len(), 2, "{exported:?}");
+    audit_support::assert_corporate_events_clean(
+        &exported,
+        &["e_12"],
+        Some(&c.client.to_string()),
+        &["Bayu Musnah", "fit_with_notes"],
+    );
+    assert_eq!(subjects(&exported[1]).len(), 2);
 }

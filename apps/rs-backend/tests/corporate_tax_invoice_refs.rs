@@ -130,8 +130,11 @@ async fn world() -> World {
     .await
     .unwrap();
     sqlx::query(
+        // Binary test lain di DB yang sama bisa menyisipkan baris `payment_fee` dengan now() yang sama persis
+        // (UQ parsial fee_kind + effective_from); baris itu juga `taxable`, jadi cukup dilewati.
         "INSERT INTO app.corporate_fee_tax_treatment (id, fee_kind, tax_treatment, effective_from) \
-         VALUES ($1, 'payment_fee', 'taxable', now())",
+         VALUES ($1, 'payment_fee', 'taxable', now()) \
+         ON CONFLICT (fee_kind, effective_from) WHERE deleted_at IS NULL DO NOTHING",
     )
     .bind(new_id())
     .execute(&app)

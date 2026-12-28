@@ -1,5 +1,7 @@
 //! SQL modul `lab_result`: hanya tabel modul ini (`lab_result`, `lab_result_version`; DD A10.7, A10.8). Keduanya kelas T:
-//! hanya `INSERT` dan `SELECT` (ADR-004). Galat sqlx tidak pernah dicatat utuh (dapat memuat nilai).
+//! hanya `INSERT` dan `SELECT` (ADR-004). Galat sqlx tidak pernah dicatat utuh (dapat memuat nilai). Satu hasil
+//! menunjuk tepat satu sasaran (`ck_lab_result_target`): pendaftaran lab pasien (`patient_order_id`, US-901) atau peserta
+//! pesanan korporat (`corporate_order_id`, `corporate_participant_id`, `corporate_client_id`, US-1915).
 
 use foundation::Uuid;
 use sqlx::{PgConnection, PgPool};
@@ -26,6 +28,7 @@ pub(super) fn map_db(e: sqlx::Error) -> RepoError {
     if matches!(
         constraint,
         Some("uq_lab_result_patient_order_id_external_result_id")
+            | Some("uq_lab_result_corporate_participant_external_result_id")
             | Some("uq_lab_result_version_lab_result_id_version")
     ) {
         return RepoError::Unavailable;
@@ -65,11 +68,46 @@ pub(super) async fn existing_result(
     .map_err(map_db)
 }
 
+/// Hasil peserta pesanan korporat `external_result_id` beserta versi terakhirnya; `None` bila belum ada (US-1915).
+pub(super) async fn existing_corporate_result(
+    conn: &mut PgConnection,
+    corporate_order_id: Uuid,
+    corporate_participant_id: Uuid,
+    external_result_id: &str,
+) -> Result<Option<ExistingResult>, RepoError> {
+    sqlx::query_as!(
+        ExistingResult,
+        r#"SELECT r.id, r.data_key_id,
+                  (SELECT max(v.version) FROM app.lab_result_version v WHERE v.lab_result_id = r.id) AS "latest_version!"
+             FROM app.lab_result r
+            WHERE r.corporate_order_id = $1 AND r.corporate_participant_id = $2 AND r.external_result_id = $3"#,
+        corporate_order_id,
+        corporate_participant_id,
+        external_result_id,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Sasaran hasil baru.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum NewResultTarget {
+    /// Pendaftaran lab pasien.
+    LabOrder(Uuid),
+    /// Peserta pesanan korporat (tenant ikut disimpan untuk FK komposit).
+    Corporate {
+        order_id: Uuid,
+        participant_id: Uuid,
+        client_id: Uuid,
+    },
+}
+
 /// Hasil baru (versi pertama menyusul di transaksi yang sama).
 pub(super) struct NewResult<'a> {
     pub(super) id: Uuid,
     pub(super) created_at: OffsetDateTime,
-    pub(super) patient_order_id: Uuid,
+    pub(super) target: NewResultTarget,
     pub(super) partner_id: Uuid,
     pub(super) external_result_id: &'a str,
     pub(super) data_key_id: Uuid,
@@ -79,20 +117,42 @@ pub(super) async fn insert_result(
     conn: &mut PgConnection,
     r: &NewResult<'_>,
 ) -> Result<(), RepoError> {
-    sqlx::query!(
-        "INSERT INTO app.lab_result (id, created_at, patient_order_id, order_kind, partner_id, external_result_id, \
-                                     data_key_id) \
-         VALUES ($1, $2, $3, 'lab_registration', $4, $5, $6)",
-        r.id,
-        r.created_at,
-        r.patient_order_id,
-        r.partner_id,
-        r.external_result_id,
-        r.data_key_id,
-    )
-    .execute(&mut *conn)
-    .await
-    .map_err(map_db)?;
+    match r.target {
+        NewResultTarget::LabOrder(patient_order_id) => sqlx::query!(
+            "INSERT INTO app.lab_result (id, created_at, patient_order_id, order_kind, partner_id, external_result_id, \
+                                         data_key_id) \
+             VALUES ($1, $2, $3, 'lab_registration', $4, $5, $6)",
+            r.id,
+            r.created_at,
+            patient_order_id,
+            r.partner_id,
+            r.external_result_id,
+            r.data_key_id,
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(map_db)?,
+        NewResultTarget::Corporate {
+            order_id,
+            participant_id,
+            client_id,
+        } => sqlx::query!(
+            "INSERT INTO app.lab_result (id, created_at, corporate_order_id, corporate_participant_id, \
+                                         corporate_client_id, partner_id, external_result_id, data_key_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            r.id,
+            r.created_at,
+            order_id,
+            participant_id,
+            client_id,
+            r.partner_id,
+            r.external_result_id,
+            r.data_key_id,
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(map_db)?,
+    };
     Ok(())
 }
 
@@ -171,7 +231,7 @@ pub(super) async fn versions_page_of_orders(
               WHERE r.patient_order_id = ANY($1) AND (r.created_at, r.id) < ($2, $3)
               ORDER BY r.created_at DESC, r.id DESC
               LIMIT $4)
-           SELECT p.id AS lab_result_id, p.patient_order_id, p.created_at AS result_created_at,
+           SELECT p.id AS lab_result_id, p.patient_order_id AS "patient_order_id!", p.created_at AS result_created_at,
                   v.id AS version_id, v.version, v.created_at AS received_at,
                   (v.pdf_file_id IS NOT NULL) AS "has_pdf!",
                   (v.payload_enc IS NOT NULL) AS "has_values!"
@@ -188,6 +248,96 @@ pub(super) async fn versions_page_of_orders(
     .map_err(map_db)
 }
 
+/// Satu versi untuk daftar hasil peserta korporat (US-1915).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct CorporateVersionRow {
+    pub(super) lab_result_id: Uuid,
+    pub(super) corporate_order_id: Uuid,
+    pub(super) corporate_participant_id: Uuid,
+    /// `lab_result.created_at` (posisi cursor).
+    pub(super) result_created_at: OffsetDateTime,
+    pub(super) version_id: Uuid,
+    pub(super) version: i32,
+    pub(super) received_at: OffsetDateTime,
+    pub(super) has_pdf: bool,
+    pub(super) has_values: bool,
+}
+
+/// Seperti [`versions_page_of_orders`] untuk peserta pesanan korporat: pasangan `(order_ids[i], participant_ids[i])`
+/// (panjang sama), hasil terbaru lebih dulu, masing-masing dengan semua versinya menurun.
+pub(super) async fn versions_page_of_participants(
+    pool: &PgPool,
+    order_ids: &[Uuid],
+    participant_ids: &[Uuid],
+    after: Option<ResultPosition>,
+    limit: i64,
+) -> Result<Vec<CorporateVersionRow>, RepoError> {
+    let (at, id) = match after {
+        Some(p) => p,
+        None => (page_start().ok_or(RepoError::Other)?, Uuid::max()),
+    };
+    sqlx::query_as!(
+        CorporateVersionRow,
+        r#"WITH target AS (
+             SELECT u.order_id, u.participant_id FROM unnest($1::uuid[], $2::uuid[]) AS u(order_id, participant_id)),
+           page AS (
+             SELECT r.id, r.corporate_order_id, r.corporate_participant_id, r.created_at
+               FROM app.lab_result r
+               JOIN target t ON t.order_id = r.corporate_order_id AND t.participant_id = r.corporate_participant_id
+              WHERE (r.created_at, r.id) < ($3, $4)
+              ORDER BY r.created_at DESC, r.id DESC
+              LIMIT $5)
+           SELECT p.id AS lab_result_id, p.corporate_order_id AS "corporate_order_id!",
+                  p.corporate_participant_id AS "corporate_participant_id!", p.created_at AS result_created_at,
+                  v.id AS version_id, v.version, v.created_at AS received_at,
+                  (v.pdf_file_id IS NOT NULL) AS "has_pdf!",
+                  (v.payload_enc IS NOT NULL) AS "has_values!"
+             FROM page p
+             JOIN app.lab_result_version v ON v.lab_result_id = p.id
+            ORDER BY p.created_at DESC, p.id DESC, v.version DESC"#,
+        order_ids,
+        participant_ids,
+        at,
+        id,
+        limit,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Sasaran hasil yang tersimpan: pendaftaran lab atau peserta korporat (dibaca untuk pemeriksaan kepemilikan).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StoredTarget {
+    LabOrder(Uuid),
+    Corporate {
+        order_id: Uuid,
+        participant_id: Uuid,
+        client_id: Uuid,
+    },
+}
+
+/// Sasaran dari kolom baris; bentuk lain = data rusak (`ck_lab_result_target` mencegahnya).
+fn stored_target(
+    patient_order_id: Option<Uuid>,
+    corporate: (Option<Uuid>, Option<Uuid>, Option<Uuid>),
+) -> Result<StoredTarget, RepoError> {
+    match (patient_order_id, corporate) {
+        (Some(o), (None, None, None)) => Ok(StoredTarget::LabOrder(o)),
+        (None, (Some(order_id), Some(participant_id), Some(client_id))) => {
+            Ok(StoredTarget::Corporate {
+                order_id,
+                participant_id,
+                client_id,
+            })
+        }
+        _ => {
+            tracing::error!("lab_result_target_invalid");
+            Err(RepoError::Other)
+        }
+    }
+}
+
 /// Posisi awal halaman pertama: lebih akhir dari `created_at` mana pun (jam server tidak mungkin mencapai tahun 9999;
 /// masih dalam rentang `timestamptz`).
 fn page_start() -> Option<OffsetDateTime> {
@@ -200,19 +350,20 @@ fn page_start() -> Option<OffsetDateTime> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct DownloadRow {
     pub(super) lab_result_id: Uuid,
-    pub(super) patient_order_id: Uuid,
+    pub(super) target: StoredTarget,
     pub(super) version: i32,
     pub(super) pdf_file_id: Option<Uuid>,
 }
 
-/// Versi `version_id` (tanpa pemeriksaan kepemilikan; pemanggil memeriksa pesanan lewat modul pemesanan).
+/// Versi `version_id` (tanpa pemeriksaan kepemilikan; pemanggil memeriksa pesanan lewat modul pemesanan atau peserta
+/// lewat modul korporat).
 pub(super) async fn version_for_download(
     pool: &PgPool,
     version_id: Uuid,
 ) -> Result<Option<DownloadRow>, RepoError> {
-    sqlx::query_as!(
-        DownloadRow,
-        r#"SELECT r.id AS lab_result_id, r.patient_order_id, v.version, v.pdf_file_id
+    let row = sqlx::query!(
+        r#"SELECT r.id AS lab_result_id, r.patient_order_id, r.corporate_order_id, r.corporate_participant_id,
+                  r.corporate_client_id, v.version, v.pdf_file_id
              FROM app.lab_result_version v
              JOIN app.lab_result r ON r.id = v.lab_result_id
             WHERE v.id = $1"#,
@@ -220,14 +371,30 @@ pub(super) async fn version_for_download(
     )
     .fetch_optional(pool)
     .await
-    .map_err(map_db)
+    .map_err(map_db)?;
+    row.map(|r| {
+        Ok(DownloadRow {
+            lab_result_id: r.lab_result_id,
+            target: stored_target(
+                r.patient_order_id,
+                (
+                    r.corporate_order_id,
+                    r.corporate_participant_id,
+                    r.corporate_client_id,
+                ),
+            )?,
+            version: r.version,
+            pdf_file_id: r.pdf_file_id,
+        })
+    })
+    .transpose()
 }
 
 /// Satu versi beserta nilai terstruktur terenkripsinya (TD-1100).
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct DetailRow {
     pub(super) lab_result_id: Uuid,
-    pub(super) patient_order_id: Uuid,
+    pub(super) target: StoredTarget,
     pub(super) data_key_id: Uuid,
     pub(super) version: i32,
     pub(super) received_at: OffsetDateTime,
@@ -253,9 +420,9 @@ pub(super) async fn version_detail(
     pool: &PgPool,
     version_id: Uuid,
 ) -> Result<Option<DetailRow>, RepoError> {
-    sqlx::query_as!(
-        DetailRow,
-        r#"SELECT r.id AS lab_result_id, r.patient_order_id, r.data_key_id, v.version, v.created_at AS received_at,
+    let row = sqlx::query!(
+        r#"SELECT r.id AS lab_result_id, r.patient_order_id, r.corporate_order_id, r.corporate_participant_id,
+                  r.corporate_client_id, r.data_key_id, v.version, v.created_at AS received_at,
                   EXISTS (SELECT 1 FROM app.lab_result_version n
                            WHERE n.lab_result_id = v.lab_result_id AND n.version > v.version) AS "corrected!",
                   (v.pdf_file_id IS NOT NULL) AS "has_pdf!",
@@ -267,5 +434,26 @@ pub(super) async fn version_detail(
     )
     .fetch_optional(pool)
     .await
-    .map_err(map_db)
+    .map_err(map_db)?;
+    row.map(|r| {
+        Ok(DetailRow {
+            lab_result_id: r.lab_result_id,
+            target: stored_target(
+                r.patient_order_id,
+                (
+                    r.corporate_order_id,
+                    r.corporate_participant_id,
+                    r.corporate_client_id,
+                ),
+            )?,
+            data_key_id: r.data_key_id,
+            version: r.version,
+            received_at: r.received_at,
+            corrected: r.corrected,
+            has_pdf: r.has_pdf,
+            payload_enc: r.payload_enc,
+            payload_schema_version: r.payload_schema_version,
+        })
+    })
+    .transpose()
 }

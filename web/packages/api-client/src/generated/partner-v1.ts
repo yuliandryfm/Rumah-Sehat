@@ -17,11 +17,38 @@ export interface paths {
          * Kehadiran peserta pesanan korporat yang dilaksanakan rekanan pemanggil (US-1917 AC4, US-1912; KEPUTUSAN-1788):
          *     `attended` = peserta datang dan pemeriksaan dimulai pada hari layanan, `absent` = tidak hadir. Peserta dirujuk dengan
          *     `participant_ref` dari pesan `order_scheduled`. Hanya untuk pesanan Terjadwal atau Selesai dan mulai hari pelaksanaan
-         *     (tanggal jadwal di zona waktu jadwal). Mengirim status lain untuk peserta yang sama menggantikan catatan sebelumnya
-         *     (koreksi). Rujukan yang tidak dikenal, termasuk peserta pesanan rekanan lain, menolak seluruh pesan dengan jawaban
+         *     (tanggal jadwal di zona waktu jadwal). Mengirim status lain (atau konfirmasi identitas lain) untuk peserta yang sama
+         *     menggantikan catatan sebelumnya (koreksi). `identity_confirmed: true` menyatakan identitas peserta sudah dicocokkan di
+         *     lokasi (US-1915 AC4); hasil lab lengkap peserta baru terlihat di akunnya setelah itu. Rujukan yang tidak dikenal, termasuk peserta pesanan rekanan lain, menolak seluruh pesan dengan jawaban
          *     yang sama (ADR-014 butir 3). Wajib `Idempotency-Key` (kunci disimpan 7 hari). Tanpa data kesehatan.
          */
         post: operations["partner_corporate_attendance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/partner/v1/corporate-lab-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hasil lab berupa PDF dan/atau nilai per pemeriksaan untuk satu peserta pesanan korporat yang dilaksanakan rekanan
+         *     pemanggil (US-1915 AC1; alur US-901). Peserta dirujuk dengan `participant_ref` dari pesan `order_scheduled`; rujukan
+         *     yang tidak dikenal, peserta pesanan rekanan lain, atau peserta yang sudah dihapus dijawab sama (ADR-014 butir 3).
+         *     Hasil hanya diterima bila pesanan Terjadwal atau Selesai DAN peserta sudah menautkan undangannya ke akun pasien Ruang
+         *     Sehat; selain itu `409` `3225` tanpa efek (hasil tetap di sistem klinik). Hasil tampil di akun peserta setelah
+         *     kehadiran peserta tercatat Hadir dengan identitas dicocokkan di lokasi (`identity_confirmed` di
+         *     `POST /partner/v1/corporate-attendance`). HR perusahaan tidak pernah menerima hasil lengkap. `external_result_id` yang
+         *     sudah pernah dikirim untuk peserta ini = koreksi (versi baru, alasan wajib). Wajib `Idempotency-Key`.
+         */
+        post: operations["partner_corporate_lab_result_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -163,6 +190,62 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Hasil peserta yang tersimpan (kiriman ulang dengan kunci yang sama mengembalikan isi yang sama). Tanpa data pribadi. */
+        CorporateLabResultReceivedDto: {
+            /** @example HSL-0001 */
+            external_result_id: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            participant_ref: string;
+            /**
+             * Format: date-time
+             * @description Waktu pesan diterima (jam server).
+             * @example 2027-03-01T02:05:00Z
+             */
+            received_at: string;
+            /**
+             * Format: int32
+             * @description Versi tersimpan: 1 = hasil baru, lebih dari 1 = koreksi.
+             * @example 1
+             */
+            version: number;
+        };
+        /** @description Hasil lab peserta yang tersimpan. */
+        CorporateLabResultReceivedEnvelope: {
+            data: components["schemas"]["CorporateLabResultReceivedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Hasil lab satu peserta pesanan korporat yang dilaksanakan rekanan ini (US-1915): bentuk sama dengan
+         *     `POST /partner/v1/lab-results`, sasaran `participant_ref`. Tanpa `partner_id`: rekanan dari kredensial.
+         */
+        CorporateLabResultRequest: {
+            /**
+             * @description Wajib untuk koreksi (hasil dengan `external_result_id` ini sudah pernah dikirim untuk peserta ini), dilarang
+             *     untuk hasil baru; 1-500 karakter. Disimpan terenkripsi.
+             * @example Koreksi satuan hemoglobin
+             */
+            correction_reason?: string | null;
+            /**
+             * @description ID hasil di sistem lab (unik per peserta pesanan). Mengirim ID yang sama lagi = koreksi hasil itu.
+             * @example HSL-0001
+             */
+            external_result_id: string;
+            /**
+             * @description `participants[].participant_ref` dari pesan `order_scheduled` (ID peserta dalam pesanan itu).
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            participant_ref: string;
+            /**
+             * @description Nilai per pemeriksaan, 1-200 butir sesuai urutan tampil. Opsional bila `upload_slot_id` dikirim. Disimpan
+             *     terenkripsi.
+             */
+            tests?: components["schemas"]["LabTestRequest"][] | null;
+            /**
+             * @description Slot dari `POST /partner/v1/lab-result-files` yang berkas PDF-nya sudah diunggah. Opsional bila `tests` dikirim.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            upload_slot_id?: string | null;
+        };
         /** @description Objek kosong: `data` pada respons galat. */
         EmptyData: Record<string, never>;
         /**
@@ -313,6 +396,11 @@ export interface components {
         };
         /** @description Kehadiran satu peserta. */
         PartnerAttendanceRecordDto: {
+            /**
+             * @description Identitas peserta sudah dicocokkan di lokasi layanan (US-1915 AC4). Hanya untuk `attended`; bawaan `false`.
+             *     Hasil lab lengkap peserta baru dirilis ke akunnya bila catatan berlaku Hadir dan `true`.
+             */
+            identity_confirmed?: boolean;
             /**
              * @description `participants[].participant_ref` dari pesan `order_scheduled` (ID peserta dalam pesanan itu).
              * @example 01890a5d-ac96-774b-bcce-b302099a8057
@@ -813,7 +901,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 1001: isian tidak valid (jumlah catatan, rujukan bukan UUID, berulang, atau tidak dikenal untuk rekanan ini, status tidak dikenal); seluruh pesan ditolak. */
+            /** @description 1001: isian tidak valid (jumlah catatan, rujukan bukan UUID, berulang, atau tidak dikenal untuk rekanan ini, status tidak dikenal, konfirmasi identitas untuk peserta yang tidak hadir `records[i].identity_confirmed`); seluruh pesan ditolak. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -841,6 +929,124 @@ export interface operations {
                 };
             };
             /** @description 9003: layanan tidak tersedia; kirim ulang dengan kunci yang sama. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_corporate_lab_result_create: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Kunci unik per pesan dari rekanan: 1-128 karakter ASCII terlihat. Dipakai ulang hanya untuk mengirim ulang pesan yang sama. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Maks. 524.288 byte. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorporateLabResultRequest"];
+            };
+        };
+        responses: {
+            /** @description Hasil tersimpan (atau kiriman ulang pesan yang sama). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateLabResultReceivedEnvelope"];
+                };
+            };
+            /** @description 1003: JSON tidak sah, Idempotency-Key tidak ada atau tidak sah, atau badan tidak terbaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: Partner Integration API tidak diaktifkan di lingkungan ini. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3006: Idempotency-Key sudah dipakai dengan isi berbeda. 3225: pesanan peserta belum Terjadwal atau Selesai, peserta belum menautkan undangannya ke akun pasien, atau wadah hasil sudah dimusnahkan. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1005: badan melebihi 524.288 byte, atau berkas di slot melebihi 10.485.760 byte (slot tidak dapat dipakai lagi). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1004: Content-Type bukan application/json, atau isi berkas bukan PDF yang aman (slot tidak dapat dipakai lagi). */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: isian tidak valid (rujukan peserta bukan UUID atau tidak dikenal untuk rekanan ini, slot tidak dikenal/sudah dipakai/kedaluwarsa/belum diunggah, PDF dan nilai pemeriksaan sama-sama tidak dikirim, nilai pemeriksaan tidak valid dengan field `tests[i].<isian>`, alasan koreksi wajib atau dilarang). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1006: batas laju klien terlampaui. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9001: galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia, atau slot sedang diproses pesan lain; kirim ulang dengan kunci dan slot yang sama. */
             503: {
                 headers: {
                     [name: string]: unknown;

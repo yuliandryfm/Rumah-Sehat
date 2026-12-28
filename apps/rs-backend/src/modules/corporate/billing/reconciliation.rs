@@ -32,7 +32,8 @@ use super::reconciliation_domain::{
 use super::reconciliation_repo::{self as repo, NewItem, NewRun, SCHEDULED_RUN_UNIQUE};
 use crate::modules::corporate::error::CorporateError;
 use crate::modules::payment::api::{
-    GatewayFuture, GatewayOrderRef, QRIS_METHOD_CODE, StatusCheck, check_payment_status,
+    self as payment_api, GatewayFuture, GatewayOrderRef, QRIS_METHOD_CODE, StatusCheck,
+    check_payment_status,
 };
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
@@ -558,11 +559,20 @@ pub(super) async fn list(pool: &PgPool) -> Result<Vec<repo::RunRow>, CorporateEr
         .map_err(|_| CorporateError::Database)
 }
 
-/// Putaran dan temuannya; `404` bila tidak ada.
+/// Temuan satu putaran beserta nama metode dari tarif terkunci percobaannya (TD-2502).
+pub(super) struct DetailItem {
+    pub(super) row: repo::ItemRow,
+    pub(super) method_name: String,
+}
+
+/// Putaran dan temuannya; `404` bila tidak ada. Nama metode = `display_name` tarif terkunci percobaan (nama yang dilihat
+/// HR saat memilih, sama dengan tampilan percobaan pembayaran korporat dan bukti bayar; TD-1741, KEPUTUSAN-3541), dibaca
+/// sekaligus lewat api modul pembayaran. FK menjamin tarifnya ada; tarif yang tidak ditemukan = data tidak konsisten,
+/// galat internal (tidak menebak dari kode metode).
 pub(super) async fn detail(
     pool: &PgPool,
     id: Uuid,
-) -> Result<(repo::RunRow, Vec<repo::ItemRow>), CorporateError> {
+) -> Result<(repo::RunRow, Vec<DetailItem>), CorporateError> {
     let run = repo::run_by_id(pool, id)
         .await
         .map_err(|_| CorporateError::Database)?
@@ -570,6 +580,22 @@ pub(super) async fn detail(
     let items = repo::items(pool, id)
         .await
         .map_err(|_| CorporateError::Database)?;
+    let mut fee_ids: Vec<Uuid> = items.iter().map(|i| i.payment_method_fee_id).collect();
+    fee_ids.sort_unstable();
+    fee_ids.dedup();
+    let names = payment_api::locked_method_display_names(pool, &fee_ids)
+        .await
+        .map_err(|_| CorporateError::Database)?;
+    let items = items
+        .into_iter()
+        .map(|row| {
+            let method_name = names
+                .get(&row.payment_method_fee_id)
+                .cloned()
+                .ok_or(CorporateError::Internal("locked_fee_missing"))?;
+            Ok(DetailItem { row, method_name })
+        })
+        .collect::<Result<_, CorporateError>>()?;
     Ok((run, items))
 }
 

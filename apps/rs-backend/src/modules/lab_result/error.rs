@@ -55,8 +55,12 @@ pub enum ReceiveError {
     /// Nomor pesanan tidak ada, milik rekanan lain, atau bukan pendaftaran lab (US-901 AC2; jawaban sama, ADR-014
     /// butir 3).
     UnknownOrder,
+    /// `participant_ref` tidak ada, peserta pesanan rekanan lain, atau baris snapshot dihapus/dianonimkan (US-1915;
+    /// jawaban sama, ADR-014 butir 3).
+    UnknownParticipant,
     /// Pendaftaran belum atau tidak lagi menerima hasil: belum dibayar, kedaluwarsa, dibatalkan, atau pasien tidak
-    /// hadir (KEPUTUSAN-2800); atau wadah hasil sudah dimusnahkan.
+    /// hadir (KEPUTUSAN-2800); atau wadah hasil sudah dimusnahkan. Peserta korporat: pesanan belum Terjadwal/Selesai,
+    /// atau peserta belum tertaut ke tepat satu akun pasien (US-1915 AC3, PT-71 bawaan aman).
     NotAccepting,
     /// Hasil dengan ID ini sudah ada: pesan baru adalah koreksi dan wajib membawa alasan (US-901 AC3, DD A10.8).
     CorrectionReasonRequired,

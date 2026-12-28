@@ -704,6 +704,10 @@ pub(super) struct PartnerAttendanceRecordDto {
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
     participant_ref: String,
     status: PartnerAttendanceStatusDto,
+    /// Identitas peserta sudah dicocokkan di lokasi layanan (US-1915 AC4). Hanya untuk `attended`; bawaan `false`.
+    /// Hasil lab lengkap peserta baru dirilis ke akunnya bila catatan berlaku Hadir dan `true`.
+    #[serde(default)]
+    identity_confirmed: bool,
 }
 
 /// Pesan kehadiran peserta pesanan korporat: 1-500 catatan, setiap `participant_ref` sekali, boleh lintas pesanan
@@ -746,6 +750,7 @@ fn attendance_records(
             Ok(id) => out.push(corporate::PartnerAttendanceRecord {
                 participant_ref: id,
                 status: r.status.into(),
+                identity_confirmed: r.identity_confirmed,
             }),
             Err(_) => errors.push(FieldError::new(
                 format!("records[{i}].participant_ref"),
@@ -765,8 +770,9 @@ fn attendance_records(
 /// Kehadiran peserta pesanan korporat yang dilaksanakan rekanan pemanggil (US-1917 AC4, US-1912; KEPUTUSAN-1788):
 /// `attended` = peserta datang dan pemeriksaan dimulai pada hari layanan, `absent` = tidak hadir. Peserta dirujuk dengan
 /// `participant_ref` dari pesan `order_scheduled`. Hanya untuk pesanan Terjadwal atau Selesai dan mulai hari pelaksanaan
-/// (tanggal jadwal di zona waktu jadwal). Mengirim status lain untuk peserta yang sama menggantikan catatan sebelumnya
-/// (koreksi). Rujukan yang tidak dikenal, termasuk peserta pesanan rekanan lain, menolak seluruh pesan dengan jawaban
+/// (tanggal jadwal di zona waktu jadwal). Mengirim status lain (atau konfirmasi identitas lain) untuk peserta yang sama
+/// menggantikan catatan sebelumnya (koreksi). `identity_confirmed: true` menyatakan identitas peserta sudah dicocokkan di
+/// lokasi (US-1915 AC4); hasil lab lengkap peserta baru terlihat di akunnya setelah itu. Rujukan yang tidak dikenal, termasuk peserta pesanan rekanan lain, menolak seluruh pesan dengan jawaban
 /// yang sama (ADR-014 butir 3). Wajib `Idempotency-Key` (kunci disimpan 7 hari). Tanpa data kesehatan.
 #[utoipa::path(
     post,
@@ -786,7 +792,7 @@ fn attendance_records(
         (status = 409, description = "3006: Idempotency-Key sudah dipakai dengan isi berbeda. 3290: pesanan peserta belum Terjadwal atau Selesai. 3291: hari pelaksanaan belum tiba.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "1005: badan melebihi 524.288 byte.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "1004: Content-Type bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "1001: isian tidak valid (jumlah catatan, rujukan bukan UUID, berulang, atau tidak dikenal untuk rekanan ini, status tidak dikenal); seluruh pesan ditolak.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "1001: isian tidak valid (jumlah catatan, rujukan bukan UUID, berulang, atau tidak dikenal untuk rekanan ini, status tidak dikenal, konfirmasi identitas untuk peserta yang tidak hadir `records[i].identity_confirmed`); seluruh pesan ditolak.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 429, description = "1006: batas laju klien terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 500, description = "9001: galat tak terduga.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "9003: layanan tidak tersedia; kirim ulang dengan kunci yang sama.", body = ErrorEnvelope, content_type = "application/json")

@@ -6,7 +6,8 @@
 -- di-ROLLBACK. Data sintetis. Pemeriksaan saat commit sungguhan ada di apps/rs-backend/tests/payment_journal_db.rs;
 -- di sini constraint trigger dimajukan dengan SET CONSTRAINTS ... IMMEDIATE (perilaku SRC-1141).
 -- Dasar: docs/04-data-dictionary.md §0.3, §0.6 A, A13.1-A13.3; docs/05-physical-schema.md §4.5, §4.11, §12, §13 (a);
--- ADR-004, ADR-015 butir 4; KEPUTUSAN-700, KEPUTUSAN-701.
+-- ADR-004, ADR-015 butir 4; KEPUTUSAN-700, KEPUTUSAN-701. Kolom rujukan kejadian (TD-131, migrasi 20261227300000):
+-- struktur di sini, perilaku FK di db/test/tabel-app-a14-refund.sql.
 
 -- 1. Struktur.
 SELECT pg_temp.uji_nol('A13 komentar kelas: journal_account M, journal_entry dan journal_line T, modul pembayaran',
@@ -102,12 +103,42 @@ SELECT pg_temp.uji_nol('A13 index persis (DD A13.1-A13.3)',
           'CREATE UNIQUE INDEX uq_journal_entry_idempotency_key ON app.journal_entry USING btree (idempotency_key)',
           'CREATE UNIQUE INDEX uq_journal_entry_id_occurred_at ON app.journal_entry USING btree (id, occurred_at)',
           'CREATE UNIQUE INDEX uqp_journal_entry_reverses_journal_entry_id ON app.journal_entry USING btree (reverses_journal_entry_id) WHERE (reverses_journal_entry_id IS NOT NULL)',
-          'CREATE INDEX ix_journal_entry_occurred_at ON app.journal_entry USING btree (occurred_at)'])
+          'CREATE INDEX ix_journal_entry_occurred_at ON app.journal_entry USING btree (occurred_at)',
+          'CREATE INDEX ix_journal_entry_patient_order_id ON app.journal_entry USING btree (patient_order_id)',
+          'CREATE INDEX ix_journal_entry_refund_id ON app.journal_entry USING btree (refund_id) WHERE (refund_id IS NOT NULL)',
+          'CREATE INDEX ix_journal_entry_payment_capture_id ON app.journal_entry USING btree (payment_capture_id) WHERE (payment_capture_id IS NOT NULL)',
+          'CREATE INDEX ix_journal_entry_partner_obligation_id ON app.journal_entry USING btree (partner_obligation_id) WHERE (partner_obligation_id IS NOT NULL)'])
         UNION ALL
         SELECT * FROM pg_temp.uji_indeks('app.journal_line'::regclass, ARRAY[
           'CREATE UNIQUE INDEX pk_journal_line ON app.journal_line USING btree (id)',
           'CREATE UNIQUE INDEX uq_journal_line_journal_entry_id_line_no ON app.journal_line USING btree (journal_entry_id, line_no)',
           'CREATE INDEX ix_journal_line_journal_account_id_occurred_at ON app.journal_line USING btree (journal_account_id, occurred_at)'])));
+
+-- Kolom rujukan kejadian (TD-131, migrasi 20261227300000): uuid NULL (expand §11.3, tabel T tanpa backfill), FK tunggal
+-- DD A13.2, dan FK komposit konsistensi (USULAN, review DBA) beserta UQ sasarannya. Perilaku FK di
+-- db/test/tabel-app-a14-refund.sql (butuh pesanan, tangkapan, refund, dan kewajiban sintetis).
+SELECT pg_temp.uji_nol('A13 kolom rujukan kejadian: uuid NULL tanpa nilai bawaan',
+  ARRAY(SELECT format('%s: %s', c, coalesce((SELECT format('%s null=%s default=%s', format_type(a.atttypid, a.atttypmod), NOT a.attnotnull, a.atthasdef)
+                                                FROM pg_attribute a WHERE a.attrelid = 'app.journal_entry'::regclass AND a.attname = c AND NOT a.attisdropped), '<tidak ada>'))
+          FROM unnest(ARRAY['patient_order_id', 'payment_capture_id', 'refund_id', 'partner_obligation_id']) c
+         WHERE (SELECT format('%s null=%s default=%s', format_type(a.atttypid, a.atttypmod), NOT a.attnotnull, a.atthasdef)
+                  FROM pg_attribute a WHERE a.attrelid = 'app.journal_entry'::regclass AND a.attname = c AND NOT a.attisdropped)
+               IS DISTINCT FROM 'uuid null=t default=f'));
+SELECT pg_temp.uji_nol('A13 FK kolom rujukan persis dan tervalidasi (DD A13.2 + komposit konsistensi)',
+  ARRAY(SELECT x FROM (VALUES
+      ('app.journal_entry', 'fk_journal_entry_patient_order_id', 'FOREIGN KEY (patient_order_id) REFERENCES app.patient_order(id)'),
+      ('app.journal_entry', 'fk_journal_entry_payment_capture_id', 'FOREIGN KEY (payment_capture_id) REFERENCES app.payment_capture(id)'),
+      ('app.journal_entry', 'fk_journal_entry_refund_id', 'FOREIGN KEY (refund_id) REFERENCES app.refund(id)'),
+      ('app.journal_entry', 'fk_journal_entry_partner_obligation_id', 'FOREIGN KEY (partner_obligation_id) REFERENCES app.partner_obligation(id)'),
+      ('app.journal_entry', 'fk_journal_entry_refund_order', 'FOREIGN KEY (refund_id, patient_order_id) REFERENCES app.refund(id, patient_order_id)'),
+      ('app.journal_entry', 'fk_journal_entry_capture_order', 'FOREIGN KEY (payment_capture_id, patient_order_id) REFERENCES app.payment_capture(id, patient_order_id)'),
+      ('app.journal_entry', 'fk_journal_entry_obligation_refund', 'FOREIGN KEY (partner_obligation_id, refund_id) REFERENCES app.partner_obligation(id, refund_id)'),
+      ('app.refund', 'uq_refund_id_patient_order_id', 'UNIQUE (id, patient_order_id)'),
+      ('app.payment_capture', 'uq_payment_capture_id_patient_order_id', 'UNIQUE (id, patient_order_id)'),
+      ('app.partner_obligation', 'uq_partner_obligation_id_refund_id', 'UNIQUE (id, refund_id)')) v(t, n, def),
+        LATERAL (SELECT format('%s: %s valid=%s', v.n, coalesce(pg_get_constraintdef(k.oid), '<tidak ada>'), coalesce(k.convalidated, false)) AS x
+                   FROM (SELECT 1) d LEFT JOIN pg_constraint k ON k.conname = v.n AND k.conrelid = v.t::regclass) z
+         WHERE x IS DISTINCT FROM format('%s: %s valid=t', v.n, v.def)));
 
 -- 2. Perilaku. Semua di-ROLLBACK.
 BEGIN;

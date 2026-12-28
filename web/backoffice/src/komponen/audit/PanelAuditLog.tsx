@@ -8,6 +8,7 @@ import {
   LABEL_AKTOR,
   LABEL_HASIL,
   URUTAN_EVENT,
+  formatWaktuLokalWib,
   formatWibDetik,
   labelEvent,
   periksaFilter,
@@ -18,6 +19,7 @@ import {
 } from "../../lib/audit/model.ts";
 import { LayarTanpaAksesAudit } from "./LayarTanpaAksesAudit.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { useFokusPanelDetail } from "../useFokusPanelDetail.ts";
 
 export interface PanelAuditLogProps {
   readonly csrfToken: string;
@@ -208,13 +210,13 @@ function PanelDetail({ d, onTutup }: { d: DetailAudit; onTutup: () => void }) {
 
 /**
  * Ringkasan filter yang sedang DITERAPKAN pada tabel untuk tombol filter terlipat di ponsel (TD-2542, pola TD-2506):
- * label isian dan nilainya, urutan sama dengan isian. Kosong berarti semua event.
+ * label isian dan nilainya, urutan sama dengan isian; waktu dalam format tanggal Back Office (TD-2621). Kosong berarti
+ * semua event.
  */
 export function ringkasFilterAudit(f: FilterAudit): readonly string[] {
-  const waktu = (v: string) => v.replace("T", " ");
   const butir: readonly (readonly [string, string])[] = [
-    ["Dari", f.dari === "" ? "" : waktu(f.dari)],
-    ["Sampai", f.sampai === "" ? "" : waktu(f.sampai)],
+    ["Dari", f.dari === "" ? "" : formatWaktuLokalWib(f.dari)],
+    ["Sampai", f.sampai === "" ? "" : formatWaktuLokalWib(f.sampai)],
     ["Aktor", f.aktor],
     ["Peran", f.peran],
     ["Event", f.jenisEvent === "" ? "" : labelEvent(f.jenisEvent)],
@@ -250,6 +252,8 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
   const [bukaId, setBukaId] = useState<string | null>(null);
   const [detail, setDetail] = useState<DetailAudit | null>(null);
   const [galatPanel, setGalatPanel] = useState<Gagal | null>(null);
+  // Panel detail di bawah tabel (ponsel): digulir ke awal dan fokus ke judulnya setelah isi tiba (TD-2620, standar TD-2501).
+  const panelRef = useFokusPanelDetail(detail !== null || galatPanel !== null ? bukaId : null);
   // Permintaan lama yang selesai belakangan tidak boleh menimpa hasil filter yang lebih baru.
   const urutan = useRef(0);
   // Sama untuk detail: membuka event B sebelum A selesai dimuat tidak boleh memunculkan detail A di bawah B (F-1).
@@ -550,7 +554,7 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
         </section>
 
         {bukaId === null ? null : (
-          <section aria-label="Detail event" className="bo-verif-detail">
+          <section ref={panelRef} aria-label="Detail event" className="bo-verif-detail">
             {detail === null && galatPanel === null ? <Card loading aria-label="Memuat detail" /> : null}
             {galatPanel === null ? null : (
               <Alert variant="danger" title="Detail gagal dimuat">

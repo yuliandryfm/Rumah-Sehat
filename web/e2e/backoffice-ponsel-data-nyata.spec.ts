@@ -29,7 +29,7 @@
 
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { LABEL_DOKUMEN, aktivasiDariEmail, angka, dataPerusahaan, daftarPerusahaan, masuk, masukPertama, pngSintetis, unggahDokumen, type DataPerusahaan } from "./lib/alur.ts";
-import { pasangTarifBayar } from "./lib/bayar.ts";
+import { pasangTarifBayar, type MetodeUji } from "./lib/bayar.ts";
 import { buatAdmin, passwordAcak } from "./lib/fixture.ts";
 import { buatPaket, pasangTarifPpn } from "./lib/katalog.ts";
 import { kasusNominalBerbedaSql, putaranDitolak, putaranTerjadwalSql, tanggalBisnisWib } from "./lib/keuangan-ponsel.ts";
@@ -59,6 +59,7 @@ let invTutup: InvoiceLama;
 let invKasus: InvoiceLama;
 let putaranKemarin = "";
 let putaranKosong = "";
+let metodeVa: MetodeUji;
 let perusahaanV: DataPerusahaan;
 let perusahaanR: DataPerusahaan;
 
@@ -154,6 +155,7 @@ test.beforeAll(async ({ browser }) => {
   pasangTarifPpn(1_100);
   const paket = buatPaket({ awalan: "DataNyata", hargaRekanan: 300_000, marginBp: 1_000, min: 1, maks: 500, onsite: true });
   const metode = pasangTarifBayar(BIAYA_VA);
+  metodeVa = metode;
   k = perusahaanAktifSql("Kenanga Prima Nusantara");
   invTutup = invoiceLewatJatuhTempo(k.nib, k.emailHr, paket.namaLayanan, 12, 0);
   invKasus = invoiceLewatJatuhTempo(k.nib, k.emailHr, paket.namaLayanan, 8, 2);
@@ -353,6 +355,9 @@ test("DN-4 (TD-2000): detail putaran job harian di 390 px: bantuan Job harian da
   await expect(keuangan.getByText("Ada temuan tingkat tinggi")).toBeVisible();
   const cek = keuangan.getByRole("table", { name: "Cek status percobaan pembayaran" });
   await expect(cek.getByText(invKasus.nomor)).toBeVisible();
+  // TD-2502: Keuangan membaca nama metode yang dilihat HR (nama tarif terkunci), bukan kode metode mentah.
+  await expect(cek.getByText(new RegExp(`^${metodeVa.namaVa} · KP-`))).toBeVisible();
+  await expect(cek).not.toContainText(metodeVa.kodeVa);
   const h = { nama: "dn4-terjadwal-temuan", sembunyi: ["Temuan", "Status di aplikasi", "Status payment gateway", "Nominal"], kunci: ["Tingkat", "Invoice dan perusahaan"] };
   await periksaDesktop(keuangan, cek, h);
   await periksaPonsel(keuangan, cek, h);

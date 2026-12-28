@@ -4,6 +4,8 @@
 -- memeriksa struktur khusus dan perilaku dengan role sungguhan: hasil hanya untuk pendaftaran LAB milik rekanan
 -- pengirim (FK komposit), rantai versi lurus tanpa lubang (ADR-004), koreksi wajib beralasan, satu berkas satu versi,
 -- dan satu pemilik slot. Satu transaksi yang di-ROLLBACK. Data sintetis.
+-- Migrasi 20261227410000 (US-1915): sasaran kedua peserta pesanan korporat (FK komposit ke peserta beku pesanan,
+-- ck_lab_result_target tepat satu sasaran, UQ per peserta, penjaga rekanan pelaksana tg_lab_result_corporate_guard).
 
 -- 1. Struktur khusus.
 SELECT pg_temp.uji_nol('A10 US-901: komentar kelas T, hak persis, FK persis, CHECK/UQ persis, index persis, trigger persis',
@@ -20,7 +22,7 @@ SELECT pg_temp.uji_nol('A10 US-901: komentar kelas T, hak persis, FK persis, CHE
          WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT'
         UNION ALL
         SELECT format('hak kolom %s: %s', t, coalesce(a.k, '<kosong>'))
-          FROM (VALUES ('app.lab_result', 'rs_privacy_worker:created_at:SELECT,rs_privacy_worker:data_key_id:SELECT,rs_privacy_worker:id:SELECT,rs_privacy_worker:patient_order_id:SELECT'),
+          FROM (VALUES ('app.lab_result', 'rs_privacy_worker:corporate_client_id:SELECT,rs_privacy_worker:corporate_order_id:SELECT,rs_privacy_worker:corporate_participant_id:SELECT,rs_privacy_worker:created_at:SELECT,rs_privacy_worker:data_key_id:SELECT,rs_privacy_worker:id:SELECT,rs_privacy_worker:patient_order_id:SELECT'),
                        ('app.lab_result_version', 'rs_privacy_worker:created_at:SELECT,rs_privacy_worker:id:SELECT,rs_privacy_worker:lab_result_id:SELECT,rs_privacy_worker:pdf_file_id:SELECT')) v(t, harap),
                LATERAL (SELECT string_agg(pg_get_userbyid(x.grantee) || ':' || a.attname || ':' || x.privilege_type, ',' ORDER BY a.attname, x.privilege_type) AS k
                           FROM pg_attribute a, aclexplode(a.attacl) x
@@ -29,7 +31,8 @@ SELECT pg_temp.uji_nol('A10 US-901: komentar kelas T, hak persis, FK persis, CHE
         UNION ALL
         SELECT format('FK %s: %s', t, coalesce(f.x, '<kosong>'))
           FROM (VALUES ('app.lab_result',
-                        'fk_lab_result_created_by=FOREIGN KEY (created_by) REFERENCES app.account(id);'
+                        'fk_lab_result_corporate_order_participant=FOREIGN KEY (corporate_order_id, corporate_participant_id, corporate_client_id) REFERENCES app.corporate_order_participant(corporate_order_id, corporate_participant_id, corporate_client_id);'
+                        || 'fk_lab_result_created_by=FOREIGN KEY (created_by) REFERENCES app.account(id);'
                         || 'fk_lab_result_data_key=FOREIGN KEY (data_key_id, id) REFERENCES app.data_key(id, container_id);'
                         || 'fk_lab_result_patient_order_kind_partner=FOREIGN KEY (patient_order_id, order_kind, partner_id) REFERENCES app.patient_order(id, order_kind, partner_id)'),
                        ('app.lab_result_version',
@@ -43,7 +46,7 @@ SELECT pg_temp.uji_nol('A10 US-901: komentar kelas T, hak persis, FK persis, CHE
         UNION ALL
         SELECT format('CHECK/UQ %s: %s', t, coalesce(k.x, '<kosong>'))
           FROM (VALUES ('app.lab_result',
-                        'ck_lab_result_external_result_id,ck_lab_result_order_kind,uq_lab_result_data_key_id,uq_lab_result_patient_order_id_external_result_id'),
+                        'ck_lab_result_external_result_id,ck_lab_result_order_kind,ck_lab_result_target,uq_lab_result_corporate_participant_external_result_id,uq_lab_result_data_key_id,uq_lab_result_patient_order_id_external_result_id'),
                        ('app.lab_result_version',
                         'ck_lab_result_version_content,ck_lab_result_version_correction_reason,ck_lab_result_version_correction_reason_enc_format,ck_lab_result_version_payload_enc_format,ck_lab_result_version_payload_schema_version,ck_lab_result_version_version,uq_lab_result_version_lab_result_id_version,uq_lab_result_version_pdf_file_id')) v(t, harap),
                LATERAL (SELECT string_agg(conname, ',' ORDER BY conname) AS x FROM pg_constraint
@@ -52,6 +55,7 @@ SELECT pg_temp.uji_nol('A10 US-901: komentar kelas T, hak persis, FK persis, CHE
         UNION ALL
         SELECT pg_temp.uji_indeks('app.lab_result', ARRAY[
           'CREATE UNIQUE INDEX pk_lab_result ON app.lab_result USING btree (id)',
+          'CREATE UNIQUE INDEX uq_lab_result_corporate_participant_external_result_id ON app.lab_result USING btree (corporate_order_id, corporate_participant_id, external_result_id)',
           'CREATE UNIQUE INDEX uq_lab_result_data_key_id ON app.lab_result USING btree (data_key_id)',
           'CREATE UNIQUE INDEX uq_lab_result_patient_order_id_external_result_id ON app.lab_result USING btree (patient_order_id, external_result_id)'])
         UNION ALL
@@ -64,7 +68,13 @@ SELECT pg_temp.uji_nol('A10 US-901: komentar kelas T, hak persis, FK persis, CHE
           FROM unnest(ARRAY['app.lab_result', 'app.lab_result_version']) t,
                LATERAL (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS x FROM pg_trigger
                          WHERE tgrelid = t::regclass AND NOT tgisinternal) s
-         WHERE s.x IS DISTINCT FROM format('tg_%s_reject_truncate,tg_%s_reject_ud', split_part(t, '.', 2), split_part(t, '.', 2))
+         WHERE s.x IS DISTINCT FROM CASE t WHEN 'app.lab_result' THEN 'tg_lab_result_corporate_guard,' ELSE '' END
+                                   || format('tg_%s_reject_truncate,tg_%s_reject_ud', split_part(t, '.', 2), split_part(t, '.', 2))
+        UNION ALL
+        SELECT 'fungsi penjaga hasil korporat bukan SECURITY INVOKER, search_path tidak tetap, atau dapat dieksekusi PUBLIC'
+          FROM pg_proc p WHERE p.oid = 'app.fn_lab_result_corporate_guard()'::regprocedure
+           AND (p.prosecdef OR has_function_privilege('public', p.oid, 'EXECUTE')
+                OR p.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp'])
         UNION ALL
         SELECT format('upload_slot: %s', x)
           FROM (SELECT string_agg(conname || '=' || pg_get_constraintdef(oid), ';' ORDER BY conname) AS x FROM pg_constraint
@@ -99,6 +109,35 @@ SELECT f, 'clinical', 'files/a10-' || right(f::text, 4), 'lab_result_pdf', '0000
        'lab_result', '00000000-0000-7000-8000-0000000a1041', 'application/pdf', 100, '\x00', now()
   FROM unnest(ARRAY['00000000-0000-7000-8000-0000000a1051', '00000000-0000-7000-8000-0000000a1052',
                     '00000000-0000-7000-8000-0000000a1053']::uuid[]) f;
+-- Fixture korporat US-1915 (pola A20): HR, perusahaan C1 dan C2, pesanan O1 Terjadwal dan O2 Menunggu pembayaran
+-- (pelaksana R1), peserta beku P1 di O1 dan O2, P2 di O1 dihapus, P3 di O1 dianonimkan; DEK wadah L1-L3.
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at) VALUES
+  ('00000000-0000-7000-8000-0000000a10c1', 'corporate_admin', 'korporat', 'sub-a10-hasil-hr', 'a10-hasil-hr@contoh.invalid', 'active', now());
+INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES
+  ('00000000-0000-7000-8000-0000000a10c2', 'PT Hasil Korporat Sintetis', '9900000000710', '9900000000000710', 'Jl. Uji Hasil 1', '0210000710', 'active', 'self_registered'),
+  ('00000000-0000-7000-8000-0000000a10c3', 'PT Hasil Lain Sintetis', '9900000000711', '9900000000000711', 'Jl. Uji Hasil 2', '0210000711', 'active', 'self_registered');
+INSERT INTO app.service_type (id, code, name, package_kind) VALUES
+  ('00000000-0000-7000-8000-0000000a10c4', 'mcu_hasil_a10_uji', 'MCU hasil uji', 'mass_mcu');
+INSERT INTO app.partner_service_offer (id, partner_id, service_type_id) VALUES
+  ('00000000-0000-7000-8000-0000000a10c5', '00000000-0000-7000-8000-0000000a1011', '00000000-0000-7000-8000-0000000a10c4');
+INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, location_kind, participant_count) VALUES
+  ('00000000-0000-7000-8000-0000000a10c6', '00000000-0000-7000-8000-0000000a10c1', '00000000-0000-7000-8000-0000000a10c2', '00000000-0000-7000-8000-0000000a10c5', '00000000-0000-7000-8000-0000000a1011', 'partner_site', 5),
+  ('00000000-0000-7000-8000-0000000a10c7', '00000000-0000-7000-8000-0000000a10c1', '00000000-0000-7000-8000-0000000a10c2', '00000000-0000-7000-8000-0000000a10c5', '00000000-0000-7000-8000-0000000a1011', 'partner_site', 5);
+INSERT INTO app.corporate_order_state (corporate_order_id, status, version, corporate_client_id) VALUES
+  ('00000000-0000-7000-8000-0000000a10c6', 'scheduled', 3, '00000000-0000-7000-8000-0000000a10c2'),
+  ('00000000-0000-7000-8000-0000000a10c7', 'awaiting_payment', 1, '00000000-0000-7000-8000-0000000a10c2');
+INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, email, birth_date)
+SELECT p, '00000000-0000-7000-8000-0000000a10c2', 'Peserta Hasil ' || right(p::text, 2), 'hasil-' || right(p::text, 2) || '@contoh.invalid', DATE '1990-01-01'
+  FROM unnest(ARRAY['00000000-0000-7000-8000-0000000a10c8', '00000000-0000-7000-8000-0000000a10c9', '00000000-0000-7000-8000-0000000a10ca']::uuid[]) p;
+INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, email, birth_date, deleted_at, delete_reason, anonymized_at) VALUES
+  ('00000000-0000-7000-8000-0000000a10d1', '00000000-0000-7000-8000-0000000a10c6', '00000000-0000-7000-8000-0000000a10c2', '00000000-0000-7000-8000-0000000a10c8', 'Peserta Hasil c8', 'hasil-c8@contoh.invalid', DATE '1990-01-01', NULL, NULL, NULL),
+  ('00000000-0000-7000-8000-0000000a10d2', '00000000-0000-7000-8000-0000000a10c6', '00000000-0000-7000-8000-0000000a10c2', '00000000-0000-7000-8000-0000000a10c9', 'Peserta Hasil c9', 'hasil-c9@contoh.invalid', DATE '1990-01-01', now(), 'Uji hapus', NULL),
+  ('00000000-0000-7000-8000-0000000a10d3', '00000000-0000-7000-8000-0000000a10c6', '00000000-0000-7000-8000-0000000a10c2', '00000000-0000-7000-8000-0000000a10ca', 'Peserta Anonim', 'anonim-ca@contoh.invalid', DATE '1990-01-01', NULL, NULL, now()),
+  ('00000000-0000-7000-8000-0000000a10d4', '00000000-0000-7000-8000-0000000a10c7', '00000000-0000-7000-8000-0000000a10c2', '00000000-0000-7000-8000-0000000a10c8', 'Peserta Hasil c8', 'hasil-c8@contoh.invalid', DATE '1990-01-01', NULL, NULL, NULL);
+INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref) VALUES
+  ('00000000-0000-7000-8000-0000000a10f1', 'lab_result', '00000000-0000-7000-8000-0000000a10e1', '\x0102', 'uji-kek:v1'),
+  ('00000000-0000-7000-8000-0000000a10f2', 'lab_result', '00000000-0000-7000-8000-0000000a10e2', '\x0102', 'uji-kek:v1'),
+  ('00000000-0000-7000-8000-0000000a10f3', 'lab_result', '00000000-0000-7000-8000-0000000a10e3', '\x0102', 'uji-kek:v1');
 SET LOCAL session_replication_role = origin;
 
 SELECT pg_temp.uji_boleh('A10 US-901 AC1: hasil untuk pendaftaran lab milik rekanan pengirim', 'rs_api',
@@ -121,6 +160,40 @@ SELECT pg_temp.uji_tolak('A10 NEG DD §0.2: DEK wadah lain', 'rs_api',
 SELECT pg_temp.uji_tolak('A10 NEG: bentuk external_result_id', 'rs_api',
   'INSERT INTO app.lab_result (id, patient_order_id, order_kind, partner_id, external_result_id, data_key_id) VALUES (''00000000-0000-7000-8000-0000000a1042'', ''00000000-0000-7000-8000-0000000a1021'', ''lab_registration'', ''00000000-0000-7000-8000-0000000a1011'', '' spasi'', ''00000000-0000-7000-8000-0000000a1032'')',
   '23514', 'ck_lab_result_external_result_id');
+SELECT pg_temp.uji_tolak('A10 NEG US-1915: hasil tanpa sasaran', 'rs_api',
+  'INSERT INTO app.lab_result (id, partner_id, external_result_id, data_key_id) VALUES (''00000000-0000-7000-8000-0000000a1042'', ''00000000-0000-7000-8000-0000000a1011'', ''HSL-0002'', ''00000000-0000-7000-8000-0000000a1032'')',
+  '23514', 'ck_lab_result_target');
+SELECT pg_temp.uji_tolak('A10 NEG US-1915: hasil dengan dua sasaran', 'rs_api',
+  'INSERT INTO app.lab_result (id, patient_order_id, order_kind, partner_id, external_result_id, data_key_id, corporate_order_id, corporate_participant_id, corporate_client_id) VALUES (''00000000-0000-7000-8000-0000000a1042'', ''00000000-0000-7000-8000-0000000a1021'', ''lab_registration'', ''00000000-0000-7000-8000-0000000a1011'', ''HSL-0002'', ''00000000-0000-7000-8000-0000000a1032'', gen_random_uuid(), gen_random_uuid(), gen_random_uuid())',
+  '23514', 'ck_lab_result_target');
+SELECT pg_temp.uji_tolak('A10 NEG US-1915: peserta pesanan korporat tak dikenal', 'rs_api',
+  'INSERT INTO app.lab_result (id, partner_id, external_result_id, data_key_id, corporate_order_id, corporate_participant_id, corporate_client_id) VALUES (''00000000-0000-7000-8000-0000000a1042'', ''00000000-0000-7000-8000-0000000a1011'', ''HSL-0002'', ''00000000-0000-7000-8000-0000000a1032'', gen_random_uuid(), gen_random_uuid(), gen_random_uuid())',
+  '23503', 'fk_lab_result_corporate_order_participant');
+
+-- US-1915: hasil peserta pesanan korporat (penjaga tg_lab_result_corporate_guard, FK peserta beku, UQ per peserta).
+SELECT pg_temp.uji_boleh('A10 US-1915 AC1: hasil peserta dari rekanan pelaksana', 'rs_api',
+  'INSERT INTO app.lab_result (id, partner_id, external_result_id, data_key_id, corporate_order_id, corporate_participant_id, corporate_client_id) VALUES (''00000000-0000-7000-8000-0000000a10e1'', ''00000000-0000-7000-8000-0000000a1011'', ''MCU-0001'', ''00000000-0000-7000-8000-0000000a10f1'', ''00000000-0000-7000-8000-0000000a10c6'', ''00000000-0000-7000-8000-0000000a10c8'', ''00000000-0000-7000-8000-0000000a10c2'')', 1);
+SELECT pg_temp.uji_tolak('A10 NEG US-1915 ADR-014: hasil peserta dari rekanan bukan pelaksana', 'rs_api',
+  'INSERT INTO app.lab_result (id, partner_id, external_result_id, data_key_id, corporate_order_id, corporate_participant_id, corporate_client_id) VALUES (''00000000-0000-7000-8000-0000000a10e2'', ''00000000-0000-7000-8000-0000000a1012'', ''MCU-0002'', ''00000000-0000-7000-8000-0000000a10f2'', ''00000000-0000-7000-8000-0000000a10c6'', ''00000000-0000-7000-8000-0000000a10c8'', ''00000000-0000-7000-8000-0000000a10c2'')',
+  '23514', 'ck_lab_result_corporate_executing_partner');
+SELECT pg_temp.uji_tolak('A10 NEG US-1915 ADR-028: peserta dan pesanan sah dengan perusahaan lain', 'rs_api',
+  'INSERT INTO app.lab_result (id, partner_id, external_result_id, data_key_id, corporate_order_id, corporate_participant_id, corporate_client_id) VALUES (''00000000-0000-7000-8000-0000000a10e2'', ''00000000-0000-7000-8000-0000000a1011'', ''MCU-0002'', ''00000000-0000-7000-8000-0000000a10f2'', ''00000000-0000-7000-8000-0000000a10c6'', ''00000000-0000-7000-8000-0000000a10c8'', ''00000000-0000-7000-8000-0000000a10c3'')',
+  '23503', 'fk_lab_result_corporate_order_participant');
+SELECT pg_temp.uji_tolak('A10 NEG US-1915: sasaran korporat tidak utuh', 'rs_api',
+  'INSERT INTO app.lab_result (id, partner_id, external_result_id, data_key_id, corporate_order_id, corporate_participant_id, corporate_client_id) VALUES (''00000000-0000-7000-8000-0000000a10e2'', ''00000000-0000-7000-8000-0000000a1011'', ''MCU-0002'', ''00000000-0000-7000-8000-0000000a10f2'', ''00000000-0000-7000-8000-0000000a10c6'', ''00000000-0000-7000-8000-0000000a10c8'', NULL)',
+  '23514', 'ck_lab_result_target');
+SELECT pg_temp.uji_tolak('A10 NEG US-1915 DD A10.7: external_result_id ganda untuk peserta yang sama', 'rs_api',
+  'INSERT INTO app.lab_result (id, partner_id, external_result_id, data_key_id, corporate_order_id, corporate_participant_id, corporate_client_id) VALUES (''00000000-0000-7000-8000-0000000a10e3'', ''00000000-0000-7000-8000-0000000a1011'', ''MCU-0001'', ''00000000-0000-7000-8000-0000000a10f3'', ''00000000-0000-7000-8000-0000000a10c6'', ''00000000-0000-7000-8000-0000000a10c8'', ''00000000-0000-7000-8000-0000000a10c2'')',
+  '23505', 'uq_lab_result_corporate_participant_external_result_id');
+SELECT pg_temp.uji_tolak('A10 NEG US-1915: pesanan belum Terjadwal/Selesai', 'rs_api',
+  'INSERT INTO app.lab_result (id, partner_id, external_result_id, data_key_id, corporate_order_id, corporate_participant_id, corporate_client_id) VALUES (''00000000-0000-7000-8000-0000000a10e2'', ''00000000-0000-7000-8000-0000000a1011'', ''MCU-0002'', ''00000000-0000-7000-8000-0000000a10f2'', ''00000000-0000-7000-8000-0000000a10c7'', ''00000000-0000-7000-8000-0000000a10c8'', ''00000000-0000-7000-8000-0000000a10c2'')',
+  '23514', 'ck_lab_result_corporate_order_status');
+SELECT pg_temp.uji_tolak('A10 NEG US-1915: peserta beku dihapus', 'rs_api',
+  'INSERT INTO app.lab_result (id, partner_id, external_result_id, data_key_id, corporate_order_id, corporate_participant_id, corporate_client_id) VALUES (''00000000-0000-7000-8000-0000000a10e2'', ''00000000-0000-7000-8000-0000000a1011'', ''MCU-0002'', ''00000000-0000-7000-8000-0000000a10f2'', ''00000000-0000-7000-8000-0000000a10c6'', ''00000000-0000-7000-8000-0000000a10c9'', ''00000000-0000-7000-8000-0000000a10c2'')',
+  '23514', 'ck_lab_result_corporate_participant_live');
+SELECT pg_temp.uji_tolak('A10 NEG US-1915: peserta beku dianonimkan', 'rs_api',
+  'INSERT INTO app.lab_result (id, partner_id, external_result_id, data_key_id, corporate_order_id, corporate_participant_id, corporate_client_id) VALUES (''00000000-0000-7000-8000-0000000a10e2'', ''00000000-0000-7000-8000-0000000a1011'', ''MCU-0002'', ''00000000-0000-7000-8000-0000000a10f2'', ''00000000-0000-7000-8000-0000000a10c6'', ''00000000-0000-7000-8000-0000000a10ca'', ''00000000-0000-7000-8000-0000000a10c2'')',
+  '23514', 'ck_lab_result_corporate_participant_live');
 
 SELECT pg_temp.uji_boleh('A10 US-901 AC1: versi 1 dengan PDF', 'rs_api',
   'INSERT INTO app.lab_result_version (id, lab_result_id, version, pdf_file_id, payload_schema_version) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a1041'', 1, ''00000000-0000-7000-8000-0000000a1051'', 1)', 1);

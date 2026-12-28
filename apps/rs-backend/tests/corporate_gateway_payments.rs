@@ -2301,7 +2301,8 @@ fn recon_item<'a>(detail: &'a Value, attempt: &str, kind: &str) -> Option<&'a Va
 }
 
 // trace: US-1924 AC1 (cek status percobaan belum final, temuan untuk Keuangan), AC4 (selisih biaya hanya ditandai),
-// ADR-036 butir 8; negatif: bukan Keuangan 403 (termasuk Super Admin), tanpa login 401, putaran tidak ada 404
+// ADR-036 butir 8, TD-2502 (nama metode dari tarif terkunci); negatif: bukan Keuangan 403 (termasuk Super Admin), tanpa
+// login 401, putaran tidak ada 404, nama tarif yang berlaku sesudah HR memilih tidak dipakai
 #[tokio::test]
 async fn finance_runs_the_reconciliation_and_reads_the_findings() {
     let w = world().await;
@@ -2330,6 +2331,30 @@ async fn finance_runs_the_reconciliation_and_reads_the_findings() {
     );
     w.fee_report.set(&cap_ref, QRIS_MDR + 440);
     let money_before = w.locked_money(b3.invoice).await;
+    // TD-2502: percobaan VA yang belum dibayar; sesudah HR memilih, tarif VA baru dengan nama tampilan lain berlaku.
+    // Nama metode di laporan = nama tarif terkunci percobaan (yang dilihat HR), bukan nama tarif yang berlaku sekarang.
+    let b4 = w.invoice(&c, true).await;
+    let o = w.options(&c, b4.invoice).await;
+    let va = method(&o, &w.fees.va_code).clone();
+    let r = w
+        .hr_post(&c, &attempts_path(b4.invoice), &pay_body(&va, new_id()))
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    let va_attempt = r.json()["data"]["attempt"]["b2b_payment_attempt_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    sqlx::query(
+        "INSERT INTO app.payment_method_fee (id, segment, method_code, display_name, fee_type, fixed_idr, \
+             charged_to, effective_from) \
+         VALUES ($1, 'corporate', $2, 'Virtual Account Baru Uji', 'fixed', $3, 'payer', now() - interval '1 second')",
+    )
+    .bind(new_id())
+    .bind(&w.fees.va_code)
+    .bind(VA_FEE + 1_000)
+    .execute(&w.fees.owner)
+    .await
+    .unwrap();
 
     // Negatif: tanpa login 401; bukan Keuangan 403 (Super Admin, Layanan Pelanggan, tanpa sub-peran).
     let r = common::request_json(w.addr, "POST", RECON_PATH, &[], &json!({})).await;
@@ -2379,6 +2404,15 @@ async fn finance_runs_the_reconciliation_and_reads_the_findings() {
     );
     assert_eq!(i["invoice_number"].as_str().unwrap().len(), 16);
     assert_eq!(i["company_legal_name"], json!(c.legal_name));
+    assert_eq!(
+        (&i["method_code"], &i["method_name"]),
+        (&json!("QRIS"), &json!("QRIS"))
+    );
+    let i = recon_item(&d, &va_attempt, "status_check").unwrap();
+    assert_eq!(
+        (&i["method_code"], &i["method_name"]),
+        (&json!(w.fees.va_code), &json!("Virtual Account Uji"))
+    );
     let i = recon_item(&d, &failed, "status_check").unwrap();
     assert_eq!(
         (&i["finding"], &i["severity"], &i["gateway_status"]),
@@ -2433,6 +2467,14 @@ async fn finance_runs_the_reconciliation_and_reads_the_findings() {
         "/backoffice/v1/corporate-payment-reconciliations/{reconciliation_run_id}",
     );
     assert_eq!(r.json()["data"]["run"], d["run"]);
+    // Detail yang dibaca ulang memuat nama metode yang sama (TD-2502).
+    let detail = r.json()["data"].clone();
+    let i = recon_item(&detail, &va_attempt, "status_check").unwrap();
+    assert_eq!(i["method_name"], json!("Virtual Account Uji"));
+    assert_eq!(
+        recon_item(&detail, &captured, "capture").unwrap()["method_name"],
+        json!("QRIS")
+    );
     for missing in [new_id().to_string(), "bukan-uuid".to_string()] {
         let path = format!("{RECON_PATH}/{missing}");
         let r = common::request(w.addr, "GET", &path, &[&finance]).await;

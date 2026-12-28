@@ -1,8 +1,9 @@
 //! DTO rekonsiliasi harian pembayaran korporat untuk Keuangan (US-1924; `openapi/backoffice.json`). Tanpa NPWP, tanpa
 //! nomor rekening, tanpa data peserta. Referensi `KP-` ditampilkan agar Keuangan dapat mencocokkan di dasbor penyedia.
 
+use super::reconciliation::DetailItem;
 use super::reconciliation_domain::{JOURNAL_MATCHING_AVAILABLE, SPLIT_REPORT_AVAILABLE};
-use super::reconciliation_repo::{ItemRow, RunRow};
+use super::reconciliation_repo::RunRow;
 use crate::modules::corporate::error::CorporateError;
 use crate::openapi::envelope_schema;
 use foundation::Uuid;
@@ -217,6 +218,10 @@ pub(super) struct ReconciliationItemDto {
     gateway_order_ref: String,
     #[schema(example = "QRIS")]
     method_code: String,
+    /// Nama metode yang dilihat HR saat memilih (`display_name` tarif terkunci percobaan, TD-2502); tampilkan ini ke
+    /// Keuangan, bukan `method_code`.
+    #[schema(example = "QRIS")]
+    method_name: String,
     /// Jumlah yang ditagihkan ke penyedia (Rupiah).
     #[schema(example = 3056500)]
     amount_idr: i64,
@@ -241,7 +246,11 @@ pub(super) struct ReconciliationItemDto {
 }
 
 impl ReconciliationItemDto {
-    fn from_row(r: ItemRow) -> Result<Self, CorporateError> {
+    fn from_item(item: DetailItem) -> Result<Self, CorporateError> {
+        let DetailItem {
+            row: r,
+            method_name,
+        } = item;
         let fee_difference_idr = match (r.actual_fee_idr, r.locked_fee_idr) {
             (Some(a), Some(l)) => Some(
                 a.checked_sub(l)
@@ -256,6 +265,7 @@ impl ReconciliationItemDto {
             company_legal_name: r.company_legal_name,
             gateway_order_ref: r.gateway_order_ref,
             method_code: r.method_code,
+            method_name,
             amount_idr: r.amount_idr,
             check_kind: ReconciliationCheckKindDto::parse(&r.check_kind)?,
             attempt_status: ReconciliationAttemptStatusDto::parse(&r.attempt_status)?,
@@ -282,12 +292,12 @@ pub(super) struct ReconciliationRunDetailDto {
 }
 
 impl ReconciliationRunDetailDto {
-    pub(super) fn new(run: &RunRow, items: Vec<ItemRow>) -> Result<Self, CorporateError> {
+    pub(super) fn new(run: &RunRow, items: Vec<DetailItem>) -> Result<Self, CorporateError> {
         Ok(Self {
             run: ReconciliationRunDto::from_row(run)?,
             items: items
                 .into_iter()
-                .map(ReconciliationItemDto::from_row)
+                .map(ReconciliationItemDto::from_item)
                 .collect::<Result<_, _>>()?,
         })
     }

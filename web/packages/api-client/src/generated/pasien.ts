@@ -815,6 +815,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/corporate-lab-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Hasil lab pemeriksaan korporat (MCU dari perusahaan) milik akun pemanggil sebagai peserta (US-1915 AC1, AC4): hanya
+         *     peserta yang tertaut ke akun ini lewat undangan, dan hanya setelah klinik atau Layanan Pelanggan mencatat peserta
+         *     hadir dengan identitas dicocokkan di lokasi layanan. Hasil yang belum memenuhi syarat itu tidak tampil. Hasil terbaru
+         *     lebih dulu, masing-masing dengan semua versinya; tanpa nilai hasil. Nilai dan PDF dibuka lewat
+         *     `GET /patient/v1/lab-result-versions/{version_id}` dan `POST .../download-url`. Berpaginasi kursor per hasil.
+         */
+        get: operations["corporate_lab_result_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/corporate-services": {
         parameters: {
             query?: never;
@@ -1228,8 +1251,10 @@ export interface paths {
         };
         /**
          * Satu versi hasil lab milik akun pemanggil atau anggota keluarganya beserta nilai per pemeriksaan (TD-1100, US-902
-         *     AC1). Membuka hasil anggota keluarga dicatat E-05 sebelum nilai dikirim. Versi yang tidak ada atau milik akun lain
-         *     dijawab `404` yang sama (US-902 AC2, KU-03); versi yang hanya PDF dijawab dengan `tests` kosong.
+         *     AC1), termasuk hasil pemeriksaan korporat yang sudah dirilis ke akun ini sebagai peserta (US-1915). Membuka hasil
+         *     anggota keluarga dicatat E-05 sebelum nilai dikirim. Versi yang tidak ada, milik akun lain, atau hasil korporat yang
+         *     belum dirilis dijawab `404` yang sama (US-902 AC2, US-1915 AC2, KU-03); versi yang hanya PDF dijawab dengan `tests`
+         *     kosong.
          */
         get: operations["lab_result_version_get"];
         put?: never;
@@ -1251,8 +1276,8 @@ export interface paths {
         put?: never;
         /**
          * URL unduh berumur pendek (5 menit) untuk PDF satu versi hasil lab milik akun pemanggil atau anggota keluarganya,
-         *     juga anggota keluarga yang sudah dihapus (US-902 AC1, KEPUTUSAN-2801). Setiap permintaan dicatat E-12 (dan E-05 bila hasil milik anggota keluarga) sebelum URL terbit.
-         *     Versi yang tidak ada, tanpa PDF, atau milik akun lain dijawab `404` yang sama (US-902 AC2, KU-03).
+         *     juga anggota keluarga yang sudah dihapus (US-902 AC1, KEPUTUSAN-2801), dan hasil pemeriksaan korporat yang sudah dirilis ke akun ini (US-1915). Setiap permintaan dicatat E-12 (dan E-05 bila hasil milik anggota keluarga) sebelum URL terbit.
+         *     Versi yang tidak ada, tanpa PDF, milik akun lain, atau hasil korporat yang belum dirilis dijawab `404` yang sama (US-902 AC2, US-1915 AC2, KU-03).
          */
         post: operations["lab_result_version_download_url_create"];
         delete?: never;
@@ -2421,6 +2446,52 @@ export interface components {
         CorporateInvitationTokenRequest: {
             /** @description Token undangan dari fragmen tautan email (base64url, 43 karakter). Tidak pernah dicatat. */
             token: string;
+        };
+        /**
+         * @description Satu hasil lab pemeriksaan korporat (MCU dari perusahaan) milik akun pemanggil sebagai peserta (US-1915). Nilai per
+         *     pemeriksaan dan PDF dibuka lewat rute versi yang sama dengan hasil pendaftaran lab.
+         */
+        CorporateLabResultDto: {
+            /**
+             * @description Nama perusahaan pemesan.
+             * @example PT Contoh Sejahtera
+             */
+            company_name: string;
+            /**
+             * @description ID pesanan korporat (sama dengan `GET /patient/v1/corporate-services`).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d
+             */
+            corporate_order_id: string;
+            /**
+             * @description ID hasil.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c
+             */
+            id: string;
+            /**
+             * @description Nomor pesanan korporat; `null` bila tidak tersedia.
+             * @example PK-270301-7KQ2MX
+             */
+            order_number: string | null;
+            /**
+             * @description Nama layanan/paket; `null` bila tidak tersedia.
+             * @example Paket MCU Karyawan
+             */
+            service_name: string | null;
+            /** @description Semua versi, terbaru lebih dulu. Versi pertama di daftar adalah hasil yang berlaku. */
+            versions: components["schemas"]["LabResultVersionDto"][];
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        CorporateLabResultList: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["CorporateLabResultDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Bentuk dokumentasi respons daftar hasil lab pemeriksaan korporat peserta. */
+        CorporateLabResultListEnvelope: {
+            data: components["schemas"]["CorporateLabResultList"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
          * @description Lokasi pelaksanaan.
@@ -7921,6 +7992,76 @@ export interface operations {
             };
             /** @description Batas penggunaan tercapai (1006). */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_lab_result_list: {
+        parameters: {
+            query?: {
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (posisi hasil terakhir; jangan disusun sendiri). */
+                cursor?: string;
+                /** @description Jumlah hasil per halaman (1-100, bawaan 20). Satu hasil selalu dikirim utuh dengan semua versinya. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Satu halaman hasil lab pemeriksaan korporat (kosong bila belum ada atau belum dirilis). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateLabResultListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan akun pasien. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: parameter tidak valid (`cursor` rusak, `limit` di luar 1-100, parameter tidak dikenal). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal. */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

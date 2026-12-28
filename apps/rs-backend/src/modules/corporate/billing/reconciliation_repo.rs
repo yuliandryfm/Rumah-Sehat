@@ -239,6 +239,8 @@ pub(super) struct ItemRow {
     pub(super) company_legal_name: String,
     pub(super) gateway_order_ref: String,
     pub(super) method_code: String,
+    /// Tarif terkunci percobaan (sumber nama metode untuk Keuangan, TD-2502).
+    pub(super) payment_method_fee_id: Uuid,
     pub(super) amount_idr: i64,
     pub(super) check_kind: String,
     pub(super) attempt_status: String,
@@ -255,8 +257,9 @@ pub(super) async fn items(pool: &PgPool, run_id: Uuid) -> Result<Vec<ItemRow>, s
     sqlx::query_as!(
         ItemRow,
         "SELECT i.b2b_payment_attempt_id, i.b2b_invoice_id, v.invoice_number, v.company_legal_name, \
-                a.gateway_order_ref, a.method_code, a.amount_idr, i.check_kind, i.attempt_status, i.gateway_status, \
-                i.gateway_amount_idr, i.finding, i.severity, i.locked_fee_idr, i.actual_fee_idr \
+                a.gateway_order_ref, a.method_code, a.payment_method_fee_id, a.amount_idr, i.check_kind, \
+                i.attempt_status, i.gateway_status, i.gateway_amount_idr, i.finding, i.severity, i.locked_fee_idr, \
+                i.actual_fee_idr \
          FROM app.b2b_payment_reconciliation_item i \
          JOIN app.b2b_payment_attempt a ON a.id = i.b2b_payment_attempt_id \
          JOIN app.b2b_invoice v ON v.id = i.b2b_invoice_id AND v.corporate_client_id = i.corporate_client_id \

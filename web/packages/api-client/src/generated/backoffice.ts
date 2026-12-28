@@ -3892,6 +3892,11 @@ export interface components {
             /** @example Siti Rahma */
             full_name: string;
             /**
+             * @description Identitas peserta sudah dicocokkan di lokasi layanan menurut catatan berlaku (US-1915 AC4). Hasil lab lengkap
+             *     baru dirilis ke akun peserta bila Hadir dan `true`; `false` bila belum dicatat.
+             */
+            identity_confirmed: boolean;
+            /**
              * @description ID peserta dalam pesanan ini (sama dengan `participant_ref` yang diteruskan ke klinik).
              * @example 01890a5d-ac96-774b-bcce-b302099a8057
              */
@@ -3921,6 +3926,11 @@ export interface components {
         };
         /** @description Satu catatan kehadiran. */
         BackofficeAttendanceRecordDto: {
+            /**
+             * @description Laporan klinik menyatakan identitas peserta sudah dicocokkan di lokasi layanan (US-1915 AC4). Hanya untuk
+             *     `attended`; bawaan `false`. Hasil lab lengkap baru dirilis ke akun peserta bila Hadir dan `true`.
+             */
+            identity_confirmed?: boolean;
             /**
              * @description `participant_ref` dari daftar kehadiran pesanan ini.
              * @example 01890a5d-ac96-774b-bcce-b302099a8057
@@ -8123,6 +8133,12 @@ export interface components {
             locked_fee_idr?: number | null;
             /** @example QRIS */
             method_code: string;
+            /**
+             * @description Nama metode yang dilihat HR saat memilih (`display_name` tarif terkunci percobaan, TD-2502); tampilkan ini ke
+             *     Keuangan, bukan `method_code`.
+             * @example QRIS
+             */
+            method_name: string;
             severity: components["schemas"]["ReconciliationSeverityDto"];
         };
         /** @description Bentuk dokumentasi respons putaran rekonsiliasi yang baru dijalankan. */
@@ -16372,7 +16388,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Isian tidak valid: jumlah catatan, rujukan peserta tidak valid, berulang, atau bukan peserta pesanan ini, status tidak dikenal, atau field tidak dikenal. */
+            /** @description Isian tidak valid: jumlah catatan, rujukan peserta tidak valid, berulang, atau bukan peserta pesanan ini, status tidak dikenal, konfirmasi identitas untuk peserta yang tidak hadir (`records[i].identity_confirmed`), atau field tidak dikenal. */
             422: {
                 headers: {
                     [name: string]: unknown;

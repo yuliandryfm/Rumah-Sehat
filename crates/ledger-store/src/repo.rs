@@ -12,6 +12,10 @@ pub(crate) struct EntryRow {
     pub(crate) occurred_at: OffsetDateTime,
     pub(crate) description: String,
     pub(crate) total_debit_idr: i64,
+    pub(crate) patient_order_id: Option<Uuid>,
+    pub(crate) payment_capture_id: Option<Uuid>,
+    pub(crate) refund_id: Option<Uuid>,
+    pub(crate) partner_obligation_id: Option<Uuid>,
 }
 
 pub(crate) struct LineRow {
@@ -59,10 +63,12 @@ pub(crate) async fn insert_entry(
     created_by: Option<Uuid>,
     draft: &EntryDraft,
 ) -> Result<bool, sqlx::Error> {
+    let refs = draft.references();
     let r = sqlx::query!(
         "INSERT INTO app.journal_entry (id, created_by, entry_type, reverses_journal_entry_id, occurred_at, \
-         description, total_debit_idr, total_credit_idr, idempotency_key) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8) ON CONFLICT DO NOTHING",
+         description, total_debit_idr, total_credit_idr, idempotency_key, patient_order_id, payment_capture_id, \
+         refund_id, partner_obligation_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, $9, $10, $11, $12) ON CONFLICT DO NOTHING",
         id,
         created_by,
         draft.kind().entry_type_str(),
@@ -71,6 +77,10 @@ pub(crate) async fn insert_entry(
         draft.description(),
         draft.total().get(),
         draft.idempotency_key().as_str(),
+        refs.patient_order_id,
+        refs.payment_capture_id,
+        refs.refund_id,
+        refs.partner_obligation_id,
     )
     .execute(&mut *conn)
     .await?;
@@ -107,7 +117,8 @@ pub(crate) async fn entry_by_key(
 ) -> Result<Option<EntryRow>, sqlx::Error> {
     sqlx::query_as!(
         EntryRow,
-        "SELECT id, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr \
+        "SELECT id, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr, \
+         patient_order_id, payment_capture_id, refund_id, partner_obligation_id \
          FROM app.journal_entry WHERE idempotency_key = $1",
         key,
     )
@@ -121,7 +132,8 @@ pub(crate) async fn entry_by_id(
 ) -> Result<Option<EntryRow>, sqlx::Error> {
     sqlx::query_as!(
         EntryRow,
-        "SELECT id, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr \
+        "SELECT id, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr, \
+         patient_order_id, payment_capture_id, refund_id, partner_obligation_id \
          FROM app.journal_entry WHERE id = $1",
         id,
     )

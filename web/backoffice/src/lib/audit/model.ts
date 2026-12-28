@@ -1,4 +1,5 @@
 import type { BackofficeComponents } from "@rs/api-client";
+import { formatWib } from "../verifikasi/model.ts";
 
 type S = BackofficeComponents["schemas"];
 
@@ -80,6 +81,15 @@ const WAKTU_LOKAL = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 /** Waktu lokal WIB (`2027-03-01T08:00`) menjadi RFC 3339 dengan offset (`2027-03-01T08:00:00+07:00`); AB-42. */
 export function waktuWibKeIso(lokal: string): string {
   return `${lokal}:00+07:00`;
+}
+
+/**
+ * Waktu lokal WIB dari isian filter (`2027-03-01T08:00`) untuk dibaca staf, format tanggal Back Office yang sama dengan
+ * kolom waktu (`formatWib`, mis. `1 Mar 2027, 08.00 WIB`; TD-2621). Nilai yang tidak lengkap (tidak lolos
+ * `periksaFilter`) ditampilkan apa adanya dengan pemisah spasi, tidak diubah menjadi "-".
+ */
+export function formatWaktuLokalWib(lokal: string): string {
+  return WAKTU_LOKAL.test(lokal) ? formatWib(waktuWibKeIso(lokal)) : lokal.replace("T", " ");
 }
 
 /**

@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.corporate_order_id, p.corporate_participant_id, p.corporate_client_id, st.status\n           FROM app.corporate_order_participant p\n           JOIN app.corporate_order o ON o.id = p.corporate_order_id AND o.corporate_client_id = p.corporate_client_id\n           JOIN app.corporate_order_state st\n             ON st.corporate_order_id = o.id AND st.corporate_client_id = o.corporate_client_id\n           WHERE p.id = $1 AND o.partner_id = $2 AND p.deleted_at IS NULL AND p.anonymized_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "corporate_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_participant",
+            "name": "corporate_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "corporate_participant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_participant",
+            "name": "corporate_participant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "corporate_client_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_participant",
+            "name": "corporate_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_state",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "414c815f076a03ed2fa0b9d692f9ff913d3d461852f86745b79f1d289dda73bd"
+}

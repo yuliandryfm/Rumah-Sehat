@@ -21,10 +21,24 @@
 //!
 //! E-17 tidak dicatat: penerimaan bukan pengiriman data pribadi ke pihak luar (PRD §7.1 E-17); pengiriman ke SATUSEHAT
 //! milik RME (ADR-020).
+//!
+//! **Peserta pesanan korporat (US-1915 AC1, `POST /partner/v1/corporate-lab-results`):** sasaran
+//! [`ResultTarget::CorporateParticipant`] = `participant_ref` (ID baris snapshot yang dikirim di `order_scheduled`) pada
+//! pesanan yang rekanan pelaksananya pengirim (`corporate::api::partner_result_target`; tidak dikenal = jawaban sama,
+//! ADR-014 butir 3). Diterima hanya bila pesanan Terjadwal/Selesai DAN peserta tertaut ke tepat satu akun pasien
+//! (selain itu [`ReceiveError::NotAccepting`]; peserta belum tertaut `[TIDAK DIKETAHUI]` PT-71, bawaan aman = ditolak
+//! tanpa efek). Wadah, versi, koreksi, dan enkripsi sama persis dengan pendaftaran lab; PDF milik akun tertaut
+//! (`stored_file.owner_account_id`). Di transaksi, proyeksi status pesanan dikunci `FOR SHARE` (pencatat kehadiran
+//! menguncinya `FOR UPDATE`). Notifikasi "hasil lab tersedia/dikoreksi" hanya bila hasil sudah DIRILIS saat diterima
+//! (kehadiran berlaku Hadir dengan konfirmasi identitas, AC4, UP-87); hasil yang ditahan tidak memberi tahu siapa pun
+//! (pemberitahuan saat rilis menyusul, TD). E-06 bersubjek penerima layanan akun tertaut dan peserta korporat.
 
 use super::domain::{LAB_RESULT_POLICY, LabTest, PAYLOAD_SCHEMA_VERSION};
 use super::error::ReceiveError;
-use super::repo::{self, NewResult, NewVersion, RepoError};
+use super::repo::{self, NewResult, NewResultTarget, NewVersion, RepoError};
+use crate::modules::corporate::api::{
+    self as corporate, LinkedParticipantAccount, ParticipantResultError, PartnerResultTarget,
+};
 use crate::modules::notification::api::{NotificationEvent, notify_patient};
 use crate::modules::ordering::api::{self as ordering, LabLinkError, PartnerLabRegistration};
 use crate::modules::platform::api::{self as platform, FileContainer, FileError, ValidatedUpload};
@@ -46,13 +60,38 @@ use time::OffsetDateTime;
 const RECEIVED_ACTION: &str = "lab_result_received";
 const CORRECTED_ACTION: &str = "lab_result_corrected";
 
+/// Sasaran hasil dari rekanan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResultTarget<'a> {
+    /// Pendaftaran lab pasien bernomor pesanan ini (US-901).
+    LabOrder(&'a str),
+    /// Peserta pesanan korporat `participant_ref` (ID baris snapshot di `order_scheduled`, US-1915).
+    CorporateParticipant(Uuid),
+}
+
+/// Sasaran yang disimpan di antara langkah (nomor pesanan yang dinormalkan dari database, atau rujukan peserta).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OwnedTarget {
+    LabOrder(String),
+    CorporateParticipant(Uuid),
+}
+
+/// Sasaran pada jawaban ke rekanan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordedTarget {
+    /// Nomor pesanan pendaftaran lab.
+    LabOrder(String),
+    /// `participant_ref` peserta pesanan korporat.
+    CorporateParticipant(Uuid),
+}
+
 /// Pesan hasil dari rekanan yang isiannya sudah divalidasi bentuknya.
 #[derive(Clone, Copy)]
 pub struct PartnerLabResult<'a> {
     /// Rekanan pengirim (dari kredensial, ADR-014 butir 3).
     pub partner_id: Uuid,
-    /// Nomor pesanan Ruang Sehat.
-    pub order_number: &'a str,
+    /// Pendaftaran lab atau peserta pesanan korporat.
+    pub target: ResultTarget<'a>,
     /// ID hasil di sistem rekanan (sudah diperiksa [`super::api::valid_external_result_id`]).
     pub external_result_id: &'a str,
     /// Alasan koreksi yang sudah dinormalkan ([`super::api::normalize_correction_reason`]); `None` untuk hasil baru.
@@ -74,7 +113,7 @@ impl fmt::Debug for PartnerLabResult<'_> {
 /// Hasil langkah 1: kunci wadah dan versi yang akan ditulis. Alasan koreksi hanya dalam bentuk terenkripsi.
 pub struct PreparedLabResult {
     partner_id: Uuid,
-    order_number: String,
+    target: OwnedTarget,
     external_result_id: String,
     lab_result_id: Uuid,
     version_id: Uuid,
@@ -99,8 +138,8 @@ impl fmt::Debug for PreparedLabResult {
 /// Hasil langkah 2 untuk jawaban ke rekanan (tanpa data pribadi).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedLabResult {
-    /// Nomor pesanan Ruang Sehat.
-    pub order_number: String,
+    /// Pendaftaran lab atau peserta pesanan korporat.
+    pub target: RecordedTarget,
     /// ID hasil di sistem rekanan.
     pub external_result_id: String,
     /// Nomor versi yang tersimpan (1 = hasil baru, > 1 = koreksi).
@@ -111,6 +150,25 @@ fn link_error(e: LabLinkError) -> ReceiveError {
     match e {
         LabLinkError::Unavailable => ReceiveError::Unavailable,
         LabLinkError::Internal => ReceiveError::Internal("lab_registration"),
+    }
+}
+
+fn corporate_error(e: ParticipantResultError) -> ReceiveError {
+    match e {
+        ParticipantResultError::Unavailable => ReceiveError::Unavailable,
+        ParticipantResultError::Internal(_) => ReceiveError::Internal("corporate_participant"),
+    }
+}
+
+/// Peserta korporat menerima hasil: dikenal untuk rekanan ini, pesanan Terjadwal/Selesai, dan tertaut ke tepat satu akun
+/// pasien (PT-71: belum tertaut = ditolak, bawaan aman).
+fn corporate_accepted(
+    target: Option<PartnerResultTarget>,
+) -> Result<(PartnerResultTarget, LinkedParticipantAccount), ReceiveError> {
+    let target = target.ok_or(ReceiveError::UnknownParticipant)?;
+    match target.linked {
+        Some(linked) if target.accepting => Ok((target, linked)),
+        _ => Err(ReceiveError::NotAccepting),
     }
 }
 
@@ -157,7 +215,7 @@ enum Plan {
 /// hasil tidak tercetak.
 pub struct PlannedLabResult {
     partner_id: Uuid,
-    order_number: String,
+    target: OwnedTarget,
     external_result_id: String,
     plan: Plan,
     /// JSON [`LabPayloadV1`](super::domain::LabPayloadV1) yang dienkripsi di langkah 1b; `None` bila hanya PDF. Plaintext nilai hasil (TD-1900):
@@ -182,18 +240,47 @@ pub async fn plan_partner_result(
     pool: &PgPool,
     input: PartnerLabResult<'_>,
 ) -> Result<PlannedLabResult, ReceiveError> {
-    let reg = accepted(
-        ordering::partner_lab_registration(pool, input.partner_id, input.order_number)
+    let (target, mut conn, existing) = match input.target {
+        ResultTarget::LabOrder(order_number) => {
+            let reg = accepted(
+                ordering::partner_lab_registration(pool, input.partner_id, order_number)
+                    .await
+                    .map_err(link_error)?,
+            )?;
+            let mut conn = pool
+                .acquire()
+                .await
+                .map_err(|e| repo_error(repo::map_db(e)))?;
+            let existing = repo::existing_result(&mut conn, reg.order_id, input.external_result_id)
+                .await
+                .map_err(repo_error)?;
+            (OwnedTarget::LabOrder(reg.order_number), conn, existing)
+        }
+        ResultTarget::CorporateParticipant(participant_ref) => {
+            let (t, _) = corporate_accepted(
+                corporate::partner_result_target(pool, input.partner_id, participant_ref)
+                    .await
+                    .map_err(corporate_error)?,
+            )?;
+            let mut conn = pool
+                .acquire()
+                .await
+                .map_err(|e| repo_error(repo::map_db(e)))?;
+            let existing = repo::existing_corporate_result(
+                &mut conn,
+                t.corporate_order_id,
+                t.corporate_participant_id,
+                input.external_result_id,
+            )
             .await
-            .map_err(link_error)?,
-    )?;
-    let mut conn = pool
-        .acquire()
-        .await
-        .map_err(|e| repo_error(repo::map_db(e)))?;
-    let existing = repo::existing_result(&mut conn, reg.order_id, input.external_result_id)
-        .await
-        .map_err(repo_error)?;
+            .map_err(repo_error)?;
+            (
+                OwnedTarget::CorporateParticipant(participant_ref),
+                conn,
+                existing,
+            )
+        }
+    };
     let plan = match existing {
         None => {
             if input.correction_reason.is_some() {
@@ -221,10 +308,11 @@ pub async fn plan_partner_result(
             }
         }
     };
+    drop(conn);
     let payload = input.tests.map(payload_json).transpose()?;
     Ok(PlannedLabResult {
         partner_id: input.partner_id,
-        order_number: reg.order_number,
+        target,
         external_result_id: input.external_result_id.to_owned(),
         plan,
         payload,
@@ -241,7 +329,7 @@ pub async fn seal_partner_result(
     let version_id = new_id();
     let PlannedLabResult {
         partner_id,
-        order_number,
+        target,
         external_result_id,
         plan,
         payload,
@@ -258,7 +346,7 @@ pub async fn seal_partner_result(
             drop(key);
             Ok(PreparedLabResult {
                 partner_id,
-                order_number,
+                target,
                 external_result_id,
                 lab_result_id,
                 version_id,
@@ -296,7 +384,7 @@ pub async fn seal_partner_result(
                 .ok_or(ReceiveError::Internal("version_overflow"))?;
             Ok(PreparedLabResult {
                 partner_id,
-                order_number,
+                target,
                 external_result_id,
                 lab_result_id,
                 version_id,
@@ -377,6 +465,7 @@ fn received_event(
     p: &PreparedLabResult,
     has_pdf: bool,
     care_recipient_id: Uuid,
+    corporate_participant_id: Option<Uuid>,
     context: &AuditContext,
 ) -> Result<AuditEvent, ReceiveError> {
     let action = if p.version == 1 {
@@ -395,6 +484,9 @@ fn received_event(
     .tenant(p.partner_id)
     .outcome(Outcome::success())
     .context(context);
+    if let Some(participant) = corporate_participant_id {
+        e = e.subject(Subject::corporate_participant(participant));
+    }
     // Objek klinis: hanya nama field yang tercatat (nilai dibuang kebijakan objek, PRD §7.3).
     if has_pdf {
         e = e.change(FieldChange::new("pdf_file", None, Some(attached.clone())));
@@ -408,6 +500,31 @@ fn received_event(
     Ok(e)
 }
 
+/// Kunci wadah hasil menurut sasaran.
+#[derive(Debug, Clone, Copy)]
+enum OwnerKey {
+    LabOrder(Uuid),
+    Corporate {
+        order_id: Uuid,
+        participant_id: Uuid,
+        client_id: Uuid,
+    },
+}
+
+/// Pemilik hasil yang sudah diperiksa ulang di transaksi.
+struct Owner {
+    key: OwnerKey,
+    /// Akun pemilik berkas dan penerima notifikasi; `None` = pemilik pesanan tanpa akun.
+    account_id: Option<Uuid>,
+    /// Subjek data hasil.
+    care_recipient_id: Uuid,
+    /// Subjek peserta korporat (hanya hasil peserta).
+    corporate_participant_id: Option<Uuid>,
+    /// Memberi tahu pemilik (hasil peserta korporat hanya bila sudah dirilis).
+    notify: bool,
+    recorded: RecordedTarget,
+}
+
 /// Langkah 2 di transaksi pemanggil. Mengembalikan jawaban untuk rekanan dan event E-06 yang wajib ditulis pemanggil
 /// di transaksi yang sama. `upload` = PDF tervalidasi, `None` bila hasil hanya berisi nilai terstruktur. Galat apa pun
 /// = pemanggil membatalkan transaksi dan membuang `upload`.
@@ -418,19 +535,74 @@ pub async fn record_partner_result_in_tx(
     context: &AuditContext,
     now: OffsetDateTime,
 ) -> Result<(RecordedLabResult, AuditEvent), ReceiveError> {
-    let reg = accepted(
-        ordering::lock_partner_lab_registration(
-            &mut *conn,
-            prepared.partner_id,
-            &prepared.order_number,
-        )
-        .await
-        .map_err(link_error)?,
-    )?;
+    let owner = match &prepared.target {
+        OwnedTarget::LabOrder(order_number) => {
+            let reg = accepted(
+                ordering::lock_partner_lab_registration(
+                    &mut *conn,
+                    prepared.partner_id,
+                    order_number,
+                )
+                .await
+                .map_err(link_error)?,
+            )?;
+            let owner_account_id = profile::account_id_of_patient(&mut *conn, reg.patient_id)
+                .await
+                .map_err(|_| ReceiveError::Unavailable)?;
+            Owner {
+                key: OwnerKey::LabOrder(reg.order_id),
+                account_id: owner_account_id,
+                care_recipient_id: reg.care_recipient_id,
+                corporate_participant_id: None,
+                notify: true,
+                recorded: RecordedTarget::LabOrder(reg.order_number),
+            }
+        }
+        OwnedTarget::CorporateParticipant(participant_ref) => {
+            let (t, linked) = corporate_accepted(
+                corporate::lock_partner_result_target(
+                    &mut *conn,
+                    prepared.partner_id,
+                    *participant_ref,
+                )
+                .await
+                .map_err(corporate_error)?,
+            )?;
+            Owner {
+                key: OwnerKey::Corporate {
+                    order_id: t.corporate_order_id,
+                    participant_id: t.corporate_participant_id,
+                    client_id: t.corporate_client_id,
+                },
+                account_id: Some(linked.account_id),
+                care_recipient_id: linked.care_recipient_id,
+                corporate_participant_id: Some(t.corporate_participant_id),
+                // Hasil yang ditahan (AC4) tidak memberi tahu siapa pun.
+                notify: t.released,
+                recorded: RecordedTarget::CorporateParticipant(*participant_ref),
+            }
+        }
+    };
     // Rantai versi diperiksa ulang: pesan lain untuk hasil yang sama di antara langkah 1 dan 2 = sementara.
-    let existing = repo::existing_result(&mut *conn, reg.order_id, &prepared.external_result_id)
-        .await
-        .map_err(repo_error)?;
+    let existing = match owner.key {
+        OwnerKey::LabOrder(order_id) => {
+            repo::existing_result(&mut *conn, order_id, &prepared.external_result_id).await
+        }
+        OwnerKey::Corporate {
+            order_id,
+            participant_id,
+            ..
+        } => {
+            repo::existing_corporate_result(
+                &mut *conn,
+                order_id,
+                participant_id,
+                &prepared.external_result_id,
+            )
+            .await
+        }
+    }
+    .map_err(repo_error)?;
     let consistent = match (&prepared.new_key, existing) {
         (Some(_), None) => true,
         (None, Some(e)) => {
@@ -447,12 +619,24 @@ pub async fn record_partner_result_in_tx(
         insert_data_key(&mut *conn, row)
             .await
             .map_err(crypto_error)?;
+        let target = match owner.key {
+            OwnerKey::LabOrder(order_id) => NewResultTarget::LabOrder(order_id),
+            OwnerKey::Corporate {
+                order_id,
+                participant_id,
+                client_id,
+            } => NewResultTarget::Corporate {
+                order_id,
+                participant_id,
+                client_id,
+            },
+        };
         repo::insert_result(
             &mut *conn,
             &NewResult {
                 id: prepared.lab_result_id,
                 created_at: now,
-                patient_order_id: reg.order_id,
+                target,
                 partner_id: prepared.partner_id,
                 external_result_id: &prepared.external_result_id,
                 data_key_id: prepared.data_key_id,
@@ -461,9 +645,7 @@ pub async fn record_partner_result_in_tx(
         .await
         .map_err(repo_error)?;
     }
-    let owner_account_id = profile::account_id_of_patient(&mut *conn, reg.patient_id)
-        .await
-        .map_err(|_| ReceiveError::Unavailable)?;
+    let owner_account_id = owner.account_id;
     let clock = FixedClock::new(now);
     // US-901 AC1 "PDF dan/atau nilai terstruktur" (CHECK ck_lab_result_version_content; pemanggil menjamin salah satu).
     if upload.is_none() && prepared.payload_enc.is_none() {
@@ -504,8 +686,9 @@ pub async fn record_partner_result_in_tx(
     )
     .await
     .map_err(repo_error)?;
-    // Pemilik pesanan tanpa akun (dihapus/dianonimkan) = tanpa notifikasi; hasil tetap tersimpan.
-    if let Some(account_id) = owner_account_id {
+    // Pemilik pesanan tanpa akun (dihapus/dianonimkan) = tanpa notifikasi; hasil tetap tersimpan. Hasil peserta korporat
+    // yang belum dirilis (AC4) = tanpa notifikasi.
+    if let Some(account_id) = owner_account_id.filter(|_| owner.notify) {
         let event = if prepared.version == 1 {
             NotificationEvent::LabResultAvailable
         } else {
@@ -524,12 +707,13 @@ pub async fn record_partner_result_in_tx(
     let event = received_event(
         prepared,
         pdf_file_id.is_some(),
-        reg.care_recipient_id,
+        owner.care_recipient_id,
+        owner.corporate_participant_id,
         context,
     )?;
     Ok((
         RecordedLabResult {
-            order_number: prepared.order_number.clone(),
+            target: owner.recorded,
             external_result_id: prepared.external_result_id.clone(),
             version: prepared.version,
         },
@@ -586,7 +770,7 @@ mod tests {
     fn planned_result_debug_does_not_print_plaintext() {
         let planned = PlannedLabResult {
             partner_id: Uuid::nil(),
-            order_number: "RS-UJI-1".to_owned(),
+            target: OwnedTarget::LabOrder("RS-UJI-1".to_owned()),
             external_result_id: "HSL-UJI".to_owned(),
             plan: Plan::New,
             payload: Some(payload_json(&sample()).unwrap()),

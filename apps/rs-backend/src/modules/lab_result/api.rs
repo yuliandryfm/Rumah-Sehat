@@ -5,6 +5,6 @@ pub use super::domain::{
 };
 pub use super::error::{LabResultError, ReceiveError};
 pub use super::receive::{
-    PartnerLabResult, PlannedLabResult, PreparedLabResult, RecordedLabResult, plan_partner_result,
-    record_partner_result_in_tx, seal_partner_result,
+    PartnerLabResult, PlannedLabResult, PreparedLabResult, RecordedLabResult, RecordedTarget,
+    ResultTarget, plan_partner_result, record_partner_result_in_tx, seal_partner_result,
 };

@@ -4,7 +4,9 @@
 //! `Debug`-nya tanpa nilai.
 
 use super::domain::LabTest;
-use super::service::{DownloadView, ResultView, VersionDetailView, VersionView};
+use super::service::{
+    CorporateResultView, DownloadView, ResultView, VersionDetailView, VersionView,
+};
 use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -180,6 +182,46 @@ impl LabResultDto {
     }
 }
 
+/// Satu hasil lab pemeriksaan korporat (MCU dari perusahaan) milik akun pemanggil sebagai peserta (US-1915). Nilai per
+/// pemeriksaan dan PDF dibuka lewat rute versi yang sama dengan hasil pendaftaran lab.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateLabResultDto {
+    /// ID hasil.
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c")]
+    id: String,
+    /// ID pesanan korporat (sama dengan `GET /patient/v1/corporate-services`).
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d")]
+    corporate_order_id: String,
+    /// Nomor pesanan korporat; `null` bila tidak tersedia.
+    #[schema(required, example = "PK-270301-7KQ2MX")]
+    order_number: Option<String>,
+    /// Nama perusahaan pemesan.
+    #[schema(example = "PT Contoh Sejahtera")]
+    company_name: String,
+    /// Nama layanan/paket; `null` bila tidak tersedia.
+    #[schema(required, example = "Paket MCU Karyawan")]
+    service_name: Option<String>,
+    /// Semua versi, terbaru lebih dulu. Versi pertama di daftar adalah hasil yang berlaku.
+    versions: Vec<LabResultVersionDto>,
+}
+
+impl CorporateLabResultDto {
+    pub(super) fn from_view(v: CorporateResultView) -> Result<Self, DtoError> {
+        Ok(Self {
+            id: v.id.hyphenated().to_string(),
+            corporate_order_id: v.corporate_order_id.hyphenated().to_string(),
+            order_number: v.order_number,
+            company_name: v.company_name,
+            service_name: v.service_name,
+            versions: v
+                .versions
+                .into_iter()
+                .map(LabResultVersionDto::from_view)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
+
 /// URL unduh PDF berumur pendek (lampiran). Untuk mengunduh lagi minta URL baru.
 #[derive(Serialize, ToSchema)]
 pub(super) struct LabResultDownloadDto {
@@ -220,6 +262,13 @@ envelope_schema!(
     LabResultListEnvelope {
         page: LabResultDto,
         LabResultList
+    }
+);
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar hasil lab pemeriksaan korporat peserta.
+    CorporateLabResultListEnvelope {
+        page: CorporateLabResultDto,
+        CorporateLabResultList
     }
 );
 envelope_schema!(

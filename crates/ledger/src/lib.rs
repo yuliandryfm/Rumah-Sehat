@@ -18,6 +18,10 @@
 //!   pengguna tidak dapat masuk ke kolom `description` ("tanpa data pribadi", DD A13.2) (KEPUTUSAN-703);
 //! - kunci idempotensi hanya dibentuk pustaka dari jenis jurnal + UUID kejadian sumber (`<entry_type>:<uuid>`;
 //!   pembalik: `reversal:<id jurnal asal>`), tidak pernah dari teks pemanggil atau klien (KEPUTUSAN-709);
+//! - kolom rujukan kejadian (`patient_order_id`, `payment_capture_id`, `refund_id`, `partner_obligation_id`, DD A13.2,
+//!   TD-131) ditetapkan [`Source`] menurut jenis jurnal (usulan KEPUTUSAN-707 opsi A, gagal-tertutup), dan UUID kunci
+//!   idempotensi selalu sama dengan kolom rujukan utamanya (TD-166). Jenis tanpa pemetaan
+//!   (`platform_obligation_recorded`, `[TIDAK DIKETAHUI]`) ditolak. Pembalik menyalin rujukan jurnal asal;
 //! - pembalik tidak boleh bertanggal sebelum jurnal asal (gagal-tertutup sampai KEPUTUSAN-708 diputuskan).
 //!
 //! Kode akun dan bagan akun tidak ada di pustaka ini: baris merujuk ID akun dari tabel master
@@ -172,6 +176,10 @@ pub enum JournalError {
         /// ID jurnal asal.
         entry_id: Uuid,
     },
+    /// Kejadian sumber tidak cocok dengan jenis jurnal, atau jenis itu belum punya pemetaan kolom rujukan
+    /// (`platform_obligation_recorded`: `[TIDAK DIKETAHUI]`, KEPUTUSAN-707). Tanpa rujukan yang benar jurnal tidak
+    /// boleh ditulis, karena tabel T tidak dapat di-backfill (TD-131).
+    SourceMismatch(EntryType),
 }
 
 impl fmt::Display for JournalError {
@@ -197,6 +205,13 @@ impl fmt::Display for JournalError {
             }
             Self::InconsistentOriginal { entry_id } => {
                 write!(f, "jurnal asal {entry_id} tidak konsisten")
+            }
+            Self::SourceMismatch(t) => {
+                write!(
+                    f,
+                    "kejadian sumber tidak cocok dengan jurnal {}",
+                    t.as_str()
+                )
             }
         }
     }
@@ -225,6 +240,119 @@ impl IdempotencyKey {
     /// Nilai kolom database.
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+/// Kolom rujukan kejadian di kepala jurnal (`journal_entry`, DD A13.2; TD-131). Jurnal asal mengisinya dari
+/// [`Source`]; pembalik menyalin milik jurnal asal (KEPUTUSAN-707: `reversal` = sama dengan jurnal asal).
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub struct References {
+    /// `patient_order_id`.
+    pub patient_order_id: Option<Uuid>,
+    /// `payment_capture_id`.
+    pub payment_capture_id: Option<Uuid>,
+    /// `refund_id`.
+    pub refund_id: Option<Uuid>,
+    /// `partner_obligation_id`.
+    pub partner_obligation_id: Option<Uuid>,
+}
+
+/// Kejadian sumber jurnal asal. Menentukan kolom rujukan yang wajib terisi dan UUID kunci idempotensi
+/// (usulan KEPUTUSAN-707 opsi A, KEPUTUSAN-709, TD-166). Konsistensi antarkolom (refund dan tangkapan milik pesanan
+/// itu, kewajiban milik refund itu) dijaga FK komposit database (migrasi `20261227300000`).
+///
+/// Syarat pemanggil (KEPUTUSAN-709, review keamanan US-803 irisan 2 L-1): setiap UUID WAJIB `id` baris yang dibuat
+/// server di transaksi yang sama atau sebelumnya, tidak pernah dari body, path, query, atau header permintaan.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// `payment_received`, `split_reported`: `patient_order_id` + `payment_capture_id`; kunci = `payment_capture_id`.
+    Capture {
+        /// `patient_order.id`.
+        patient_order_id: Uuid,
+        /// `payment_capture.id`.
+        payment_capture_id: Uuid,
+    },
+    /// `refund_created`, `refund_succeeded`: `patient_order_id` + `refund_id`; kunci = `refund_id`.
+    Refund {
+        /// `patient_order.id`.
+        patient_order_id: Uuid,
+        /// `refund.id`.
+        refund_id: Uuid,
+    },
+    /// `partner_obligation_recorded`, `partner_obligation_settled`: `partner_obligation_id` + `refund_id`
+    /// (`partner_obligation.refund_id` wajib, DD A14.11); kunci = `partner_obligation_id`.
+    PartnerObligation {
+        /// `partner_obligation.id`.
+        partner_obligation_id: Uuid,
+        /// `refund.id` asal kewajiban.
+        refund_id: Uuid,
+    },
+}
+
+impl Source {
+    /// `true` bila sumber ini sah untuk jenis jurnal itu. `platform_obligation_recorded` tidak pernah sah sampai
+    /// kolom rujukannya ditetapkan (`[TIDAK DIKETAHUI]`, KEPUTUSAN-707).
+    pub const fn fits(self, entry_type: EntryType) -> bool {
+        matches!(
+            (self, entry_type),
+            (
+                Self::Capture { .. },
+                EntryType::PaymentReceived | EntryType::SplitReported
+            ) | (
+                Self::Refund { .. },
+                EntryType::RefundCreated | EntryType::RefundSucceeded
+            ) | (
+                Self::PartnerObligation { .. },
+                EntryType::PartnerObligationRecorded | EntryType::PartnerObligationSettled
+            )
+        )
+    }
+
+    /// UUID kunci idempotensi = kolom rujukan utama (TD-166).
+    const fn key_id(self) -> Uuid {
+        match self {
+            Self::Capture {
+                payment_capture_id, ..
+            } => payment_capture_id,
+            Self::Refund { refund_id, .. } => refund_id,
+            Self::PartnerObligation {
+                partner_obligation_id,
+                ..
+            } => partner_obligation_id,
+        }
+    }
+
+    /// Kolom rujukan yang ditulis.
+    pub const fn references(self) -> References {
+        match self {
+            Self::Capture {
+                patient_order_id,
+                payment_capture_id,
+            } => References {
+                patient_order_id: Some(patient_order_id),
+                payment_capture_id: Some(payment_capture_id),
+                refund_id: None,
+                partner_obligation_id: None,
+            },
+            Self::Refund {
+                patient_order_id,
+                refund_id,
+            } => References {
+                patient_order_id: Some(patient_order_id),
+                payment_capture_id: None,
+                refund_id: Some(refund_id),
+                partner_obligation_id: None,
+            },
+            Self::PartnerObligation {
+                partner_obligation_id,
+                refund_id,
+            } => References {
+                patient_order_id: None,
+                payment_capture_id: None,
+                refund_id: Some(refund_id),
+                partner_obligation_id: Some(partner_obligation_id),
+            },
+        }
     }
 }
 
@@ -310,6 +438,7 @@ pub struct EntryDraft {
     occurred_at: OffsetDateTime,
     description: &'static str,
     idempotency_key: IdempotencyKey,
+    references: References,
     total: Idr,
     lines: Vec<Line>,
 }
@@ -330,6 +459,10 @@ impl EntryDraft {
     /// Kunci idempotensi.
     pub fn idempotency_key(&self) -> &IdempotencyKey {
         &self.idempotency_key
+    }
+    /// Kolom rujukan kejadian.
+    pub fn references(&self) -> References {
+        self.references
     }
     /// Total debit = total kredit (`total_debit_idr` = `total_credit_idr`).
     pub fn total(&self) -> Idr {
@@ -352,30 +485,39 @@ pub struct PostedEntry {
     pub occurred_at: OffsetDateTime,
     /// `total_debit_idr` (= `total_credit_idr`, CHECK kepala).
     pub total: Idr,
+    /// Kolom rujukan tersimpan (disalin ke pembalik).
+    pub references: References,
     /// Baris tersimpan, urut `line_no`.
     pub lines: Vec<Line>,
 }
 
-/// Membentuk draf jurnal asal yang seimbang dari baris masukan. `source_id` = UUID kejadian sumber (misalnya ID
-/// tangkapan pembayaran atau refund); kunci idempotensi `<entry_type>:<source_id>` dibentuk dari sini.
+/// Membentuk draf jurnal asal yang seimbang dari baris masukan. `source` = kejadian sumber; kolom rujukan dan kunci
+/// idempotensi `<entry_type>:<uuid rujukan utama>` dibentuk dari sini (TD-166), jadi kunci tidak dapat merujuk
+/// kejadian lain daripada kolom rujukannya.
 ///
-/// Syarat pemanggil (KEPUTUSAN-709, review keamanan US-803 irisan 2 L-1): `source_id` WAJIB `id` baris yang dibuat
-/// server di transaksi yang sama atau sebelumnya (misalnya `payment_capture.id`), tidak pernah dari body, path,
-/// query, atau header permintaan. Tipe `Uuid` tidak membuktikan asalnya; UUID dari klien memungkinkan pihak lain
-/// memakai kunci lebih dulu sehingga posting sah gagal `IdempotencyConflict`. Pengikatan ke kolom rujukan jurnal
-/// diperiksa di `ledger-store` saat kolom itu dibuat (TD-166).
+/// Syarat pemanggil (KEPUTUSAN-709, review keamanan US-803 irisan 2 L-1): setiap UUID di `source` WAJIB `id` baris
+/// yang dibuat server di transaksi yang sama atau sebelumnya (misalnya `payment_capture.id`), tidak pernah dari body,
+/// path, query, atau header permintaan. Tipe `Uuid` tidak membuktikan asalnya; UUID dari klien memungkinkan pihak lain
+/// memakai kunci lebih dulu sehingga posting sah gagal `IdempotencyConflict`. FK database menolak UUID yang tidak
+/// merujuk baris yang ada atau milik pesanan lain.
+///
+/// Ditolak [`JournalError::SourceMismatch`] bila `source` tidak cocok dengan `entry_type` ([`Source::fits`]).
 pub fn new_entry(
     entry_type: EntryType,
-    source_id: Uuid,
+    source: Source,
     occurred_at: OffsetDateTime,
     description: &'static str,
     lines: &[LineDraft],
 ) -> Result<EntryDraft, JournalError> {
+    if !source.fits(entry_type) {
+        return Err(JournalError::SourceMismatch(entry_type));
+    }
     build(
         EntryKind::Original(entry_type),
         occurred_at,
         description,
-        IdempotencyKey::of(entry_type.as_str(), source_id),
+        IdempotencyKey::of(entry_type.as_str(), source.key_id()),
+        source.references(),
         lines,
     )
 }
@@ -431,6 +573,7 @@ pub fn reversal_of(
         occurred_at,
         description,
         IdempotencyKey::of(REVERSAL_ENTRY_TYPE, original.id),
+        original.references,
         &mirrored,
     )
 }
@@ -440,6 +583,7 @@ fn build(
     occurred_at: OffsetDateTime,
     description: &'static str,
     idempotency_key: IdempotencyKey,
+    references: References,
     lines: &[LineDraft],
 ) -> Result<EntryDraft, JournalError> {
     let trimmed = description.trim();
@@ -468,6 +612,7 @@ fn build(
         occurred_at,
         description,
         idempotency_key,
+        references,
         total,
         lines: numbered,
     })
@@ -548,6 +693,7 @@ impl fmt::Debug for JournalError {
                 .debug_struct("InconsistentOriginal")
                 .field("entry_id", entry_id)
                 .finish(),
+            Self::SourceMismatch(t) => f.debug_tuple("SourceMismatch").field(t).finish(),
         }
     }
 }
@@ -586,6 +732,7 @@ impl fmt::Debug for EntryDraft {
             .field("occurred_at", &self.occurred_at)
             .field("description", &self.description)
             .field("idempotency_key", &self.idempotency_key)
+            .field("references", &self.references)
             .field("total", &Redacted)
             .field("lines", &self.lines)
             .finish()
@@ -599,8 +746,39 @@ impl fmt::Debug for PostedEntry {
             .field("kind", &self.kind)
             .field("occurred_at", &self.occurred_at)
             .field("total", &Redacted)
+            .field("references", &self.references)
             .field("lines", &self.lines)
             .finish()
+    }
+}
+
+/// Rujukan memuat UUID kunci idempotensi (TD-166), jadi ikut disamarkan seperti kunci (review keamanan US-803 T-05);
+/// hanya kolom yang terisi yang disebut.
+impl fmt::Debug for References {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut d = f.debug_struct("References");
+        for (name, v) in [
+            ("patient_order_id", self.patient_order_id),
+            ("payment_capture_id", self.payment_capture_id),
+            ("refund_id", self.refund_id),
+            ("partner_obligation_id", self.partner_obligation_id),
+        ] {
+            if v.is_some() {
+                d.field(name, &Redacted);
+            }
+        }
+        d.finish()
+    }
+}
+
+impl fmt::Debug for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            Self::Capture { .. } => "Capture",
+            Self::Refund { .. } => "Refund",
+            Self::PartnerObligation { .. } => "PartnerObligation",
+        };
+        f.debug_tuple(name).field(&Redacted).finish()
     }
 }
 
@@ -617,6 +795,31 @@ mod tests {
     }
 
     const SRC: Uuid = Uuid::from_u128(0x5c);
+    const ORDER: Uuid = Uuid::from_u128(0x0d);
+
+    /// Sumber yang cocok untuk jenis itu, dengan rujukan utama `id`.
+    fn src_of(t: EntryType, id: Uuid) -> Source {
+        match t {
+            EntryType::PaymentReceived | EntryType::SplitReported => Source::Capture {
+                patient_order_id: ORDER,
+                payment_capture_id: id,
+            },
+            EntryType::RefundCreated | EntryType::RefundSucceeded => Source::Refund {
+                patient_order_id: ORDER,
+                refund_id: id,
+            },
+            EntryType::PartnerObligationRecorded
+            | EntryType::PartnerObligationSettled
+            | EntryType::PlatformObligationRecorded => Source::PartnerObligation {
+                partner_obligation_id: id,
+                refund_id: ORDER,
+            },
+        }
+    }
+
+    fn src(t: EntryType) -> Source {
+        src_of(t, SRC)
+    }
 
     fn payment_lines() -> Vec<LineDraft> {
         vec![
@@ -632,6 +835,7 @@ mod tests {
             kind: draft.kind(),
             occurred_at: draft.occurred_at(),
             total: draft.total(),
+            references: draft.references(),
             lines: draft.lines().to_vec(),
         }
     }
@@ -640,7 +844,7 @@ mod tests {
     fn balanced_entry_is_numbered_and_totalled() {
         let d = new_entry(
             EntryType::PaymentReceived,
-            SRC,
+            src(EntryType::PaymentReceived),
             AT,
             "Pembayaran diterima",
             &payment_lines(),
@@ -668,7 +872,14 @@ mod tests {
             LineDraft::debit(acc(1), Idr::new(100)),
             LineDraft::credit(acc(2), Idr::new(99)),
         ];
-        let e = new_entry(EntryType::SplitReported, SRC, AT, "x", &lines).unwrap_err();
+        let e = new_entry(
+            EntryType::SplitReported,
+            src(EntryType::SplitReported),
+            AT,
+            "x",
+            &lines,
+        )
+        .unwrap_err();
         assert_eq!(
             e,
             JournalError::Unbalanced {
@@ -688,7 +899,14 @@ mod tests {
             LineDraft::credit(acc(3), Idr::new(33_333)),
             LineDraft::credit(acc(4), Idr::new(33_333)),
         ];
-        let e = new_entry(EntryType::SplitReported, SRC, AT, "x", &lines).unwrap_err();
+        let e = new_entry(
+            EntryType::SplitReported,
+            src(EntryType::SplitReported),
+            AT,
+            "x",
+            &lines,
+        )
+        .unwrap_err();
         assert_eq!(
             e,
             JournalError::Unbalanced {
@@ -703,18 +921,41 @@ mod tests {
             LineDraft::credit(acc(3), Idr::new(33_333)),
             LineDraft::credit(acc(4), Idr::new(33_333)),
         ];
-        assert!(new_entry(EntryType::SplitReported, SRC, AT, "x", &fixed).is_ok());
+        assert!(
+            new_entry(
+                EntryType::SplitReported,
+                src(EntryType::SplitReported),
+                AT,
+                "x",
+                &fixed
+            )
+            .is_ok()
+        );
     }
 
     #[test]
     fn empty_and_one_sided_are_rejected() {
         assert_eq!(
-            new_entry(EntryType::RefundCreated, SRC, AT, "x", &[]).unwrap_err(),
+            new_entry(
+                EntryType::RefundCreated,
+                src(EntryType::RefundCreated),
+                AT,
+                "x",
+                &[]
+            )
+            .unwrap_err(),
             JournalError::NoLines
         );
         let only_debit = [LineDraft::debit(acc(1), Idr::new(5))];
         assert_eq!(
-            new_entry(EntryType::RefundCreated, SRC, AT, "x", &only_debit).unwrap_err(),
+            new_entry(
+                EntryType::RefundCreated,
+                src(EntryType::RefundCreated),
+                AT,
+                "x",
+                &only_debit
+            )
+            .unwrap_err(),
             JournalError::MissingSide(Side::Credit)
         );
         let only_credit = [
@@ -722,7 +963,14 @@ mod tests {
             LineDraft::credit(acc(2), Idr::new(5)),
         ];
         assert_eq!(
-            new_entry(EntryType::RefundCreated, SRC, AT, "x", &only_credit).unwrap_err(),
+            new_entry(
+                EntryType::RefundCreated,
+                src(EntryType::RefundCreated),
+                AT,
+                "x",
+                &only_credit
+            )
+            .unwrap_err(),
             JournalError::MissingSide(Side::Debit)
         );
     }
@@ -736,7 +984,14 @@ mod tests {
                 LineDraft::credit(acc(3), Idr::new(10)),
             ];
             assert_eq!(
-                new_entry(EntryType::RefundCreated, SRC, AT, "x", &lines).unwrap_err(),
+                new_entry(
+                    EntryType::RefundCreated,
+                    src(EntryType::RefundCreated),
+                    AT,
+                    "x",
+                    &lines
+                )
+                .unwrap_err(),
                 JournalError::NonPositiveAmount {
                     index: 1,
                     amount: Idr::new(bad)
@@ -754,7 +1009,14 @@ mod tests {
             LineDraft::credit(acc(3), Idr::new(1)),
         ];
         assert_eq!(
-            new_entry(EntryType::PaymentReceived, SRC, AT, "x", &lines).unwrap_err(),
+            new_entry(
+                EntryType::PaymentReceived,
+                src(EntryType::PaymentReceived),
+                AT,
+                "x",
+                &lines
+            )
+            .unwrap_err(),
             JournalError::Overflow
         );
         // Tepat i64::MAX di kedua sisi masih sah (muat di bigint).
@@ -764,9 +1026,15 @@ mod tests {
             LineDraft::credit(acc(3), Idr::new(1)),
         ];
         assert_eq!(
-            new_entry(EntryType::PaymentReceived, SRC, AT, "x", &max)
-                .unwrap()
-                .total(),
+            new_entry(
+                EntryType::PaymentReceived,
+                src(EntryType::PaymentReceived),
+                AT,
+                "x",
+                &max
+            )
+            .unwrap()
+            .total(),
             Idr::new(i64::MAX)
         );
     }
@@ -778,11 +1046,25 @@ mod tests {
             LineDraft::debit(acc(1), Idr::new(1)),
             MAX_LINES - 1,
         ));
-        let ok = new_entry(EntryType::SplitReported, SRC, AT, "x", &lines).unwrap();
+        let ok = new_entry(
+            EntryType::SplitReported,
+            src(EntryType::SplitReported),
+            AT,
+            "x",
+            &lines,
+        )
+        .unwrap();
         assert_eq!(ok.lines().last().unwrap().line_no, i16::MAX);
         lines.push(LineDraft::debit(acc(1), Idr::new(1)));
         assert_eq!(
-            new_entry(EntryType::SplitReported, SRC, AT, "x", &lines).unwrap_err(),
+            new_entry(
+                EntryType::SplitReported,
+                src(EntryType::SplitReported),
+                AT,
+                "x",
+                &lines
+            )
+            .unwrap_err(),
             JournalError::TooManyLines(MAX_LINES + 1)
         );
     }
@@ -792,26 +1074,70 @@ mod tests {
         let lines = payment_lines();
         for bad in ["", "   ", "a\0b"] {
             assert_eq!(
-                new_entry(EntryType::PaymentReceived, SRC, AT, bad, &lines).unwrap_err(),
+                new_entry(
+                    EntryType::PaymentReceived,
+                    src(EntryType::PaymentReceived),
+                    AT,
+                    bad,
+                    &lines
+                )
+                .unwrap_err(),
                 JournalError::InvalidDescription
             );
         }
         let long: &'static str = Box::leak("a".repeat(DESCRIPTION_MAX_CHARS + 1).into_boxed_str());
         assert_eq!(
-            new_entry(EntryType::PaymentReceived, SRC, AT, long, &lines).unwrap_err(),
+            new_entry(
+                EntryType::PaymentReceived,
+                src(EntryType::PaymentReceived),
+                AT,
+                long,
+                &lines
+            )
+            .unwrap_err(),
             JournalError::InvalidDescription
         );
         let edge: &'static str = Box::leak("é".repeat(DESCRIPTION_MAX_CHARS).into_boxed_str());
-        assert!(new_entry(EntryType::PaymentReceived, SRC, AT, edge, &lines).is_ok());
+        assert!(
+            new_entry(
+                EntryType::PaymentReceived,
+                src(EntryType::PaymentReceived),
+                AT,
+                edge,
+                &lines
+            )
+            .is_ok()
+        );
     }
 
     // trace: KEPUTUSAN-709
     #[test]
     fn idempotency_keys_are_derived_from_type_and_source_only() {
         let lines = payment_lines();
-        let a = new_entry(EntryType::RefundCreated, SRC, AT, "x", &lines).unwrap();
-        let b = new_entry(EntryType::RefundCreated, SRC, LATER, "y", &lines).unwrap();
-        let c = new_entry(EntryType::RefundSucceeded, SRC, AT, "x", &lines).unwrap();
+        let a = new_entry(
+            EntryType::RefundCreated,
+            src(EntryType::RefundCreated),
+            AT,
+            "x",
+            &lines,
+        )
+        .unwrap();
+        let b = new_entry(
+            EntryType::RefundCreated,
+            src(EntryType::RefundCreated),
+            LATER,
+            "y",
+            &lines,
+        )
+        .unwrap();
+        let c = new_entry(
+            EntryType::RefundSucceeded,
+            src(EntryType::RefundSucceeded),
+            AT,
+            "x",
+            &lines,
+        )
+        .unwrap();
         // Kejadian sumber sama = kunci sama walau isi lain (isi lain = konflik idempotensi di repository).
         assert_eq!(a.idempotency_key(), b.idempotency_key());
         assert_ne!(a.idempotency_key(), c.idempotency_key());
@@ -820,8 +1146,11 @@ mod tests {
             r.idempotency_key().as_str(),
             "reversal:00000000-0000-0000-0000-000000000077"
         );
-        for t in EntryType::ALL {
-            let k = new_entry(t, Uuid::max(), AT, "x", &lines).unwrap();
+        for t in EntryType::ALL
+            .into_iter()
+            .filter(|t| *t != EntryType::PlatformObligationRecorded)
+        {
+            let k = new_entry(t, src_of(t, Uuid::max()), AT, "x", &lines).unwrap();
             let k = k.idempotency_key().as_str();
             assert!(k.len() <= IDEMPOTENCY_KEY_MAX_CHARS);
             assert!(k.bytes().all(|b| b.is_ascii_graphic()), "{k}");
@@ -832,7 +1161,14 @@ mod tests {
     #[test]
     fn reversal_before_original_is_rejected_and_same_instant_is_accepted() {
         let p = posted(
-            &new_entry(EntryType::RefundCreated, SRC, AT, "x", &payment_lines()).unwrap(),
+            &new_entry(
+                EntryType::RefundCreated,
+                src(EntryType::RefundCreated),
+                AT,
+                "x",
+                &payment_lines(),
+            )
+            .unwrap(),
             9,
         );
         let early = AT - time::Duration::microseconds(1);
@@ -850,7 +1186,7 @@ mod tests {
     fn reversal_mirrors_original_lines() {
         let orig = new_entry(
             EntryType::PaymentReceived,
-            SRC,
+            src(EntryType::PaymentReceived),
             AT,
             "Pembayaran diterima",
             &payment_lines(),
@@ -880,7 +1216,14 @@ mod tests {
     // trace: US-803 AC3, KEPUTUSAN-702
     #[test]
     fn reversal_of_a_reversal_is_rejected() {
-        let orig = new_entry(EntryType::RefundCreated, SRC, AT, "x", &payment_lines()).unwrap();
+        let orig = new_entry(
+            EntryType::RefundCreated,
+            src(EntryType::RefundCreated),
+            AT,
+            "x",
+            &payment_lines(),
+        )
+        .unwrap();
         let rev = reversal_of(&posted(&orig, 1), LATER, "y").unwrap();
         let posted_rev = posted(&rev, 2);
         assert_eq!(
@@ -893,7 +1236,14 @@ mod tests {
 
     #[test]
     fn inconsistent_original_is_rejected() {
-        let orig = new_entry(EntryType::RefundCreated, SRC, AT, "x", &payment_lines()).unwrap();
+        let orig = new_entry(
+            EntryType::RefundCreated,
+            src(EntryType::RefundCreated),
+            AT,
+            "x",
+            &payment_lines(),
+        )
+        .unwrap();
         let inconsistent = JournalError::InconsistentOriginal {
             entry_id: Uuid::from_u128(5),
         };
@@ -913,6 +1263,106 @@ mod tests {
         let mut p = posted(&orig, 5);
         p.lines.clear();
         assert_eq!(reversal_of(&p, LATER, "y").unwrap_err(), inconsistent);
+    }
+
+    // trace: TD-131, KEPUTUSAN-707 (usulan opsi A, gagal-tertutup)
+    #[test]
+    fn source_must_fit_the_entry_type_and_undecided_types_are_rejected() {
+        let lines = payment_lines();
+        let refund = Source::Refund {
+            patient_order_id: ORDER,
+            refund_id: SRC,
+        };
+        let capture = Source::Capture {
+            patient_order_id: ORDER,
+            payment_capture_id: SRC,
+        };
+        let obligation = Source::PartnerObligation {
+            partner_obligation_id: SRC,
+            refund_id: ORDER,
+        };
+        for (t, s) in [
+            (EntryType::PaymentReceived, refund),
+            (EntryType::SplitReported, obligation),
+            (EntryType::RefundCreated, capture),
+            (EntryType::RefundSucceeded, obligation),
+            (EntryType::PartnerObligationRecorded, refund),
+            (EntryType::PartnerObligationSettled, capture),
+            (EntryType::PlatformObligationRecorded, refund),
+            (EntryType::PlatformObligationRecorded, capture),
+            (EntryType::PlatformObligationRecorded, obligation),
+        ] {
+            assert_eq!(
+                new_entry(t, s, AT, "x", &lines).unwrap_err(),
+                JournalError::SourceMismatch(t)
+            );
+        }
+    }
+
+    // trace: TD-166 (kunci idempotensi terikat ke kolom rujukan), DD A13.2
+    #[test]
+    fn key_uuid_is_the_primary_reference_column() {
+        let lines = payment_lines();
+        let (a, b) = (Uuid::from_u128(0xa1), Uuid::from_u128(0xb2));
+        let cases = [
+            (
+                EntryType::PaymentReceived,
+                Source::Capture {
+                    patient_order_id: a,
+                    payment_capture_id: b,
+                },
+                References {
+                    patient_order_id: Some(a),
+                    payment_capture_id: Some(b),
+                    ..References::default()
+                },
+            ),
+            (
+                EntryType::RefundSucceeded,
+                Source::Refund {
+                    patient_order_id: a,
+                    refund_id: b,
+                },
+                References {
+                    patient_order_id: Some(a),
+                    refund_id: Some(b),
+                    ..References::default()
+                },
+            ),
+            (
+                EntryType::PartnerObligationRecorded,
+                Source::PartnerObligation {
+                    partner_obligation_id: b,
+                    refund_id: a,
+                },
+                References {
+                    refund_id: Some(a),
+                    partner_obligation_id: Some(b),
+                    ..References::default()
+                },
+            ),
+        ];
+        for (t, s, refs) in cases {
+            let d = new_entry(t, s, AT, "x", &lines).unwrap();
+            assert_eq!(d.references(), refs);
+            assert_eq!(d.idempotency_key().as_str(), format!("{}:{b}", t.as_str()));
+        }
+    }
+
+    // trace: KEPUTUSAN-707 (`reversal` = rujukan jurnal asal), ADR-004
+    #[test]
+    fn reversal_copies_the_original_references() {
+        let orig = new_entry(
+            EntryType::RefundCreated,
+            src(EntryType::RefundCreated),
+            AT,
+            "x",
+            &payment_lines(),
+        )
+        .unwrap();
+        let rev = reversal_of(&posted(&orig, 3), LATER, "y").unwrap();
+        assert_eq!(rev.references(), orig.references());
+        assert_eq!(rev.references().refund_id, Some(SRC));
     }
 
     #[test]
@@ -937,7 +1387,14 @@ mod tests {
             LineDraft::debit(acc(1), Idr::new(N)),
             LineDraft::credit(acc(2), Idr::new(N)),
         ];
-        let d = new_entry(EntryType::PaymentReceived, SRC, AT, "x", &lines).unwrap();
+        let d = new_entry(
+            EntryType::PaymentReceived,
+            src(EntryType::PaymentReceived),
+            AT,
+            "x",
+            &lines,
+        )
+        .unwrap();
         let e = posted(&d, 1);
         let idr = Idr::new(N);
         for text in [
@@ -975,6 +1432,7 @@ mod tests {
             JournalError::ReversalOfReversal { entry_id: acc(1) },
             JournalError::ReversalBeforeOriginal { entry_id: acc(1) },
             JournalError::InconsistentOriginal { entry_id: acc(1) },
+            JournalError::SourceMismatch(EntryType::RefundCreated),
         ] {
             assert!(!format!("{e:?}").is_empty());
         }
@@ -1005,6 +1463,7 @@ mod tests {
             JournalError::InconsistentOriginal {
                 entry_id: Uuid::nil(),
             },
+            JournalError::SourceMismatch(EntryType::PlatformObligationRecorded),
         ];
         for e in all {
             assert!(!e.to_string().is_empty());

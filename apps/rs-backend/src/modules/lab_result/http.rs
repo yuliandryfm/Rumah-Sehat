@@ -3,8 +3,9 @@
 //! path, memanggil satu fungsi service, dan memetakan hasil ke envelope ADR-034. Respons tidak boleh disimpan cache (data klinis, URL unduh rahasia).
 
 use super::dto::{
-    LabResultDownloadDto, LabResultDownloadEnvelope, LabResultDto, LabResultListEnvelope,
-    LabResultVersionDetailDto, LabResultVersionDetailEnvelope, PageParams,
+    CorporateLabResultDto, CorporateLabResultListEnvelope, LabResultDownloadDto,
+    LabResultDownloadEnvelope, LabResultDto, LabResultListEnvelope, LabResultVersionDetailDto,
+    LabResultVersionDetailEnvelope, PageParams,
 };
 use super::error::LabResultError;
 use super::policy;
@@ -26,6 +27,7 @@ use utoipa_axum::routes;
 pub(super) fn router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .routes(policy::patient(), routes!(lab_results))
+        .routes(policy::patient(), routes!(corporate_lab_results))
         .routes(policy::patient(), routes!(lab_result_version))
         .routes(policy::patient(), routes!(lab_result_download_url))
 }
@@ -119,9 +121,70 @@ async fn lab_results(
     no_store(ApiSuccess(Success::page(items, page.meta).with_correlation_id(cid)).into_response())
 }
 
+/// Hasil lab pemeriksaan korporat (MCU dari perusahaan) milik akun pemanggil sebagai peserta (US-1915 AC1, AC4): hanya
+/// peserta yang tertaut ke akun ini lewat undangan, dan hanya setelah klinik atau Layanan Pelanggan mencatat peserta
+/// hadir dengan identitas dicocokkan di lokasi layanan. Hasil yang belum memenuhi syarat itu tidak tampil. Hasil terbaru
+/// lebih dulu, masing-masing dengan semua versinya; tanpa nilai hasil. Nilai dan PDF dibuka lewat
+/// `GET /patient/v1/lab-result-versions/{version_id}` dan `POST .../download-url`. Berpaginasi kursor per hasil.
+#[utoipa::path(
+    get,
+    path = "/patient/v1/corporate-lab-results",
+    tag = "lab-result",
+    operation_id = "corporate_lab_result_list",
+    security(("bearer" = [])),
+    params(PageParams),
+    responses(
+        (status = 200, description = "Satu halaman hasil lab pemeriksaan korporat (kosong bila belum ada atau belum dirilis).", body = CorporateLabResultListEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan akun pasien.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "1001: parameter tidak valid (`cursor` rusak, `limit` di luar 1-100, parameter tidak dikenal).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat internal.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn corporate_lab_results(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    params: Result<Query<PageParams>, QueryRejection>,
+) -> Response {
+    let Query(p) = tri!(
+        &state,
+        cid,
+        params.map_err(|_| LabResultError::Validation(vec![FieldError::new(
+            "$query",
+            "invalid_format",
+            "Parameter tidak valid",
+        )]))
+    );
+    let limit = tri!(&state, cid, svc::page_size(p.limit));
+    let after = tri!(
+        &state,
+        cid,
+        p.cursor.as_deref().map(svc::parse_cursor).transpose()
+    );
+    let page = tri!(
+        &state,
+        cid,
+        svc::list_corporate(&ctx(&state), &principal, after, limit).await
+    );
+    let items = tri!(
+        &state,
+        cid,
+        page.items
+            .into_iter()
+            .map(CorporateLabResultDto::from_view)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| LabResultError::Internal("dto"))
+    );
+    no_store(ApiSuccess(Success::page(items, page.meta).with_correlation_id(cid)).into_response())
+}
+
 /// Satu versi hasil lab milik akun pemanggil atau anggota keluarganya beserta nilai per pemeriksaan (TD-1100, US-902
-/// AC1). Membuka hasil anggota keluarga dicatat E-05 sebelum nilai dikirim. Versi yang tidak ada atau milik akun lain
-/// dijawab `404` yang sama (US-902 AC2, KU-03); versi yang hanya PDF dijawab dengan `tests` kosong.
+/// AC1), termasuk hasil pemeriksaan korporat yang sudah dirilis ke akun ini sebagai peserta (US-1915). Membuka hasil
+/// anggota keluarga dicatat E-05 sebelum nilai dikirim. Versi yang tidak ada, milik akun lain, atau hasil korporat yang
+/// belum dirilis dijawab `404` yang sama (US-902 AC2, US-1915 AC2, KU-03); versi yang hanya PDF dijawab dengan `tests`
+/// kosong.
 #[utoipa::path(
     get,
     path = "/patient/v1/lab-result-versions/{version_id}",
@@ -164,8 +227,8 @@ async fn lab_result_version(
 }
 
 /// URL unduh berumur pendek (5 menit) untuk PDF satu versi hasil lab milik akun pemanggil atau anggota keluarganya,
-/// juga anggota keluarga yang sudah dihapus (US-902 AC1, KEPUTUSAN-2801). Setiap permintaan dicatat E-12 (dan E-05 bila hasil milik anggota keluarga) sebelum URL terbit.
-/// Versi yang tidak ada, tanpa PDF, atau milik akun lain dijawab `404` yang sama (US-902 AC2, KU-03).
+/// juga anggota keluarga yang sudah dihapus (US-902 AC1, KEPUTUSAN-2801), dan hasil pemeriksaan korporat yang sudah dirilis ke akun ini (US-1915). Setiap permintaan dicatat E-12 (dan E-05 bila hasil milik anggota keluarga) sebelum URL terbit.
+/// Versi yang tidak ada, tanpa PDF, milik akun lain, atau hasil korporat yang belum dirilis dijawab `404` yang sama (US-902 AC2, US-1915 AC2, KU-03).
 #[utoipa::path(
     post,
     path = "/patient/v1/lab-result-versions/{version_id}/download-url",

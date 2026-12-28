@@ -33,6 +33,7 @@ const daftar: DaftarKehadiran = {
       employee_number: "EMP-001",
       attendance_status: "attended",
       recorded_by: "partner",
+      identity_confirmed: true,
       recorded_at: "2027-01-20T02:15:00Z",
     },
     {
@@ -42,6 +43,7 @@ const daftar: DaftarKehadiran = {
       employee_number: null,
       attendance_status: "not_recorded",
       recorded_by: null,
+      identity_confirmed: false,
       recorded_at: null,
     },
   ],

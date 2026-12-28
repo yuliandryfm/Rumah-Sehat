@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr FROM app.journal_entry WHERE id = $1",
+  "query": "SELECT id, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr, patient_order_id, payment_capture_id, refund_id, partner_obligation_id FROM app.journal_entry WHERE idempotency_key = $1",
   "describe": {
     "columns": [
       {
@@ -68,11 +68,55 @@
             "name": "total_debit_idr"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "patient_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "journal_entry",
+            "name": "patient_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "payment_capture_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "journal_entry",
+            "name": "payment_capture_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "refund_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "journal_entry",
+            "name": "refund_id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "partner_obligation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "journal_entry",
+            "name": "partner_obligation_id"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Text"
       ]
     },
     "nullable": [
@@ -81,8 +125,12 @@
       true,
       false,
       false,
-      false
+      false,
+      true,
+      true,
+      true,
+      true
     ]
   },
-  "hash": "64698c054307b5099838f51406692a4f884d34d59a5d49824405aaee15591f86"
+  "hash": "97c5dc10308a8cb6d35c8177389aeac9cf2e381d769237bf7055730fd0b51548"
 }

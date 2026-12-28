@@ -8971,7 +8971,7 @@
             }
           },
           "422": {
-            "description": "Isian tidak valid: jumlah catatan, rujukan peserta tidak valid, berulang, atau bukan peserta pesanan ini, status tidak dikenal, atau field tidak dikenal.",
+            "description": "Isian tidak valid: jumlah catatan, rujukan peserta tidak valid, berulang, atau bukan peserta pesanan ini, status tidak dikenal, konfirmasi identitas untuk peserta yang tidak hadir (`records[i].identity_confirmed`), atau field tidak dikenal.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21970,6 +21970,7 @@
           "employee_number",
           "attendance_status",
           "recorded_by",
+          "identity_confirmed",
           "recorded_at"
         ],
         "properties": {
@@ -21992,6 +21993,10 @@
           "full_name": {
             "type": "string",
             "example": "Siti Rahma"
+          },
+          "identity_confirmed": {
+            "type": "boolean",
+            "description": "Identitas peserta sudah dicocokkan di lokasi layanan menurut catatan berlaku (US-1915 AC4). Hasil lab lengkap\nbaru dirilis ke akun peserta bila Hadir dan `true`; `false` bila belum dicatat."
           },
           "participant_ref": {
             "type": "string",
@@ -22080,6 +22085,10 @@
           "status"
         ],
         "properties": {
+          "identity_confirmed": {
+            "type": "boolean",
+            "description": "Laporan klinik menyatakan identitas peserta sudah dicocokkan di lokasi layanan (US-1915 AC4). Hanya untuk\n`attended`; bawaan `false`. Hasil lab lengkap baru dirilis ke akun peserta bila Hadir dan `true`."
+          },
           "participant_ref": {
             "type": "string",
             "description": "`participant_ref` dari daftar kehadiran pesanan ini.",
@@ -31717,6 +31726,7 @@
           "company_legal_name",
           "gateway_order_ref",
           "method_code",
+          "method_name",
           "amount_idr",
           "check_kind",
           "attempt_status",
@@ -31810,6 +31820,11 @@
           },
           "method_code": {
             "type": "string",
+            "example": "QRIS"
+          },
+          "method_name": {
+            "type": "string",
+            "description": "Nama metode yang dilihat HR saat memilih (`display_name` tarif terkunci percobaan, TD-2502); tampilkan ini ke\nKeuangan, bukan `method_code`.",
             "example": "QRIS"
           },
           "severity": {

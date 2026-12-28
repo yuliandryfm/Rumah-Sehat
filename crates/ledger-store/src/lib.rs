@@ -11,10 +11,14 @@
 //!   Kunci sama + isi berbeda (jenis, waktu, keterangan, total, atau baris) = [`PostError::IdempotencyConflict`].
 //! - Akun aktif + `FOR SHARE` hanya untuk jurnal asal; pembalik memakai akun jurnal asal walau sudah dihapus lunak,
 //!   supaya jurnal lama tetap dapat dikoreksi (ADR-004, review DBA N3).
-//! - Gerbang kolom rujukan (TD-131, KEPUTUSAN-707 menunggu): kolom rujukan kejadian (`patient_order_id`,
-//!   `payment_capture_id`, `refund_id`, `partner_obligation_id`) belum ada, dan tabel T tidak boleh di-backfill.
-//!   Karena itu setiap posting ditolak [`PostError::ReferenceColumnsMissing`], kecuali build dengan fitur `testing`
-//!   (hanya dev-dependencies, untuk database sekali pakai).
+//! - Kolom rujukan kejadian (`patient_order_id`, `payment_capture_id`, `refund_id`, `partner_obligation_id`; DD A13.2)
+//!   ada sejak migrasi `20261227300000` (TD-131) dan ditulis dari [`ledger::EntryDraft::references`]: jurnal asal
+//!   dari [`ledger::Source`] (usulan KEPUTUSAN-707 opsi A), pembalik dari baris jurnal asal yang tersimpan. FK database
+//!   (termasuk FK komposit) menolak rujukan ke kejadian yang tidak ada atau milik pesanan/refund lain.
+//! - Gerbang posting tetap tertutup ([`PostError::PostingGateClosed`]) di build tanpa fitur `testing` (fitur itu
+//!   hanya lewat dev-dependencies, untuk database sekali pakai), karena pemetaan kolom rujukan per jenis
+//!   (KEPUTUSAN-707) masih menunggu pemilik modul dan bagan akun serta pola debit/kredit per kejadian
+//!   `[TIDAK DIKETAHUI]` (TD-130). Membuka gerbang = keputusan tersendiri, bukan efek samping migrasi.
 //! - Galat hanya membawa SQLSTATE (TD-03); event audit tanpa keterangan dan tanpa kunci idempotensi.
 
 mod error;
@@ -27,7 +31,9 @@ use audit::{
     ObjectRef, Outcome, Subject, Value,
 };
 use foundation::{Idr, Uuid, new_id};
-use ledger::{EntryDraft, EntryKind, EntryType, Line, PostedEntry, REVERSAL_ENTRY_TYPE, Side};
+use ledger::{
+    EntryDraft, EntryKind, EntryType, Line, PostedEntry, REVERSAL_ENTRY_TYPE, References, Side,
+};
 use sqlx::PgConnection;
 use time::OffsetDateTime;
 
@@ -126,7 +132,7 @@ pub async fn post_entry(
     if draft.kind().reverses().is_some() {
         return Err(PostError::ReversalNotAllowedHere);
     }
-    reference_gate()?;
+    posting_gate()?;
     if let Some(entry_id) = replayed(conn, draft).await? {
         return Ok(Posting::AlreadyPosted { entry_id });
     }
@@ -140,7 +146,8 @@ pub async fn post_entry(
 }
 
 /// Menulis jurnal pembalik atas `original_id` dari baris yang tersimpan (US-803 AC3). Kunci idempotensi
-/// `reversal:<original_id>`, jadi percobaan ulang dengan waktu dan keterangan yang sama adalah posting ulang.
+/// `reversal:<original_id>`, jadi percobaan ulang dengan waktu dan keterangan yang sama adalah posting ulang. Kolom
+/// rujukan disalin dari jurnal asal (KEPUTUSAN-707: `reversal` = sama dengan jurnal asal), tidak dari pemanggil.
 pub async fn reverse_entry(
     conn: &mut PgConnection,
     ctx: &PostingContext,
@@ -148,7 +155,7 @@ pub async fn reverse_entry(
     occurred_at: OffsetDateTime,
     description: &'static str,
 ) -> Result<Posting, PostError> {
-    reference_gate()?;
+    posting_gate()?;
     let row = repo::entry_by_id(conn, original_id)
         .await?
         .ok_or(PostError::OriginalNotFound)?;
@@ -161,12 +168,13 @@ pub async fn reverse_entry(
     write(conn, ctx, &draft, "journal_entry_reversed").await
 }
 
-/// Gerbang TD-131 (KEPUTUSAN-707): tertutup untuk semua jenis jurnal sampai kolom rujukannya diputuskan dan ada.
-fn reference_gate() -> Result<(), PostError> {
+/// Gerbang posting (TD-131, KEPUTUSAN-707, TD-130): tertutup untuk semua jenis jurnal di luar build uji sampai
+/// pemetaan rujukan disahkan dan bagan akun serta pola debit/kredit ditetapkan.
+fn posting_gate() -> Result<(), PostError> {
     if cfg!(feature = "testing") {
         Ok(())
     } else {
-        Err(PostError::ReferenceColumnsMissing)
+        Err(PostError::PostingGateClosed)
     }
 }
 
@@ -199,6 +207,7 @@ async fn replayed(conn: &mut PgConnection, draft: &EntryDraft) -> Result<Option<
     };
     let stored = load(conn, &row).await?;
     let same = stored.kind == draft.kind()
+        && stored.references == draft.references()
         && micros(stored.occurred_at) == micros(draft.occurred_at())
         && row.description == draft.description()
         && stored.total == draft.total()
@@ -239,6 +248,12 @@ async fn load(conn: &mut PgConnection, row: &repo::EntryRow) -> Result<PostedEnt
         kind,
         occurred_at: row.occurred_at,
         total: Idr::new(row.total_debit_idr),
+        references: References {
+            patient_order_id: row.patient_order_id,
+            payment_capture_id: row.payment_capture_id,
+            refund_id: row.refund_id,
+            partner_obligation_id: row.partner_obligation_id,
+        },
         lines,
     })
 }
@@ -282,14 +297,14 @@ fn event(
 mod tests {
     use super::*;
 
-    // trace: TD-131, KEPUTUSAN-707 (gerbang tertutup tanpa fitur `testing`)
+    // trace: TD-131, KEPUTUSAN-707, TD-130 (gerbang tertutup tanpa fitur `testing`)
     #[test]
-    fn reference_gate_is_closed_unless_built_for_tests() {
-        let r = reference_gate();
+    fn posting_gate_is_closed_unless_built_for_tests() {
+        let r = posting_gate();
         if cfg!(feature = "testing") {
             assert!(r.is_ok());
         } else {
-            assert!(matches!(r, Err(PostError::ReferenceColumnsMissing)));
+            assert!(matches!(r, Err(PostError::PostingGateClosed)));
         }
     }
 

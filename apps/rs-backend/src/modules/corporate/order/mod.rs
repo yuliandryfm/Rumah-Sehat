@@ -7,7 +7,8 @@
 //! (`cancel.rs`, bersama `billing::order_cancel`). US-1911: penetapan jadwal setelah lunas oleh admin Ruang Sehat
 //! (`schedule.rs`) dan perubahan jadwal oleh Layanan Pelanggan setelah Terjadwal (`schedule_change.rs`, KEPUTUSAN-1791), daftar dan detail backoffice dengan penanda klinik tanpa integrasi aktif (`backoffice.rs`, TD-740(f)), dan layanan korporat peserta di aplikasi pasien (`patient_services.rs`), rute di `schedule_http.rs`. US-1912/US-1917 AC4: kehadiran peserta (`attendance.rs`, rute HR dan backoffice di
 //! `attendance_http.rs`; pesan rekanan lewat `corporate::api::record_partner_attendance`). US-1914: ringkasan hasil peserta dengan persetujuan (`result_summary.rs`, rute di
-//! `result_summary_http.rs`; Back Office hanya menulis). US-1916 AC1 (TD-643): pesanan
+//! `result_summary_http.rs`; Back Office hanya menulis). US-1915: penautan dan rilis hasil lab lengkap peserta ke akun pasien
+//! tertaut (`participant_result.rs`, dibaca modul `lab_result` lewat `corporate::api`). US-1916 AC1 (TD-643): pesanan
 //! satu perusahaan untuk panel Daftar perusahaan Verifikator (`backoffice::list_for_company`, rute `company_http.rs`). Hanya [`router`] dan item yang diekspor ulang `corporate::api` yang terlihat di
 //! luar submodul.
 
@@ -21,6 +22,7 @@ pub(super) mod domain;
 pub(super) mod dto;
 mod http;
 mod participant_repo;
+pub(super) mod participant_result;
 mod participants;
 pub(super) mod partner_message;
 mod patient_services;

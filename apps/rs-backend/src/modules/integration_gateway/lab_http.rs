@@ -10,13 +10,20 @@
 //!    diunggah dan/atau membawa nilai per pemeriksaan (`tests[]`, DD A10.8). Urutan pesan masuk sama dengan pesan lain (batas laju, `Idempotency-Key`, JSON ≤ 512 KiB, validasi
 //!    seluruh isian), lalu `integration_gateway::service::record_lab_result`.
 //!
+//! 3. `POST /partner/v1/corporate-lab-results` (US-1915 AC1): hasil yang sama bentuknya untuk satu peserta pesanan
+//!    korporat yang dilaksanakan rekanan pemanggil, dirujuk dengan `participant_ref` dari pesan `order_scheduled`
+//!    (US-1917). Slot PDF dari langkah 1. Peserta yang belum tertaut ke akun pasien ditolak `409` `3225` (PT-71, bawaan
+//!    aman).
+//!
 //! Penolakan pesan rekanan terautentikasi dicatat di `integration_error_log` tanpa nilai pesan (US-1402 AC2).
 
 use super::error::GatewayError;
 use super::http::{
     Inbound, accepted, no_store, parse, rate_limit, read_message, read_unkeyed, reject, services,
 };
-use super::service::{self, Idempotency, LabResultDeps, LabResultMessage, lab_file_error};
+use super::service::{
+    self, Idempotency, LabMessageTarget, LabResultDeps, LabResultMessage, lab_file_error,
+};
 use crate::app::AppState;
 use crate::http_support::ApiSuccess;
 use crate::modules::lab_result::api as lab;
@@ -40,11 +47,14 @@ use utoipa_axum::routes;
 pub(super) const LAB_RESULT_FILES_ROUTE: &str = "/partner/v1/lab-result-files";
 /// Path pesan hasil lab.
 pub(super) const LAB_RESULTS_ROUTE: &str = "/partner/v1/lab-results";
+/// Path pesan hasil lab peserta pesanan korporat (US-1915).
+pub(super) const CORPORATE_LAB_RESULTS_ROUTE: &str = "/partner/v1/corporate-lab-results";
 
 pub(super) fn router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .routes(Policy::partner_client(), routes!(lab_result_file_slot))
         .routes(Policy::partner_client(), routes!(lab_result))
+        .routes(Policy::partner_client(), routes!(corporate_lab_result))
 }
 
 /// Permintaan slot unggah PDF hasil lab.
@@ -211,6 +221,55 @@ pub(super) struct LabResultRequest {
     correction_reason: Option<String>,
 }
 
+/// Hasil lab satu peserta pesanan korporat yang dilaksanakan rekanan ini (US-1915): bentuk sama dengan
+/// `POST /partner/v1/lab-results`, sasaran `participant_ref`. Tanpa `partner_id`: rekanan dari kredensial.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CorporateLabResultRequest {
+    /// `participants[].participant_ref` dari pesan `order_scheduled` (ID peserta dalam pesanan itu).
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    participant_ref: String,
+    /// ID hasil di sistem lab (unik per peserta pesanan). Mengirim ID yang sama lagi = koreksi hasil itu.
+    #[schema(pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$", example = "HSL-0001")]
+    external_result_id: String,
+    /// Slot dari `POST /partner/v1/lab-result-files` yang berkas PDF-nya sudah diunggah. Opsional bila `tests` dikirim.
+    #[serde(default)]
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")]
+    upload_slot_id: Option<String>,
+    /// Nilai per pemeriksaan, 1-200 butir sesuai urutan tampil. Opsional bila `upload_slot_id` dikirim. Disimpan
+    /// terenkripsi.
+    #[serde(default)]
+    #[schema(max_items = 200)]
+    tests: Option<Vec<LabTestRequest>>,
+    /// Wajib untuk koreksi (hasil dengan `external_result_id` ini sudah pernah dikirim untuk peserta ini), dilarang
+    /// untuk hasil baru; 1-500 karakter. Disimpan terenkripsi.
+    #[serde(default)]
+    #[schema(max_length = 500, example = "Koreksi satuan hemoglobin")]
+    correction_reason: Option<String>,
+}
+
+/// Hasil peserta yang tersimpan (kiriman ulang dengan kunci yang sama mengembalikan isi yang sama). Tanpa data pribadi.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateLabResultReceivedDto {
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    participant_ref: String,
+    #[schema(example = "HSL-0001")]
+    external_result_id: String,
+    /// Versi tersimpan: 1 = hasil baru, lebih dari 1 = koreksi.
+    #[schema(example = 1, minimum = 1)]
+    version: i32,
+    /// Waktu pesan diterima (jam server).
+    #[schema(format = DateTime, example = "2027-03-01T02:05:00Z")]
+    received_at: String,
+}
+
+envelope_schema!(
+    /// Hasil lab peserta yang tersimpan.
+    CorporateLabResultReceivedEnvelope {
+        data: CorporateLabResultReceivedDto
+    }
+);
+
 /// Hasil yang tersimpan (kiriman ulang dengan kunci yang sama mengembalikan isi yang sama). Tanpa data pribadi.
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct LabResultReceivedDto {
@@ -258,6 +317,58 @@ fn validate(req: LabResultRequest) -> Result<LabResultMessage, GatewayError> {
             "Nomor pesanan berbentuk RS-YYMMDD-XXXXXX",
         ));
     }
+    validate_body(
+        errors,
+        LabMessageTarget::LabOrder(req.order_number),
+        Body {
+            external_result_id: req.external_result_id,
+            upload_slot_id: req.upload_slot_id,
+            tests: req.tests,
+            correction_reason: req.correction_reason,
+        },
+    )
+}
+
+/// Validasi pesan hasil peserta korporat (US-1915); isian selain sasaran sama dengan [`validate`].
+fn validate_corporate(req: CorporateLabResultRequest) -> Result<LabResultMessage, GatewayError> {
+    let mut errors = Vec::new();
+    let target = match Uuid::parse_str(&req.participant_ref) {
+        Ok(id) => id,
+        Err(_) => {
+            errors.push(FieldError::new(
+                "participant_ref",
+                "invalid_format",
+                "Rujukan peserta bukan UUID",
+            ));
+            Uuid::nil()
+        }
+    };
+    validate_body(
+        errors,
+        LabMessageTarget::CorporateParticipant(target),
+        Body {
+            external_result_id: req.external_result_id,
+            upload_slot_id: req.upload_slot_id,
+            tests: req.tests,
+            correction_reason: req.correction_reason,
+        },
+    )
+}
+
+/// Isian hasil selain sasaran.
+struct Body {
+    external_result_id: String,
+    upload_slot_id: Option<String>,
+    tests: Option<Vec<LabTestRequest>>,
+    correction_reason: Option<String>,
+}
+
+/// Validasi isian hasil selain sasaran; `errors` = galat sasaran yang sudah ditemukan (dilaporkan bersama).
+fn validate_body(
+    mut errors: Vec<FieldError>,
+    target: LabMessageTarget,
+    req: Body,
+) -> Result<LabResultMessage, GatewayError> {
     if !lab::valid_external_result_id(&req.external_result_id) {
         errors.push(FieldError::new(
             "external_result_id",
@@ -321,7 +432,7 @@ fn validate(req: LabResultRequest) -> Result<LabResultMessage, GatewayError> {
     };
     match slot {
         Some(upload_slot_id) if errors.is_empty() => Ok(LabResultMessage {
-            order_number: req.order_number,
+            target,
             external_result_id: req.external_result_id,
             upload_slot_id,
             correction_reason: reason,
@@ -501,9 +612,127 @@ async fn lab_result(
     accepted(&state, cid, &client, data).await
 }
 
+/// Hasil lab berupa PDF dan/atau nilai per pemeriksaan untuk satu peserta pesanan korporat yang dilaksanakan rekanan
+/// pemanggil (US-1915 AC1; alur US-901). Peserta dirujuk dengan `participant_ref` dari pesan `order_scheduled`; rujukan
+/// yang tidak dikenal, peserta pesanan rekanan lain, atau peserta yang sudah dihapus dijawab sama (ADR-014 butir 3).
+/// Hasil hanya diterima bila pesanan Terjadwal atau Selesai DAN peserta sudah menautkan undangannya ke akun pasien Ruang
+/// Sehat; selain itu `409` `3225` tanpa efek (hasil tetap di sistem klinik). Hasil tampil di akun peserta setelah
+/// kehadiran peserta tercatat Hadir dengan identitas dicocokkan di lokasi (`identity_confirmed` di
+/// `POST /partner/v1/corporate-attendance`). HR perusahaan tidak pernah menerima hasil lengkap. `external_result_id` yang
+/// sudah pernah dikirim untuk peserta ini = koreksi (versi baru, alasan wajib). Wajib `Idempotency-Key`.
+#[utoipa::path(
+    post,
+    path = "/partner/v1/corporate-lab-results",
+    tag = "partner-lab-results",
+    operation_id = "partner_corporate_lab_result_create",
+    security(("bearer" = [])),
+    params(
+        ("Idempotency-Key" = String, Header, description = "Kunci unik per pesan dari rekanan: 1-128 karakter ASCII terlihat. Dipakai ulang hanya untuk mengirim ulang pesan yang sama.")
+    ),
+    request_body(content = CorporateLabResultRequest, content_type = "application/json", description = "Maks. 524.288 byte."),
+    responses(
+        (status = 200, description = "Hasil tersimpan (atau kiriman ulang pesan yang sama).", body = CorporateLabResultReceivedEnvelope, content_type = "application/json"),
+        (status = 400, description = "1003: JSON tidak sah, Idempotency-Key tidak ada atau tidak sah, atau badan tidak terbaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: Partner Integration API tidak diaktifkan di lingkungan ini.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3006: Idempotency-Key sudah dipakai dengan isi berbeda. 3225: pesanan peserta belum Terjadwal atau Selesai, peserta belum menautkan undangannya ke akun pasien, atau wadah hasil sudah dimusnahkan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "1005: badan melebihi 524.288 byte, atau berkas di slot melebihi 10.485.760 byte (slot tidak dapat dipakai lagi).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "1004: Content-Type bukan application/json, atau isi berkas bukan PDF yang aman (slot tidak dapat dipakai lagi).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "1001: isian tidak valid (rujukan peserta bukan UUID atau tidak dikenal untuk rekanan ini, slot tidak dikenal/sudah dipakai/kedaluwarsa/belum diunggah, PDF dan nilai pemeriksaan sama-sama tidak dikirim, nilai pemeriksaan tidak valid dengan field `tests[i].<isian>`, alasan koreksi wajib atau dilarang).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "1006: batas laju klien terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "9001: galat tak terduga.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "9003: layanan tidak tersedia, atau slot sedang diproses pesan lain; kirim ulang dengan kunci dan slot yang sama.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn corporate_lab_result(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    client: PartnerClient,
+    request: Request,
+) -> Response {
+    const KIND: &str = "corporate_lab_result";
+    let services = tri!(&state, cid, &client, KIND, services(&state));
+    tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        rate_limit(services, &client, CORPORATE_LAB_RESULTS_ROUTE)
+    );
+    let inbound: Inbound = tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        read_message(services, request).await
+    );
+    let req: CorporateLabResultRequest = tri!(&state, cid, &client, KIND, parse(&inbound.body));
+    let msg = tri!(&state, cid, &client, KIND, validate_corporate(req));
+    let keyring = tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        state.lab_result_keyring().ok_or(GatewayError::Unavailable)
+    );
+    let data = tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        service::record_lab_result(
+            state.pool(),
+            state.clock(),
+            LabResultDeps {
+                storage: state.files(),
+                keyring,
+            },
+            &client,
+            Idempotency {
+                key: &inbound.key,
+                request_hash: inbound.hash,
+            },
+            msg,
+        )
+        .await
+    );
+    accepted(&state, cid, &client, data).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // trace: US-1915 AC1 (bentuk pesan peserta; negatif: rujukan bukan UUID dilaporkan bersama isian lain)
+    #[test]
+    fn corporate_message_needs_a_participant_uuid() {
+        let ok = validate_corporate(CorporateLabResultRequest {
+            participant_ref: "01890a5d-ac96-774b-bcce-b302099a8057".into(),
+            external_result_id: "HSL-1".into(),
+            upload_slot_id: None,
+            tests: Some(vec![hb()]),
+            correction_reason: None,
+        })
+        .unwrap();
+        assert!(matches!(
+            ok.target,
+            LabMessageTarget::CorporateParticipant(_)
+        ));
+        let Err(GatewayError::Validation(errors)) = validate_corporate(CorporateLabResultRequest {
+            participant_ref: "RS-270301-7KQ2MX".into(),
+            external_result_id: " ".into(),
+            upload_slot_id: None,
+            tests: None,
+            correction_reason: None,
+        }) else {
+            panic!("harus 422");
+        };
+        let fields: Vec<&str> = errors.iter().map(|e| e.field.as_str()).collect();
+        assert_eq!(
+            fields,
+            vec!["participant_ref", "external_result_id", "tests"]
+        );
+    }
 
     // trace: ck_patient_order_order_number (KEPUTUSAN-107)
     #[test]

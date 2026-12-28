@@ -11,8 +11,9 @@
 //!
 //! Negatif: perusahaan lain `404 3001`; rujukan peserta pesanan rekanan lain `422` tanpa efek; token palsu, realm lain,
 //! tanpa kunci idempotensi, kunci sama isi berbeda `409 3006`; pesanan belum Terjadwal `409 3290`; sebelum hari
-//! pelaksanaan `409 3291`; bukan Layanan Pelanggan `403`; realm HR di Back Office `401`; rujukan berulang atau di luar
-//! pesanan `422`.
+//! pelaksanaan `409 3291` (juga bila jadwal dimundurkan walau jadwal awal sudah lewat, dan penjaga database menolak
+//! sisipan langsung; jadwal dimajukan membuka pencatatan, KEPUTUSAN-1791); bukan Layanan Pelanggan `403`; realm HR di
+//! Back Office `401`; rujukan berulang atau di luar pesanan `422`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -684,6 +685,11 @@ impl World {
     /// lampau, jadi transisi dan jadwal ditulis langsung dengan bentuk yang sama dengan `schedule.rs` (penjaga
     /// `tg_co_schedule_*` tetap berlaku: pesanan Terjadwal dan invoice Lunas).
     async fn schedule_yesterday(&self, c: &Company, b: &Billed, admin: Uuid) {
+        self.schedule_in_days(c, b, admin, -1).await;
+    }
+
+    /// Seperti [`Self::schedule_yesterday`], dengan jadwal awal `days` hari dari sekarang (negatif = lampau).
+    async fn schedule_in_days(&self, c: &Company, b: &Billed, admin: Uuid, days: i32) {
         let mut tx = self.app.begin().await.unwrap();
         let version: i32 = sqlx::query_scalar(
             "SELECT version FROM app.corporate_order_state WHERE corporate_order_id = $1 FOR UPDATE",
@@ -717,16 +723,45 @@ impl World {
         sqlx::query(
             "INSERT INTO app.corporate_order_schedule \
                  (id, created_by, corporate_order_id, corporate_client_id, starts_at, time_zone) \
-             VALUES ($1, $2, $3, $4, now() - interval '1 day', 'Asia/Makassar')",
+             VALUES ($1, $2, $3, $4, now() + make_interval(days => $5), 'Asia/Makassar')",
         )
         .bind(new_id())
         .bind(admin)
         .bind(b.order)
         .bind(c.client)
+        .bind(days)
         .execute(&mut *tx)
         .await
         .unwrap();
         tx.commit().await.unwrap();
+    }
+
+    /// Perubahan jadwal berikutnya (revisi terakhir + 1, KEPUTUSAN-1791) ke `days` hari dari sekarang, ditulis langsung
+    /// dengan bentuk yang sama dengan `schedule_change.rs` (penjaga `tg_co_schedule_change_guard` tetap berlaku: pesanan
+    /// Terjadwal, invoice Lunas, revisi berurutan dari jadwal berlaku). Jalur API menolak waktu lampau.
+    async fn move_schedule(&self, c: &Company, b: &Billed, admin: Uuid, days: i32) {
+        sqlx::query(
+            "WITH cur AS ( \
+               SELECT COALESCE((SELECT c.revision FROM app.corporate_order_schedule_change c \
+                                 WHERE c.corporate_order_id = $3 ORDER BY c.revision DESC LIMIT 1), 0) AS revision, \
+                      COALESCE((SELECT c.starts_at FROM app.corporate_order_schedule_change c \
+                                 WHERE c.corporate_order_id = $3 ORDER BY c.revision DESC LIMIT 1), \
+                               (SELECT s.starts_at FROM app.corporate_order_schedule s \
+                                 WHERE s.corporate_order_id = $3)) AS starts_at) \
+             INSERT INTO app.corporate_order_schedule_change \
+                 (id, created_by, corporate_order_id, corporate_client_id, revision, starts_at, previous_starts_at, \
+                  time_zone, reason_code) \
+             SELECT $1, $2, $3, $4, cur.revision + 1, now() + make_interval(days => $5), \
+                    cur.starts_at, 'Asia/Makassar', 'company_request' FROM cur",
+        )
+        .bind(new_id())
+        .bind(admin)
+        .bind(b.order)
+        .bind(c.client)
+        .bind(days)
+        .execute(&self.app)
+        .await
+        .unwrap();
     }
 
     /// Peserta perusahaan `c` di snapshot pesanan `order` (data sintetis; email ada supaya status undangan terisi).
@@ -1234,6 +1269,101 @@ async fn attendance_rejects_other_tenants_other_partners_wrong_roles_and_early_o
         )
         .await;
     assert_eq!((r.status, rc(&r)), (409, "3291".into()), "{}", r.body);
+    assert!(w.attendance_rows(later.order).await.is_empty());
+}
+
+/// Hari layanan mengikuti jadwal berlaku (revisi terakhir perubahan jadwal, KEPUTUSAN-1791) di aplikasi dan di penjaga
+/// database (migrasi `20261227450000`), ke dua arah: jadwal dimajukan membuka pencatatan sebelum tanggal jadwal awal,
+/// jadwal dimundurkan menutupnya walau tanggal jadwal awal sudah lewat.
+#[tokio::test]
+async fn attendance_follows_the_latest_schedule_revision_in_both_directions() {
+    let w = world().await;
+    let c = w.company().await;
+    let (cs_id, cs) = w.admin(&["customer_service"]).await;
+
+    // Dimajukan: jadwal awal minggu depan, revisi 1 dua minggu lagi, revisi 2 kemarin.
+    let earlier = w.invoice(&c).await;
+    w.pay(&c, &earlier).await;
+    w.schedule_in_days(&c, &earlier, cs_id, 7).await;
+    let e1 = w.member(&c, earlier.order, "Indah Hadir", None).await;
+    let e2 = w.member(&c, earlier.order, "Joko Hadir", None).await;
+    let earlier_token = w.integrate(earlier.partner).await;
+    let r = w.get("admin", &cs, &backoffice_path(earlier.order)).await;
+    assert_eq!(r.json()["data"]["recordable"], json!(false), "{}", r.body);
+    w.move_schedule(&c, &earlier, cs_id, 14).await;
+    w.move_schedule(&c, &earlier, cs_id, -1).await;
+    let r = w.get("admin", &cs, &backoffice_path(earlier.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["recordable"], json!(true), "{}", r.body);
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &backoffice_path(earlier.order),
+            &json!({"records": [record(e1, "attended")]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = w
+        .partner(
+            &earlier_token,
+            Some(&format!("hadir-{}", random_hex(6))),
+            &json!({"records": [record(e2, "absent")]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(w.attendance_rows(earlier.order).await.len(), 2);
+
+    // Dimundurkan: jadwal awal kemarin, revisi 1 minggu depan.
+    let later = w.invoice(&c).await;
+    w.pay(&c, &later).await;
+    w.schedule_yesterday(&c, &later, cs_id).await;
+    let l1 = w.member(&c, later.order, "Kartika Hadir", None).await;
+    let later_token = w.integrate(later.partner).await;
+    w.move_schedule(&c, &later, cs_id, 7).await;
+    let r = w.get("admin", &cs, &backoffice_path(later.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["recordable"], json!(false), "{}", r.body);
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &backoffice_path(later.order),
+            &json!({"records": [record(l1, "attended")]}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3291".into()), "{}", r.body);
+    let r = w
+        .partner(
+            &later_token,
+            Some(&format!("hadir-{}", random_hex(6))),
+            &json!({"records": [record(l1, "attended")]}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3291".into()), "{}", r.body);
+    // Lapis kedua: sisipan langsung role runtime melewati aplikasi tetap ditolak penjaga database.
+    let err = sqlx::query(
+        "INSERT INTO app.corporate_order_attendance \
+             (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, recorded_by, \
+              correlation_id) \
+         VALUES ($1, $2, $3, $4, 'attended', 'backoffice', $5, $6)",
+    )
+    .bind(new_id())
+    .bind(later.order)
+    .bind(l1.participant)
+    .bind(c.client)
+    .bind(cs_id)
+    .bind(new_id())
+    .execute(&w.app)
+    .await
+    .unwrap_err();
+    let db = err.as_database_error().expect("galat database");
+    assert_eq!(db.code().as_deref(), Some("23514"), "{err}");
+    assert_eq!(
+        db.constraint(),
+        Some("ck_co_attendance_service_day"),
+        "{err}"
+    );
     assert!(w.attendance_rows(later.order).await.is_empty());
 }
 

@@ -31,6 +31,7 @@ const item = (o: Partial<ItemRekonsiliasi> = {}): ItemRekonsiliasi => ({
   company_legal_name: "PT Contoh Sejahtera",
   gateway_order_ref: "KP-270105-5M8RTQ",
   method_code: "QRIS",
+  method_name: "QRIS",
   amount_idr: 1_221_000,
   check_kind: "status_check",
   attempt_status: "instruction_issued",

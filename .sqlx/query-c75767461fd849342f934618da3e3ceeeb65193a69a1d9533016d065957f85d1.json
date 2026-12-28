@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id AS lab_result_id, r.patient_order_id, r.corporate_order_id, r.corporate_participant_id,\n                  r.corporate_client_id, v.version, v.pdf_file_id\n             FROM app.lab_result_version v\n             JOIN app.lab_result r ON r.id = v.lab_result_id\n            WHERE v.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "lab_result_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lab_result",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "patient_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lab_result",
+            "name": "patient_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "corporate_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lab_result",
+            "name": "corporate_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "corporate_participant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lab_result",
+            "name": "corporate_participant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "corporate_client_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lab_result",
+            "name": "corporate_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "lab_result_version",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "pdf_file_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lab_result_version",
+            "name": "pdf_file_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "c75767461fd849342f934618da3e3ceeeb65193a69a1d9533016d065957f85d1"
+}

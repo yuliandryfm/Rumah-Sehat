@@ -52,8 +52,9 @@ cd "$ROOT"
 # E2E_KORPORAT_DB_EPHEMERAL berisi PID proses luar; proses dalam hanya menerimanya bila induknya proses itu (exec
 # mempertahankan PID, db-ephemeral.sh menjalankan perintah sebagai anak) dan induk itu menjalankan db-ephemeral.sh.
 if [ -z "${E2E_KORPORAT_DB_EPHEMERAL:-}" ]; then
-  unset RS_TEST_DB_APP_URL RS_TEST_DB_RELAY_URL RS_TEST_DB_OWNER_URL RS_TEST_DB_AUDIT_WRITER_URL \
-    RS_TEST_DB_AUDIT_VERIFIER_URL RS_TEST_DB_AUDIT_READER_URL RS_TEST_DB_AUDIT_TAMPER_URL AUDIT_DATABASE_URL
+  unset RS_TEST_DB_APP_URL RS_TEST_DB_RELAY_URL RS_TEST_DB_PRIVACY_WORKER_URL RS_TEST_DB_OWNER_URL \
+    RS_TEST_DB_AUDIT_WRITER_URL RS_TEST_DB_AUDIT_VERIFIER_URL RS_TEST_DB_AUDIT_READER_URL \
+    RS_TEST_DB_AUDIT_TAMPER_URL AUDIT_DATABASE_URL
   export E2E_KORPORAT_DB_EPHEMERAL="$$"
   exec bash "$ROOT/scripts/db-ephemeral.sh" bash "$ROOT/scripts/e2e-korporat.sh" "$@"
 fi

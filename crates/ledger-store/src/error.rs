@@ -11,8 +11,9 @@ pub enum PostError {
     Rule(JournalError),
     /// Draf pembalik hanya boleh lewat `reverse_entry`.
     ReversalNotAllowedHere,
-    /// Kolom rujukan kejadian belum ada (gerbang TD-131, KEPUTUSAN-707).
-    ReferenceColumnsMissing,
+    /// Gerbang posting tertutup di build non-uji: pemetaan rujukan (KEPUTUSAN-707) dan bagan akun serta pola
+    /// debit/kredit (TD-130) belum ditetapkan.
+    PostingGateClosed,
     /// Belum ada akun aktif untuk tujuan itu (gagal-tertutup, TD-130).
     AccountNotConfigured,
     /// Baris jurnal asal merujuk akun terhapus lunak atau tidak dikenal.
@@ -39,7 +40,7 @@ impl fmt::Display for PostError {
         match self {
             Self::Rule(e) => write!(f, "{e}"),
             Self::ReversalNotAllowedHere => f.write_str("draf pembalik ditolak di post_entry"),
-            Self::ReferenceColumnsMissing => f.write_str("kolom rujukan jurnal belum tersedia"),
+            Self::PostingGateClosed => f.write_str("posting jurnal belum dibuka"),
             Self::AccountNotConfigured => f.write_str("akun jurnal belum ditetapkan"),
             Self::AccountInactive => f.write_str("akun jurnal tidak aktif"),
             Self::IdempotencyConflict => {

@@ -26,6 +26,7 @@ import { LABEL_ORIGIN, type StatusPerusahaan } from "../../lib/perusahaan/model.
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { PesananInvoicePerusahaan } from "./PesananInvoicePerusahaan.tsx";
+import { MEDIA_PANEL_DI_BAWAH, useFokusPanelDetail } from "../useFokusPanelDetail.ts";
 
 export interface DaftarPerusahaanProps {
   readonly csrfToken: string;
@@ -221,10 +222,16 @@ export function DaftarPerusahaan({ csrfToken, klien }: DaftarPerusahaanProps) {
     if (r.ok && terbuka.current === id) setRiwayat(r.data);
   };
 
-  // Fokus ke judul panel saat perusahaan lain dibuka (pembaca layar langsung membaca detailnya).
+  // Fokus ke judul panel saat perusahaan lain dibuka (pembaca layar langsung membaca detailnya). Judul dan data
+  // pokok perusahaan berasal dari baris daftar, jadi panel langsung siap tanpa menunggu daftar HR. Ponsel (panel di
+  // bawah tabel): standar TD-2501 lewat useFokusPanelDetail (gulir ke awal panel lalu fokus, TD-2620); desktop tetap
+  // fokus langsung seperti sebelumnya.
   const idPilihan = pilihan?.corporate_client_id;
+  const panelRef = useFokusPanelDetail(idPilihan ?? null);
   useEffect(() => {
-    if (idPilihan !== undefined) judulPanel.current?.focus();
+    if (idPilihan === undefined) return;
+    if (typeof window.matchMedia === "function" && window.matchMedia(MEDIA_PANEL_DI_BAWAH).matches) return;
+    judulPanel.current?.focus();
   }, [idPilihan]);
 
   if (galat?.status === 403 && galat.kode !== KODE_CSRF_DITOLAK) {
@@ -384,7 +391,7 @@ export function DaftarPerusahaan({ csrfToken, klien }: DaftarPerusahaanProps) {
         </section>
 
         {pilihan === null ? null : (
-          <section aria-label="Detail perusahaan" className="bo-verif-detail">
+          <section ref={panelRef} aria-label="Detail perusahaan" className="bo-verif-detail">
             <div className="bo-judul-baris">
               <h2 ref={judulPanel} tabIndex={-1}>
                 {pilihan.legal_name}

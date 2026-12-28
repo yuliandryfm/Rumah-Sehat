@@ -11,7 +11,7 @@ import {
   type KlienRekonsiliasi,
   type PutaranRekonsiliasi,
 } from "../../lib/rekonsiliasi/klien.ts";
-import { formatSelisih, labelPenyedia, labelTingkat, ringkasTingkat, temuan } from "../../lib/rekonsiliasi/model.ts";
+import { formatSelisih, labelPenyedia, labelTingkat, namaMetode, ringkasTingkat, temuan } from "../../lib/rekonsiliasi/model.ts";
 import { DaftarRekonsiliasi } from "./DaftarRekonsiliasi.tsx";
 import { DetailRekonsiliasi } from "./DetailRekonsiliasi.tsx";
 import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
@@ -59,6 +59,7 @@ const item = (o: Partial<ItemRekonsiliasi> = {}): ItemRekonsiliasi => ({
   company_legal_name: "PT Contoh Sejahtera",
   gateway_order_ref: "KP-270105-5M8RTQ",
   method_code: "QRIS",
+  method_name: "QRIS",
   amount_idr: 1221000,
   check_kind: "status_check",
   attempt_status: "instruction_issued",
@@ -210,6 +211,22 @@ describe("layar rekonsiliasi pembayaran", () => {
     expect(within(biaya).getAllByText("Rp8.547")).toBeTruthy();
     expect(within(biaya).getAllByText("Rp8.987")).toBeTruthy();
     expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  // trace: TD-2502 (Keuangan membaca nama metode, bukan kode metode mentah)
+  test("detail menampilkan nama metode dari API, bukan kode metode mentah", async () => {
+    const va = item({ method_code: "VIRTUAL_ACCOUNT_UJI", method_name: "Virtual Account Uji" });
+    render(<DetailRekonsiliasi csrfToken="c" putaranId={ID} klien={klien({ detail: () => ok(detail({ items: [va] })) })} />);
+    const cek = await screen.findByRole("region", { name: "Cek status percobaan pembayaran" });
+    expect(within(cek).getByText("Virtual Account Uji · KP-270105-5M8RTQ")).toBeTruthy();
+    expect(cek.textContent).not.toContain("VIRTUAL_ACCOUNT_UJI");
+  });
+
+  test("negatif: nama metode kosong atau tidak ada: kode metode jadi cadangan, bukan sel kosong", () => {
+    expect(namaMetode({ method_code: "VIRTUAL_ACCOUNT_UJI", method_name: "Virtual Account Uji" })).toBe("Virtual Account Uji");
+    expect(namaMetode({ method_code: "VIRTUAL_ACCOUNT_UJI", method_name: "  " })).toBe("VIRTUAL_ACCOUNT_UJI");
+    expect(namaMetode({ method_code: "QRIS", method_name: null })).toBe("QRIS");
+    expect(namaMetode({ method_code: "QRIS" })).toBe("QRIS");
   });
 
   test("detail tanpa temuan dan putaran tidak ditemukan", async () => {

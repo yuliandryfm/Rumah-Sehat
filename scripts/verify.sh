@@ -1003,7 +1003,7 @@ else
   # test yang butuh database GAGAL bila variabel RS_TEST_DB_* tidak ada, tidak dilewati.
   jalankan_sidik "cargo-test" semua tanpa_env_git bash scripts/db-ephemeral.sh cargo test -j 3 --workspace --locked
   # TD-165 (review keamanan US-803 L-2): di build workspace fitur `testing` ledger-store menyala lewat
-  # dev-dependency rs-backend, sehingga cabang gerbang tertutup (ReferenceColumnsMissing, TD-131) hanya teruji
+  # dev-dependency rs-backend, sehingga cabang gerbang tertutup (PostingGateClosed, TD-130/TD-2660) hanya teruji
   # lewat build crate itu sendiri tanpa fitur. Tanpa database.
   if [ -f crates/ledger-store/Cargo.toml ]; then
     jalankan_sidik "ledger-store-gerbang" rust tanpa_env_git cargo test --locked -p ledger-store --lib

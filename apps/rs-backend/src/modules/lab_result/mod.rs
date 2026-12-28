@@ -7,8 +7,14 @@
 //! versi baru beralasan (ADR-004). US-902: pasien melihat daftar hasil (dirinya dan anggota keluarganya), membuka nilai
 //! per pemeriksaan satu versi, dan meminta URL unduh PDF per versi (`/patient/v1`).
 //!
-//! Belum di sini (task lain): tampilan hasil di Back Office dan portal rekanan, hasil peserta korporat (US-1915), dan
-//! pemusnahan PDF oleh pekerja privasi.
+//! US-1915: hasil peserta pesanan korporat diterima lewat alur US-901 yang sama (sasaran `participant_ref`, pesan
+//! `POST /partner/v1/corporate-lab-results`) dan disimpan di wadah yang sama; pasien peserta melihat daftarnya di
+//! `GET /patient/v1/corporate-lab-results` dan membuka nilai/PDF lewat rute versi US-902. Pemilik dan rilis (akun tertaut,
+//! kehadiran Hadir dengan konfirmasi identitas UP-87) dibaca dari `corporate::api` setiap permintaan. HR, akun
+//! perusahaan, dan admin Ruang Sehat tidak punya jalur baca hasil lengkap (ADR-028 butir 3).
+//!
+//! Belum di sini (task lain): tampilan hasil di Back Office dan portal rekanan, notifikasi saat hasil peserta korporat
+//! yang ditahan akhirnya dirilis, dan pemusnahan PDF oleh pekerja privasi.
 
 pub mod api;
 mod domain;

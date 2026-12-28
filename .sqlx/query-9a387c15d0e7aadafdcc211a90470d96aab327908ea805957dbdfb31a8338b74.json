@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.journal_entry (id, created_by, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr, total_credit_idr, idempotency_key, patient_order_id, payment_capture_id, refund_id, partner_obligation_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, $9, $10, $11, $12) ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Timestamptz",
+        "Text",
+        "Int8",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9a387c15d0e7aadafdcc211a90470d96aab327908ea805957dbdfb31a8338b74"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id AS lab_result_id, r.patient_order_id, r.data_key_id, v.version, v.created_at AS received_at,\n                  EXISTS (SELECT 1 FROM app.lab_result_version n\n                           WHERE n.lab_result_id = v.lab_result_id AND n.version > v.version) AS \"corrected!\",\n                  (v.pdf_file_id IS NOT NULL) AS \"has_pdf!\",\n                  v.payload_enc, v.payload_schema_version\n             FROM app.lab_result_version v\n             JOIN app.lab_result r ON r.id = v.lab_result_id\n            WHERE v.id = $1",
+  "query": "SELECT r.id AS lab_result_id, r.patient_order_id, r.corporate_order_id, r.corporate_participant_id,\n                  r.corporate_client_id, r.data_key_id, v.version, v.created_at AS received_at,\n                  EXISTS (SELECT 1 FROM app.lab_result_version n\n                           WHERE n.lab_result_id = v.lab_result_id AND n.version > v.version) AS \"corrected!\",\n                  (v.pdf_file_id IS NOT NULL) AS \"has_pdf!\",\n                  v.payload_enc, v.payload_schema_version\n             FROM app.lab_result_version v\n             JOIN app.lab_result r ON r.id = v.lab_result_id\n            WHERE v.id = $1",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,39 @@
       },
       {
         "ordinal": 2,
+        "name": "corporate_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lab_result",
+            "name": "corporate_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "corporate_participant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lab_result",
+            "name": "corporate_participant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "corporate_client_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lab_result",
+            "name": "corporate_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "data_key_id",
         "type_info": "Uuid",
         "origin": {
@@ -37,7 +70,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 6,
         "name": "version",
         "type_info": "Int4",
         "origin": {
@@ -48,7 +81,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 7,
         "name": "received_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -59,19 +92,19 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 8,
         "name": "corrected!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 6,
+        "ordinal": 9,
         "name": "has_pdf!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 7,
+        "ordinal": 10,
         "name": "payload_enc",
         "type_info": "Bytea",
         "origin": {
@@ -82,7 +115,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 11,
         "name": "payload_schema_version",
         "type_info": "Int2",
         "origin": {
@@ -100,7 +133,10 @@
     },
     "nullable": [
       false,
-      false,
+      true,
+      true,
+      true,
+      true,
       false,
       false,
       false,
@@ -110,5 +146,5 @@
       false
     ]
   },
-  "hash": "fae993e61092730bc9975182482ab2accf8adcd24fac1855f887854898111b78"
+  "hash": "9bf57d38f263791753033db07dbb3c9d027ffd916a3a6629ba22029864853bfc"
 }

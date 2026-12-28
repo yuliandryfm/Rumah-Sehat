@@ -59,6 +59,12 @@ pub use super::order::attendance::{
     PartnerAttendanceRecord, record_partner_attendance, validate_partner_records,
 };
 pub use super::order::domain::CorporateOrderStatus;
+/// Penautan dan rilis hasil lab lengkap peserta pesanan korporat untuk modul `lab_result` (US-1915, UP-87).
+pub use super::order::participant_result::{
+    LinkedParticipantAccount, ParticipantResultAccess, ParticipantResultError, PartnerResultTarget,
+    ReleasedParticipant, lock_partner_result_target, participant_result_access,
+    partner_result_target, released_participants_of_account,
+};
 pub use super::order::partner_message::{CORPORATE_ORDER_ENTITY, CorporateOrderComposer};
 pub use super::order::repo::OrderActor;
 /// Isi email penetapan jadwal pertama pesanan korporat, dibaca pekerja email saat kirim (US-1911 AC1, KEPUTUSAN-1809).

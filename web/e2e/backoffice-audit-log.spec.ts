@@ -18,6 +18,9 @@
 //         NIK staf; event E-12 (aktor Auditor, filter, jumlah baris) tercatat di database audit.
 //   AL-7  TD-2542: di ponsel 390 px sepuluh isian filter terlipat di balik tombol Filter yang meringkas filter yang
 //         diterapkan; desktop tetap terbuka; isian salah membuka lagi panel filter (negatif).
+//   AL-8  TD-2621 + TD-2620: ringkasan filter waktu di tombol Filter memakai format tanggal Back Office (bukan
+//         `YYYY-MM-DD HH:mm`); di 390 px panel Detail event yang turun ke bawah tabel digulir ke layar dan judulnya
+//         menerima fokus; di desktop panel di samping tabel tanpa gulir dan fokus tetap di tombol Lihat (negatif).
 //
 // Dijalankan hanya lewat `bash scripts/e2e-korporat.sh backoffice-audit-log.spec.ts` (stack sekali pakai; KEPUTUSAN-816,
 // KEPUTUSAN-820), bukan oleh vitest atau scripts/verify.sh. Skenario berurutan dan berbagi keadaan, mode serial. Data
@@ -528,4 +531,54 @@ test("AL-7 (TD-2542): di ponsel 390 px isian filter terlipat di balik tombol Fil
   p.off("response", pantau);
   expect(terkirim).toBe(false);
   await p.setViewportSize({ width: 1440, height: 900 });
+});
+
+test("AL-8 (TD-2621, TD-2620): ringkasan waktu berformat Indonesia; detail event di 390 px digulir ke layar dan judulnya difokus", async () => {
+  test.setTimeout(120_000);
+  const p = pAuditor;
+  const tombol = p.getByRole("button", { name: /^Filter/ });
+  await p.setViewportSize({ width: 390, height: 844 });
+  const awal = tungguDaftar(p);
+  await p.goto(`${E2E.backoffice()}/audit-log`);
+  await itemDari(await awal);
+  await tombol.click();
+  const dari = wib(-24 * 60);
+  await isian(p, "Dari (WIB)").fill(dari);
+  await isian(p, "Jenis event").selectOption("e_11");
+  const jawaban = tungguDaftar(p);
+  await p.getByRole("button", { name: "Cari", exact: true }).click();
+  const hasil = await itemDari(await jawaban);
+  expect(hasil.length).toBeGreaterThan(0);
+  await tombol.click();
+  // TD-2621: "Dari: 1 Mar 2027, 08.00 WIB", bukan "Dari: 2027-03-01 08:00".
+  await expect(tombol).toContainText(/Dari: \d{1,2} \S{3} \d{4}, \d{2}\.\d{2} WIB · Event: E-11/);
+  await expect(tombol).not.toContainText(dari.slice(0, 10));
+  const dirCuplikan = process.env["E2E_CUPLIKAN"] ?? "";
+  if (dirCuplikan !== "") await p.screenshot({ path: `${dirCuplikan}/audit-log-ringkasan-waktu-ponsel.png` });
+
+  // TD-2620: tombol Lihat baris terakhir yang terlihat; panel detail ada di bawah seluruh tabel.
+  const lihat = barisTabel(p).last().getByRole("button", { name: /^Lihat detail event E-11/ });
+  await lihat.scrollIntoViewIfNeeded();
+  await lihat.click();
+  const detail = p.getByRole("region", { name: "Detail event" });
+  await expect(detail.getByTestId("detail-event-id")).toBeVisible();
+  const judul = detail.getByRole("heading", { level: 2 });
+  await expect(judul).toBeFocused();
+  await expect(judul).toBeInViewport();
+  // Gulir halus selesai: awal panel berada di atas layar (scroll-margin-top), bukan sekadar terlihat sebagian di bawah.
+  await expect.poll(async () => (await detail.boundingBox())?.y ?? 999, { timeout: 5_000 }).toBeLessThan(60);
+  expect(await p.evaluate(() => document.documentElement.scrollWidth), "halaman melebar di 390 px").toBeLessThanOrEqual(390);
+  // Cuplikan layar apa adanya (tanpa gulir ke atas, bukan halaman penuh): yang dilihat staf sesudah menekan Lihat.
+  if (dirCuplikan !== "") await p.screenshot({ path: `${dirCuplikan}/audit-log-detail-sesudah-lihat-ponsel.png` });
+  await detail.getByRole("button", { name: "Tutup" }).click();
+
+  // NEGATIF: desktop, panel di samping tabel: tanpa pindah fokus (tetap di tombol Lihat) dan tanpa gulir halaman.
+  await p.setViewportSize({ width: 1440, height: 900 });
+  await p.evaluate(() => { window.scrollTo(0, 0); });
+  const lihatDesktop = barisTabel(p).first().getByRole("button", { name: /^Lihat detail event E-11/ });
+  await lihatDesktop.click();
+  await expect(p.getByRole("region", { name: "Detail event" }).getByTestId("detail-event-id")).toBeVisible();
+  await expect(lihatDesktop).toBeFocused();
+  expect(await p.evaluate(() => window.scrollY)).toBe(0);
+  await p.getByRole("region", { name: "Detail event" }).getByRole("button", { name: "Tutup" }).click();
 });

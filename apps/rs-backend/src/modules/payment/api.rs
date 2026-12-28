@@ -220,3 +220,21 @@ pub async fn locked_method_display_name(
 ) -> Result<Option<String>, sqlx::Error> {
     super::fee_repo::display_name_of(conn, fee_id).await
 }
+
+/// Nama tampilan beberapa tarif terkunci sekaligus (versi kumpulan [`locked_method_display_name`], mis. temuan satu
+/// putaran rekonsiliasi korporat, TD-2502): tarif terhapus lunak tetap dibaca; ID yang tidak dikenal tidak ada di hasil.
+/// Tidak menulis apa pun.
+pub async fn locked_method_display_names(
+    pool: &PgPool,
+    fee_ids: &[foundation::Uuid],
+) -> Result<std::collections::HashMap<foundation::Uuid, String>, sqlx::Error> {
+    if fee_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    Ok(
+        super::patient_payment_export_repo::method_display_names(pool, fee_ids)
+            .await?
+            .into_iter()
+            .collect(),
+    )
+}

@@ -16,10 +16,20 @@
 //!   `payload_enc` dibuka dengan DEK wadah `lab_result`. Membuka hasil anggota keluarga dicatat E-05 dan di-commit
 //!   sebelum nilai dikirim; membuka hasil sendiri tidak diaudit (E-05 hanya akses oleh pihak selain subjek, PRD §7.1).
 //!   Wadah yang sudah dimusnahkan = `404` (isinya sudah tidak ada).
+//! - Hasil peserta pesanan korporat (US-1915; `GET /patient/v1/corporate-lab-results`, detail dan unduh lewat rute versi
+//!   yang sama): hanya untuk akun pasien yang tertaut ke peserta (ADR-028 butir 2) dan hanya setelah DIRILIS (kehadiran
+//!   berlaku Hadir dengan konfirmasi identitas di lokasi, AC4, UP-87; baris snapshot peserta aktif), diperiksa setiap
+//!   permintaan lewat `corporate::api`. Hasil yang belum dirilis, milik peserta lain, atau dibuka akun lain dijawab
+//!   `404` yang sama dengan "tidak ada" (AC2, KU-03); percobaan atas hasil yang ada dicatat E-05 hasil gagal. Audit sama
+//!   dengan US-902: membuka hasil sendiri tidak diaudit, unduh PDF dicatat E-12 sebelum URL terbit. HR, akun perusahaan,
+//!   dan admin Ruang Sehat tidak punya jalur baca (rute pasien saja; ADR-028 butir 3).
 
 use super::domain::{LAB_RESULT_POLICY, LabPayloadV1, LabTest, PAYLOAD_SCHEMA_VERSION};
 use super::error::LabResultError;
-use super::repo::{self, RepoError, ResultPosition, VersionRow};
+use super::repo::{self, CorporateVersionRow, RepoError, ResultPosition, StoredTarget, VersionRow};
+use crate::modules::corporate::api::{
+    self as corporate, ParticipantResultError, ReleasedParticipant,
+};
 use crate::modules::ordering::api::{self as ordering, LabLinkError};
 use crate::modules::platform::api::{
     self as platform, DownloadRequest, FileAccess, FileError, FileStorage, UploadPurpose,
@@ -46,6 +56,8 @@ use time::OffsetDateTime;
 pub(super) const ROUTE_DOWNLOAD: &str = "/patient/v1/lab-result-versions/{version_id}/download-url";
 /// Pola rute nilai satu versi (security log, tanpa ID).
 pub(super) const ROUTE_DETAIL: &str = "/patient/v1/lab-result-versions/{version_id}";
+/// Nama jenis objek hasil lab pada event akses gagal.
+const OBJECT_TYPE: &str = "lab_result";
 
 /// Dependensi use case.
 pub(super) struct Ctx<'a> {
@@ -135,6 +147,13 @@ fn link_error(e: LabLinkError) -> LabResultError {
 
 fn profile_error(_e: profile::ProfileError) -> LabResultError {
     LabResultError::Unavailable
+}
+
+fn corporate_error(e: ParticipantResultError) -> LabResultError {
+    match e {
+        ParticipantResultError::Unavailable => LabResultError::Unavailable,
+        ParticipantResultError::Internal(_) => LabResultError::Internal("corporate_participant"),
+    }
 }
 
 /// Pasien akun pemanggil; bukan akun pasien atau tanpa data pasien = `None`.
@@ -231,6 +250,126 @@ pub(super) fn parse_cursor(raw: &str) -> Result<ResultPosition, LabResultError> 
     let at = OffsetDateTime::from_unix_timestamp_nanos(nanos).map_err(|_| bad())?;
     let id = Uuid::parse_str(id).map_err(|_| bad())?;
     Ok((at, id))
+}
+
+/// Satu hasil lab peserta pesanan korporat untuk daftar pasien (US-1915).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct CorporateResultView {
+    pub(super) id: Uuid,
+    /// Waktu hasil pertama kali diterima (urutan dan cursor daftar).
+    pub(super) created_at: OffsetDateTime,
+    pub(super) corporate_order_id: Uuid,
+    /// Nomor pesanan korporat; `None` untuk pesanan tanpa nomor.
+    pub(super) order_number: Option<String>,
+    pub(super) company_name: String,
+    pub(super) service_name: Option<String>,
+    /// Versi terbaru lebih dulu.
+    pub(super) versions: Vec<VersionView>,
+}
+
+/// Satu halaman daftar hasil peserta korporat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct CorporateResultPage {
+    pub(super) items: Vec<CorporateResultView>,
+    pub(super) meta: Meta,
+}
+
+/// Mengelompokkan baris versi hasil peserta (hasil terbaru lebih dulu, versi menurun) per hasil.
+fn group_corporate(
+    rows: Vec<CorporateVersionRow>,
+    released: &HashMap<(Uuid, Uuid), ReleasedParticipant>,
+) -> Result<Vec<CorporateResultView>, LabResultError> {
+    let mut out: Vec<CorporateResultView> = Vec::new();
+    for r in rows {
+        let next = VersionView {
+            id: r.version_id,
+            version: r.version,
+            received_at: r.received_at,
+            corrected: false,
+            has_pdf: r.has_pdf,
+            has_values: r.has_values,
+        };
+        match out.last_mut() {
+            Some(last) if last.id == r.lab_result_id => {
+                last.versions.push(VersionView {
+                    corrected: true,
+                    ..next
+                });
+            }
+            _ => {
+                let p = released
+                    .get(&(r.corporate_order_id, r.corporate_participant_id))
+                    .ok_or(LabResultError::Internal("lab_result_participant"))?;
+                out.push(CorporateResultView {
+                    id: r.lab_result_id,
+                    created_at: r.result_created_at,
+                    corporate_order_id: r.corporate_order_id,
+                    order_number: p.order_number.clone(),
+                    company_name: p.company_name.clone(),
+                    service_name: p.service_name.clone(),
+                    versions: vec![next],
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// US-1915 AC1, AC4: satu halaman hasil lab peserta pesanan korporat yang DIRILIS ke akun pemanggil (lihat dokumentasi
+/// modul). Hanya metadata tanpa nilai (tanpa event audit, pola US-902). Bukan akun pasien = halaman kosong (kebijakan
+/// rute sudah menolak).
+pub(super) async fn list_corporate(
+    ctx: &Ctx<'_>,
+    principal: &Principal,
+    after: Option<ResultPosition>,
+    limit: i64,
+) -> Result<CorporateResultPage, LabResultError> {
+    let empty = || CorporateResultPage {
+        items: Vec::new(),
+        meta: Meta {
+            next_cursor: None,
+            has_more: false,
+        },
+    };
+    if principal.account_type() != AccountType::Patient {
+        return Ok(empty());
+    }
+    let released = corporate::released_participants_of_account(ctx.pool, principal.account_id())
+        .await
+        .map_err(corporate_error)?;
+    if released.is_empty() {
+        return Ok(empty());
+    }
+    let (orders, participants): (Vec<Uuid>, Vec<Uuid>) = released
+        .iter()
+        .map(|p| (p.corporate_order_id, p.corporate_participant_id))
+        .unzip();
+    let by_key: HashMap<(Uuid, Uuid), ReleasedParticipant> = released
+        .into_iter()
+        .map(|p| ((p.corporate_order_id, p.corporate_participant_id), p))
+        .collect();
+    let fetch = limit
+        .checked_add(1)
+        .ok_or(LabResultError::Internal("limit"))?;
+    let rows = repo::versions_page_of_participants(ctx.pool, &orders, &participants, after, fetch)
+        .await
+        .map_err(repo_error)?;
+    let mut items = group_corporate(rows, &by_key)?;
+    let keep = usize::try_from(limit).map_err(|_| LabResultError::Internal("limit"))?;
+    let has_more = items.len() > keep;
+    items.truncate(keep);
+    let next_cursor = if has_more {
+        items.last().map(|r| encode_cursor(r.created_at, r.id))
+    } else {
+        None
+    };
+    Ok(CorporateResultPage {
+        items,
+        meta: Meta {
+            next_cursor,
+            has_more,
+        },
+    })
 }
 
 /// Satu halaman daftar.
@@ -331,7 +470,7 @@ async fn owned_recipient(
         owner,
         |o| o.patient_id == patient_id,
         |o| SensitiveTarget {
-            object_type: "lab_result",
+            object_type: OBJECT_TYPE,
             object_id: lab_result_id,
             subject_care_recipient_id: o.care_recipient_id,
         },
@@ -350,6 +489,77 @@ async fn owned_recipient(
         Sensitivity::Sensitive,
     )
     .map_err(|_| LabResultError::NotFound)
+}
+
+/// Penerima layanan hasil peserta korporat `lab_result_id` bila hasil itu DIRILIS ke akun pemanggil (US-1915 AC1, AC2,
+/// AC4). Tertaut ke akun lain atau belum dirilis = `404` dengan E-05 hasil gagal (subjek = penerima layanan akun
+/// tertaut, KU-03); peserta tanpa akun tertaut = `404` tanpa event (tidak ada subjek data akun).
+async fn corporate_recipient(
+    ctx: &Ctx<'_>,
+    principal: &Principal,
+    route: &'static str,
+    lab_result_id: Uuid,
+    (order_id, participant_id, client_id): (Uuid, Uuid, Uuid),
+) -> Result<OwnedCareRecipient, LabResultError> {
+    let access =
+        corporate::participant_result_access(ctx.pool, client_id, order_id, participant_id)
+            .await
+            .map_err(corporate_error)?;
+    let caller = principal.account_id();
+    let owner = visible_sensitive_object(
+        principal,
+        route,
+        access.owner,
+        |o| access.released && o.account_id == caller,
+        |o| SensitiveTarget {
+            object_type: OBJECT_TYPE,
+            object_id: lab_result_id,
+            subject_care_recipient_id: o.care_recipient_id,
+        },
+    )
+    .map_err(|_| LabResultError::NotFound)?;
+    // Relasi penerima layanan lewat modul profil (pertahanan berlapis, sama dengan hasil pendaftaran lab).
+    let recipient = profile::care_recipient_owner_for_history(ctx.pool, owner.care_recipient_id)
+        .await
+        .map_err(profile_error)?;
+    care_recipient_access(
+        principal,
+        route,
+        owner.care_recipient_id,
+        recipient,
+        Sensitivity::Sensitive,
+    )
+    .map_err(|_| LabResultError::NotFound)
+}
+
+/// Penerima layanan hasil menurut sasarannya (pendaftaran lab pasien atau peserta korporat).
+async fn recipient_of(
+    ctx: &Ctx<'_>,
+    principal: &Principal,
+    route: &'static str,
+    patient_id: Uuid,
+    lab_result_id: Uuid,
+    target: StoredTarget,
+) -> Result<OwnedCareRecipient, LabResultError> {
+    match target {
+        StoredTarget::LabOrder(order_id) => {
+            owned_recipient(ctx, principal, route, patient_id, lab_result_id, order_id).await
+        }
+        StoredTarget::Corporate {
+            order_id,
+            participant_id,
+            client_id,
+        } => {
+            corporate_recipient(
+                ctx,
+                principal,
+                route,
+                lab_result_id,
+                (order_id, participant_id, client_id),
+            )
+            .await
+        }
+    }
 }
 
 fn audit_context(
@@ -446,13 +656,13 @@ pub(super) async fn version_detail(
         .await
         .map_err(repo_error)?
         .ok_or(LabResultError::NotFound)?;
-    let recipient = owned_recipient(
+    let recipient = recipient_of(
         ctx,
         principal,
         ROUTE_DETAIL,
         patient_id,
         row.lab_result_id,
-        row.patient_order_id,
+        row.target,
     )
     .await?;
     let tests = match row.payload_enc.as_deref() {
@@ -509,13 +719,13 @@ pub(super) async fn download_url(
         .await
         .map_err(repo_error)?
         .ok_or(LabResultError::NotFound)?;
-    let recipient = owned_recipient(
+    let recipient = recipient_of(
         ctx,
         principal,
         ROUTE_DOWNLOAD,
         patient_id,
         row.lab_result_id,
-        row.patient_order_id,
+        row.target,
     )
     .await?;
     let pdf_file_id = row.pdf_file_id.ok_or(LabResultError::NotFound)?;
@@ -663,5 +873,55 @@ mod tests {
     #[test]
     fn unknown_order_is_an_internal_error() {
         assert!(group(vec![row(1, 99, 1)], &HashMap::new(), &HashMap::new()).is_err());
+    }
+
+    fn corporate_row(
+        result: u128,
+        order: u128,
+        participant: u128,
+        version: i32,
+    ) -> CorporateVersionRow {
+        CorporateVersionRow {
+            lab_result_id: Uuid::from_u128(result),
+            corporate_order_id: Uuid::from_u128(order),
+            corporate_participant_id: Uuid::from_u128(participant),
+            result_created_at: datetime!(2027-03-01 02:00 UTC),
+            version_id: Uuid::from_u128(result * 100 + version as u128),
+            version,
+            received_at: datetime!(2027-03-01 02:00 UTC),
+            has_pdf: false,
+            has_values: true,
+        }
+    }
+
+    // trace: US-1915 AC1 (perilaku US-902: versi lama ditandai sudah dikoreksi), negatif: baris peserta yang tidak
+    // dirilis ke akun ini tidak pernah dikelompokkan diam-diam (galat internal).
+    #[test]
+    fn corporate_versions_are_grouped_with_the_order_labels_of_released_participants() {
+        let released = HashMap::from([(
+            (Uuid::from_u128(10), Uuid::from_u128(20)),
+            ReleasedParticipant {
+                corporate_order_id: Uuid::from_u128(10),
+                corporate_participant_id: Uuid::from_u128(20),
+                care_recipient_id: Uuid::from_u128(30),
+                order_number: Some("PK-270301-AAAAAA".to_owned()),
+                company_name: "PT Sintetis".to_owned(),
+                service_name: Some("Paket MCU".to_owned()),
+            },
+        )]);
+        let out = group_corporate(
+            vec![corporate_row(1, 10, 20, 2), corporate_row(1, 10, 20, 1)],
+            &released,
+        )
+        .unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].order_number.as_deref(), Some("PK-270301-AAAAAA"));
+        let flags: Vec<(i32, bool)> = out[0]
+            .versions
+            .iter()
+            .map(|v| (v.version, v.corrected))
+            .collect();
+        assert_eq!(flags, vec![(2, false), (1, true)]);
+        assert!(group_corporate(vec![corporate_row(2, 10, 21, 1)], &released).is_err());
     }
 }

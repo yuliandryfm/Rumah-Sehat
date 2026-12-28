@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT a.id, a.corporate_participant_id, a.status, a.source, a.created_at\n           FROM app.corporate_order_attendance a\n           WHERE a.corporate_order_id = $1 AND a.corporate_client_id = $2\n             AND NOT EXISTS (SELECT 1 FROM app.corporate_order_attendance n\n                              WHERE n.previous_id = a.id AND n.corporate_order_id = a.corporate_order_id\n                                AND n.corporate_participant_id = a.corporate_participant_id)",
+  "query": "SELECT a.id, a.corporate_participant_id, a.status, a.source, a.identity_confirmed, a.created_at\n           FROM app.corporate_order_attendance a\n           WHERE a.corporate_order_id = $1 AND a.corporate_client_id = $2\n             AND NOT EXISTS (SELECT 1 FROM app.corporate_order_attendance n\n                              WHERE n.previous_id = a.id AND n.corporate_order_id = a.corporate_order_id\n                                AND n.corporate_participant_id = a.corporate_participant_id)",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,17 @@
       },
       {
         "ordinal": 4,
+        "name": "identity_confirmed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_attendance",
+            "name": "identity_confirmed"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -70,8 +81,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "ded2ba05eb0d8a8a19bc6aa94efbc39b68417aa1bb1e308c9ecf521946a6c726"
+  "hash": "aa5e437988150dafb5fe86c515fabe3787d5265559c3327f40f818a2b7c09a6f"
 }

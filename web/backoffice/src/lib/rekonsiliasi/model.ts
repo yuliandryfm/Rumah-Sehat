@@ -67,6 +67,16 @@ const STATUS: Readonly<Record<string, string>> = {
 
 export const labelStatus = (s: string | null | undefined): string => (s === null || s === undefined ? "-" : (STATUS[s] ?? s));
 
+/**
+ * Nama metode pembayaran untuk Keuangan (TD-2502): `method_name` = nama tarif terkunci percobaan, yang dilihat HR saat
+ * memilih. Kode metode hanya cadangan bila nama kosong (tidak terjadi menurut kontrak API, tetapi kode lebih berguna
+ * daripada sel kosong).
+ */
+export const namaMetode = (i: { readonly method_code: string; readonly method_name?: string | null }): string => {
+  const nama = i.method_name?.trim() ?? "";
+  return nama === "" ? i.method_code : nama;
+};
+
 export const labelPemicu = (s: string): string => (s === "scheduled" ? "Job harian" : s === "manual" ? "Dijalankan Keuangan" : s);
 
 /** Penyedia: DOKU simulasi ditandai jelas supaya tidak dikira dana sungguhan (KEPUTUSAN-1773). */

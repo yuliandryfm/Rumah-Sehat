@@ -11,7 +11,7 @@
         "tags": [
           "partner-corporate-orders"
         ],
-        "summary": "Kehadiran peserta pesanan korporat yang dilaksanakan rekanan pemanggil (US-1917 AC4, US-1912; KEPUTUSAN-1788):\n`attended` = peserta datang dan pemeriksaan dimulai pada hari layanan, `absent` = tidak hadir. Peserta dirujuk dengan\n`participant_ref` dari pesan `order_scheduled`. Hanya untuk pesanan Terjadwal atau Selesai dan mulai hari pelaksanaan\n(tanggal jadwal di zona waktu jadwal). Mengirim status lain untuk peserta yang sama menggantikan catatan sebelumnya\n(koreksi). Rujukan yang tidak dikenal, termasuk peserta pesanan rekanan lain, menolak seluruh pesan dengan jawaban\nyang sama (ADR-014 butir 3). Wajib `Idempotency-Key` (kunci disimpan 7 hari). Tanpa data kesehatan.",
+        "summary": "Kehadiran peserta pesanan korporat yang dilaksanakan rekanan pemanggil (US-1917 AC4, US-1912; KEPUTUSAN-1788):\n`attended` = peserta datang dan pemeriksaan dimulai pada hari layanan, `absent` = tidak hadir. Peserta dirujuk dengan\n`participant_ref` dari pesan `order_scheduled`. Hanya untuk pesanan Terjadwal atau Selesai dan mulai hari pelaksanaan\n(tanggal jadwal di zona waktu jadwal). Mengirim status lain (atau konfirmasi identitas lain) untuk peserta yang sama\nmenggantikan catatan sebelumnya (koreksi). `identity_confirmed: true` menyatakan identitas peserta sudah dicocokkan di\nlokasi (US-1915 AC4); hasil lab lengkap peserta baru terlihat di akunnya setelah itu. Rujukan yang tidak dikenal, termasuk peserta pesanan rekanan lain, menolak seluruh pesan dengan jawaban\nyang sama (ADR-014 butir 3). Wajib `Idempotency-Key` (kunci disimpan 7 hari). Tanpa data kesehatan.",
         "operationId": "partner_corporate_attendance",
         "parameters": [
           {
@@ -107,7 +107,7 @@
             }
           },
           "422": {
-            "description": "1001: isian tidak valid (jumlah catatan, rujukan bukan UUID, berulang, atau tidak dikenal untuk rekanan ini, status tidak dikenal); seluruh pesan ditolak.",
+            "description": "1001: isian tidak valid (jumlah catatan, rujukan bukan UUID, berulang, atau tidak dikenal untuk rekanan ini, status tidak dikenal, konfirmasi identitas untuk peserta yang tidak hadir `records[i].identity_confirmed`); seluruh pesan ditolak.",
             "content": {
               "application/json": {
                 "schema": {
@@ -138,6 +138,154 @@
           },
           "503": {
             "description": "9003: layanan tidak tersedia; kirim ulang dengan kunci yang sama.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/partner/v1/corporate-lab-results": {
+      "post": {
+        "tags": [
+          "partner-lab-results"
+        ],
+        "summary": "Hasil lab berupa PDF dan/atau nilai per pemeriksaan untuk satu peserta pesanan korporat yang dilaksanakan rekanan\npemanggil (US-1915 AC1; alur US-901). Peserta dirujuk dengan `participant_ref` dari pesan `order_scheduled`; rujukan\nyang tidak dikenal, peserta pesanan rekanan lain, atau peserta yang sudah dihapus dijawab sama (ADR-014 butir 3).\nHasil hanya diterima bila pesanan Terjadwal atau Selesai DAN peserta sudah menautkan undangannya ke akun pasien Ruang\nSehat; selain itu `409` `3225` tanpa efek (hasil tetap di sistem klinik). Hasil tampil di akun peserta setelah\nkehadiran peserta tercatat Hadir dengan identitas dicocokkan di lokasi (`identity_confirmed` di\n`POST /partner/v1/corporate-attendance`). HR perusahaan tidak pernah menerima hasil lengkap. `external_result_id` yang\nsudah pernah dikirim untuk peserta ini = koreksi (versi baru, alasan wajib). Wajib `Idempotency-Key`.",
+        "operationId": "partner_corporate_lab_result_create",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Kunci unik per pesan dari rekanan: 1-128 karakter ASCII terlihat. Dipakai ulang hanya untuk mengirim ulang pesan yang sama.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Maks. 524.288 byte.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporateLabResultRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Hasil tersimpan (atau kiriman ulang pesan yang sama).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateLabResultReceivedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "1003: JSON tidak sah, Idempotency-Key tidak ada atau tidak sah, atau badan tidak terbaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: Partner Integration API tidak diaktifkan di lingkungan ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3006: Idempotency-Key sudah dipakai dengan isi berbeda. 3225: pesanan peserta belum Terjadwal atau Selesai, peserta belum menautkan undangannya ke akun pasien, atau wadah hasil sudah dimusnahkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "1005: badan melebihi 524.288 byte, atau berkas di slot melebihi 10.485.760 byte (slot tidak dapat dipakai lagi).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "1004: Content-Type bukan application/json, atau isi berkas bukan PDF yang aman (slot tidak dapat dipakai lagi).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: isian tidak valid (rujukan peserta bukan UUID atau tidak dikenal untuk rekanan ini, slot tidak dikenal/sudah dipakai/kedaluwarsa/belum diunggah, PDF dan nilai pemeriksaan sama-sama tidak dikirim, nilai pemeriksaan tidak valid dengan field `tests[i].<isian>`, alasan koreksi wajib atau dilarang).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "1006: batas laju klien terlampaui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "9001: galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia, atau slot sedang diproses pesan lain; kirim ulang dengan kunci dan slot yang sama.",
             "content": {
               "application/json": {
                 "schema": {
@@ -974,6 +1122,105 @@
   },
   "components": {
     "schemas": {
+      "CorporateLabResultReceivedDto": {
+        "type": "object",
+        "description": "Hasil peserta yang tersimpan (kiriman ulang dengan kunci yang sama mengembalikan isi yang sama). Tanpa data pribadi.",
+        "required": [
+          "participant_ref",
+          "external_result_id",
+          "version",
+          "received_at"
+        ],
+        "properties": {
+          "external_result_id": {
+            "type": "string",
+            "example": "HSL-0001"
+          },
+          "participant_ref": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu pesan diterima (jam server).",
+            "example": "2027-03-01T02:05:00Z"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Versi tersimpan: 1 = hasil baru, lebih dari 1 = koreksi.",
+            "example": 1,
+            "minimum": 1
+          }
+        }
+      },
+      "CorporateLabResultReceivedEnvelope": {
+        "type": "object",
+        "description": "Hasil lab peserta yang tersimpan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateLabResultReceivedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateLabResultRequest": {
+        "type": "object",
+        "description": "Hasil lab satu peserta pesanan korporat yang dilaksanakan rekanan ini (US-1915): bentuk sama dengan\n`POST /partner/v1/lab-results`, sasaran `participant_ref`. Tanpa `partner_id`: rekanan dari kredensial.",
+        "required": [
+          "participant_ref",
+          "external_result_id"
+        ],
+        "properties": {
+          "correction_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Wajib untuk koreksi (hasil dengan `external_result_id` ini sudah pernah dikirim untuk peserta ini), dilarang\nuntuk hasil baru; 1-500 karakter. Disimpan terenkripsi.",
+            "example": "Koreksi satuan hemoglobin",
+            "maxLength": 500
+          },
+          "external_result_id": {
+            "type": "string",
+            "description": "ID hasil di sistem lab (unik per peserta pesanan). Mengirim ID yang sama lagi = koreksi hasil itu.",
+            "example": "HSL-0001",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "participant_ref": {
+            "type": "string",
+            "description": "`participants[].participant_ref` dari pesan `order_scheduled` (ID peserta dalam pesanan itu).",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "tests": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/LabTestRequest"
+            },
+            "description": "Nilai per pemeriksaan, 1-200 butir sesuai urutan tampil. Opsional bila `upload_slot_id` dikirim. Disimpan\nterenkripsi.",
+            "maxItems": 200
+          },
+          "upload_slot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Slot dari `POST /partner/v1/lab-result-files` yang berkas PDF-nya sudah diunggah. Opsional bila `tests` dikirim.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          }
+        },
+        "additionalProperties": false
+      },
       "EmptyData": {
         "type": "object",
         "description": "Objek kosong: `data` pada respons galat."
@@ -1239,6 +1486,10 @@
           "status"
         ],
         "properties": {
+          "identity_confirmed": {
+            "type": "boolean",
+            "description": "Identitas peserta sudah dicocokkan di lokasi layanan (US-1915 AC4). Hanya untuk `attended`; bawaan `false`.\nHasil lab lengkap peserta baru dirilis ke akunnya bila catatan berlaku Hadir dan `true`."
+          },
           "participant_ref": {
             "type": "string",
             "description": "`participants[].participant_ref` dari pesan `order_scheduled` (ID peserta dalam pesanan itu).",

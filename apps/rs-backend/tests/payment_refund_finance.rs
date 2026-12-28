@@ -15,6 +15,9 @@
 //! ke payment gateway `3232` (juga ditolak penjaga DB), nominal berbeda, rujukan kosong/berspasi/menyerupai nomor
 //! rekening `422`, rujukan lain sesudah dicatat `3005`; kewajiban tanpa rujukan `422`, rujukan lain sesudah Selesai
 //! `3005`; ID tidak ada atau bukan UUID `404`; parameter tidak dikenal `422`.
+//! TD-1800: pembalik hanya atas kewajiban Terbuka, tanpa riwayat status; kewajiban yang sudah dibalik tidak dapat
+//! ditandai Selesai (`3005` dan penjaga DB); penerbitan ulang sesudah dibalik ditolak; kedua arah berurutan di bawah
+//! kunci proyeksi.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -1209,6 +1212,208 @@ async fn finance_settles_a_partner_obligation_with_evidence() {
             .await;
         assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
     }
+}
+
+/// Constraint yang menolak `res` (galat database); panik bila berhasil atau bukan galat database.
+fn refused_by(label: &str, res: Result<sqlx::postgres::PgQueryResult, sqlx::Error>) -> String {
+    let e = res.expect_err(label);
+    let db = e
+        .as_database_error()
+        .unwrap_or_else(|| panic!("{label}: {e}"));
+    db.constraint()
+        .map(str::to_string)
+        .unwrap_or_else(|| panic!("{label}: tanpa constraint: {db:?}"))
+}
+
+/// Baris pembalik kewajiban `obligation` (menyalin refund, rekanan, kelompok penanggung, dan nominal; ADR-004).
+async fn reverse_obligation(
+    conn: &mut sqlx::PgConnection,
+    obligation: Uuid,
+) -> Result<sqlx::postgres::PgQueryResult, sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, \
+                                             reverses_partner_obligation_id) \
+         SELECT $1, o.refund_id, o.partner_id, o.liability_group, o.amount_idr, o.id \
+           FROM app.partner_obligation o WHERE o.id = $2",
+    )
+    .bind(new_id())
+    .bind(obligation)
+    .execute(conn)
+    .await
+}
+
+/// Baris riwayat "Selesai" versi 2 untuk kewajiban `obligation` oleh sistem, langsung ke tabel (melewati aplikasi).
+async fn settle_row(
+    conn: &mut sqlx::PgConnection,
+    obligation: Uuid,
+) -> Result<sqlx::postgres::PgQueryResult, sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO app.partner_obligation_status_event (id, partner_obligation_id, version, from_status, \
+             to_status, evidence_reference, actor_type, correlation_id) \
+         VALUES ($1, $2, 2, 'open', 'settled', 'PLN-UJI-1', 'system', $3)",
+    )
+    .bind(new_id())
+    .bind(obligation)
+    .bind(new_id())
+    .execute(conn)
+    .await
+}
+
+// trace: TD-1800 (alur koreksi kewajiban rekanan: pembalik hanya atas kewajiban Terbuka, pembalik tanpa riwayat
+// status, kewajiban yang sudah dibalik tidak dapat ditandai Selesai, penerbitan ulang sesudah dibalik ditolak; kedua
+// arah berurutan di bawah kunci proyeksi), ADR-004, ADR-015 butir 6, DD A14.11-A14.13
+#[tokio::test]
+async fn reversed_obligations_stay_closed_and_settled_obligations_cannot_be_reversed() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let finance = w.admin(&["finance"]).await;
+    let mut conn = w.app.acquire().await.unwrap();
+
+    // Pembalik atas kewajiban Terbuka diterima; kewajiban asal hilang dari daftar Keuangan.
+    let (_, refund) = w.cancelled_with_refund().await;
+    let (reversed, status) = w.obligation(refund).await;
+    assert_eq!(status, "open");
+    reverse_obligation(&mut conn, reversed).await.unwrap();
+    let reversal: Uuid = sqlx::query_scalar(
+        "SELECT id FROM app.partner_obligation WHERE reverses_partner_obligation_id = $1",
+    )
+    .bind(reversed)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert!(w.find_obligation(&finance, "", reversed).await.is_none());
+
+    // NEG: Keuangan menandai kewajiban yang sudah dibalik Selesai = 3005 tanpa efek; penjaga DB juga menolak.
+    let r = w
+        .post(
+            Some(&finance),
+            &format!("{OBLIGATIONS}/{reversed}/settlement"),
+            Some(&json!({ "evidence_reference": "PLN-UJI-1" })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+    assert_eq!(
+        refused_by(
+            "Selesai sesudah dibalik",
+            settle_row(&mut conn, reversed).await
+        ),
+        "ck_partner_obligation_status_event_reversed"
+    );
+    assert_eq!(w.obligation(refund).await.1, "open");
+    assert_eq!(
+        action_count(&w.events_of(reversed).await, "partner_obligation_settled"),
+        0
+    );
+    // NEG: pembalik tidak punya riwayat status maupun proyeksi.
+    assert_eq!(
+        refused_by(
+            "riwayat untuk baris pembalik",
+            sqlx::query(
+                "INSERT INTO app.partner_obligation_status_event (id, partner_obligation_id, version, from_status, \
+                     to_status, actor_type, correlation_id) VALUES ($1, $2, 1, NULL, 'open', 'system', $3)",
+            )
+            .bind(new_id())
+            .bind(reversal)
+            .bind(new_id())
+            .execute(&mut *conn)
+            .await,
+        ),
+        "ck_partner_obligation_status_event_reversal_row"
+    );
+    let states: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.partner_obligation_state WHERE partner_obligation_id = $1",
+    )
+    .bind(reversal)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(states, 0);
+    // NEG: penerbitan ulang kewajiban untuk refund dan rekanan yang sama ditolak dengan galat jelas (bawaan aman).
+    assert_eq!(
+        refused_by(
+            "penerbitan ulang sesudah dibalik",
+            sqlx::query(
+                "INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr) \
+                 SELECT $1, o.refund_id, o.partner_id, o.liability_group, o.amount_idr \
+                   FROM app.partner_obligation o WHERE o.id = $2",
+            )
+            .bind(new_id())
+            .bind(reversed)
+            .execute(&mut *conn)
+            .await,
+        ),
+        "ck_partner_obligation_reissue_after_reversal"
+    );
+    // NEG: pembalik kedua tetap ditolak UQ parsial.
+    assert_eq!(
+        refused_by(
+            "pembalik kedua",
+            reverse_obligation(&mut conn, reversed).await
+        ),
+        "uqp_partner_obligation_reverses_partner_obligation_id"
+    );
+
+    // NEG: kewajiban yang sudah Selesai (lewat Keuangan) tidak dapat dibalik.
+    let (_, refund) = w.cancelled_with_refund().await;
+    let (settled, _) = w.obligation(refund).await;
+    let r = w
+        .post(
+            Some(&finance),
+            &format!("{OBLIGATIONS}/{settled}/settlement"),
+            Some(&json!({ "evidence_reference": "PLN-UJI-2" })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(
+        refused_by(
+            "pembalik atas kewajiban Selesai",
+            reverse_obligation(&mut conn, settled).await
+        ),
+        "ck_partner_obligation_reversal_open"
+    );
+    drop(conn);
+
+    // Kunci: pembalik yang belum di-commit menahan pelunasan; sesudah commit pelunasan ditolak.
+    let (_, refund) = w.cancelled_with_refund().await;
+    let (racing, _) = w.obligation(refund).await;
+    let mut first = w.app.begin().await.unwrap();
+    reverse_obligation(&mut first, racing).await.unwrap();
+    let app = w.app.clone();
+    let waiting = tokio::spawn(async move {
+        let mut c = app.acquire().await.unwrap();
+        settle_row(&mut c, racing).await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!waiting.is_finished(), "pelunasan menunggu kunci pembalik");
+    first.commit().await.unwrap();
+    assert_eq!(
+        refused_by(
+            "pelunasan sesudah pembalik di-commit",
+            waiting.await.unwrap()
+        ),
+        "ck_partner_obligation_status_event_reversed"
+    );
+
+    // Arah sebaliknya: pelunasan yang belum di-commit menahan pembalik; sesudah commit pembalik ditolak.
+    let (_, refund) = w.cancelled_with_refund().await;
+    let (racing, _) = w.obligation(refund).await;
+    let mut first = w.app.begin().await.unwrap();
+    settle_row(&mut first, racing).await.unwrap();
+    let app = w.app.clone();
+    let waiting = tokio::spawn(async move {
+        let mut c = app.acquire().await.unwrap();
+        reverse_obligation(&mut c, racing).await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!waiting.is_finished(), "pembalik menunggu kunci pelunasan");
+    first.commit().await.unwrap();
+    assert_eq!(
+        refused_by(
+            "pembalik sesudah pelunasan di-commit",
+            waiting.await.unwrap()
+        ),
+        "ck_partner_obligation_reversal_open"
+    );
 }
 
 // trace: TD-1942 negatif (hanya Keuangan, KEPUTUSAN-2701; realm lain 401 termasuk akun pasien; parameter tidak dikenal

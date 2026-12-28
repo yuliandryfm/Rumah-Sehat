@@ -18,8 +18,8 @@
 
 use foundation::{Idr, Uuid, new_id};
 use ledger::{
-    EntryDraft, EntryKind, EntryType, JournalError, Line, LineDraft, PostedEntry, Side, new_entry,
-    reversal_of,
+    EntryDraft, EntryKind, EntryType, JournalError, Line, LineDraft, PostedEntry, References, Side,
+    Source, new_entry, reversal_of,
 };
 use observability::EnvSource;
 use sqlx::postgres::PgPoolOptions;
@@ -210,6 +210,7 @@ async fn read_posted(db: &PgPool, id: Uuid) -> PostedEntry {
         kind,
         occurred_at: h.get(3),
         total: Idr::new(h.get(2)),
+        references: References::default(),
         lines,
     }
 }
@@ -230,10 +231,19 @@ async fn entry_count(db: &PgPool, id: Uuid) -> i64 {
         .unwrap()
 }
 
+/// Rujukan sintetis: SQL berkas ini menulis kepala tanpa kolom rujukan, jadi UUID tidak perlu merujuk baris yang ada
+/// (FK rujukan diuji di payment_journal_api.rs dan db/test/tabel-app-a14-refund.sql).
+fn capture() -> Source {
+    Source::Capture {
+        patient_order_id: new_id(),
+        payment_capture_id: new_id(),
+    }
+}
+
 fn payment_draft(a: &Accounts) -> EntryDraft {
     new_entry(
         EntryType::PaymentReceived,
-        new_id(),
+        capture(),
         AT,
         "Pembayaran diterima (uji)",
         &[
@@ -327,7 +337,7 @@ async fn rounding_residue_written_around_the_library_is_rejected_at_commit() {
         LineDraft::credit(a.margin_revenue, Idr::new(33_333)),
     ];
     assert_eq!(
-        new_entry(EntryType::SplitReported, new_id(), AT, "x", &lines).unwrap_err(),
+        new_entry(EntryType::SplitReported, capture(), AT, "x", &lines).unwrap_err(),
         JournalError::Unbalanced {
             debit: Idr::new(100_000),
             credit: Idr::new(99_999)
@@ -335,7 +345,7 @@ async fn rounding_residue_written_around_the_library_is_rejected_at_commit() {
     );
     let header = new_entry(
         EntryType::SplitReported,
-        new_id(),
+        capture(),
         AT,
         "Pembagian dana (uji)",
         &[
