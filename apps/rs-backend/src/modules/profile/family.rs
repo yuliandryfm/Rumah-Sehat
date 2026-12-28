@@ -30,8 +30,8 @@
 //!   tidak dapat menambah atau mengubah anggota keluarga (`3228`/`3229`, tanpa efek); hapus tetap boleh.
 
 use super::api::{
-    FamilyMemberInput, FamilyMemberView, FamilyRequirementsView, IdentityServices,
-    NewFamilyMemberInput,
+    FamilyMemberInput, FamilyMemberView, FamilyRequirementsView, HistoryRecipientView,
+    IdentityServices, NewFamilyMemberInput,
 };
 use super::correction::open_profile_reverification;
 use super::domain::{
@@ -52,6 +52,7 @@ use super::service::{
     require_processing_allowed_in_tx, require_profile_confirmed, status_change, today_wib,
     transition_error,
 };
+use crate::modules::lab_result::api as lab;
 use crate::modules::ordering::api::{self as ordering, OrderingError};
 use crate::modules::platform::api::{self as files, FileContainer, UploadPurpose};
 use crate::modules::privacy::api::{
@@ -240,6 +241,45 @@ pub(super) async fn list(
         .into_iter()
         .map(|r| view(r, today))
         .collect()
+}
+
+/// TD-1641: penerima layanan akun pemanggil untuk pilihan "Tampilkan untuk" di riwayat konsultasi dan hasil lab
+/// (US-310 AC3, wireframe A06 layar 5). Pemilik akun dan anggota keluarga aktif selalu ikut; anggota keluarga yang
+/// sudah dihapus hanya bila punya riwayat layanan: pesanan konsultasi status apa pun atau hasil lab (sumber yang sama
+/// dengan layar riwayat; keputusan orkestrator, opsi B). Daftar ringkas tanpa data klinis dan tanpa NIK, sehingga tanpa
+/// event audit (KEPUTUSAN-07).
+pub(super) async fn history_recipients(
+    s: &IdentityServices,
+    principal: &Principal,
+) -> Result<Vec<HistoryRecipientView>, ProfileError> {
+    let mut rows = family_repo::history_recipients(&s.pool, principal.account_id()).await?;
+    if rows.iter().any(|r| r.deleted) {
+        let Some(patient_id) = repo::patient_id_of_account(&s.pool, principal.account_id())
+            .await
+            .map_err(|_| ProfileError::Database)?
+        else {
+            return Ok(Vec::new());
+        };
+        let mut served = ordering::consultation_care_recipients(&s.pool, patient_id)
+            .await
+            .map_err(|_| ProfileError::Database)?;
+        served.extend(
+            lab::care_recipients_with_results(&s.pool, patient_id)
+                .await
+                .map_err(|_| ProfileError::Database)?,
+        );
+        rows.retain(|r| !r.deleted || served.contains(&r.id));
+    }
+    Ok(rows
+        .into_iter()
+        .map(|r| HistoryRecipientView {
+            care_recipient_id: r.id,
+            is_account_owner: r.is_account_owner,
+            relationship: r.relationship,
+            full_name: r.full_name,
+            deleted: r.deleted,
+        })
+        .collect())
 }
 
 /// Satu anggota keluarga milik akun pemanggil.

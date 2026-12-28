@@ -2073,8 +2073,8 @@ Rujukan: BR-143, US-901, US-902 `[UP-87]` · Audit: E-05, E-12 (pola US-902)
 
 - AC1. Given rekanan mengirim hasil peserta lewat alur US-901, When diterima, Then hasil tampil hanya di akun pasien peserta yang tertaut, dengan perilaku US-902.
 - AC2. (negatif) Given HR, perusahaan, atau akun pasien lain, When membuka hasil, Then ditolak (KU-03).
-- AC3. Given hasil untuk peserta yang belum tertaut, When diterima, Then perlakuannya `[TIDAK DIKETAHUI]` (PT-71).
-- AC4. Given hasil tersedia, When akan dirilis ke akun tertaut, Then hasil hanya dirilis bila kehadiran peserta tercatat dengan konfirmasi identitas di lokasi layanan (cara pencocokan mengikuti PT-64 dan PT-66); bila tidak, hasil ditahan dan Layanan Pelanggan menindaklanjuti `[UP-87]` `[USER] C21-P4`.
+- AC3. Given hasil untuk peserta yang belum tertaut, When diterima, Then ditolak `409` `3225`; klinik mengirim ulang setelah peserta menautkan undangannya `[USER]` (PT-71 butir hasil, 2026-12-28).
+- AC4. Given hasil tersedia, When akan dirilis ke akun tertaut, Then hasil hanya dirilis bila kehadiran peserta tercatat dengan konfirmasi identitas di lokasi layanan (cara pencocokan: centang eksplisit "Identitas dicocokkan" oleh klinik atau Layanan Pelanggan, `identity_confirmed` `[USER]` PT-66 butir cara konfirmasi, 2026-12-28; pencatat mengikuti PT-64); bila tidak, hasil ditahan dan Layanan Pelanggan menindaklanjuti `[UP-87]` `[USER] C21-P4`.
 
 #### US-1916 Pengelolaan perusahaan di backoffice
 
@@ -2712,12 +2712,12 @@ Rincian dan opsi di `docs/cr/CR-021-analisis.md` §13.1.
 | PT-63 | Penetapan jadwal, jenis hari jatuh tempo, syarat per perusahaan, lewat jatuh tempo, bayar sebagian/lebih, perubahan jumlah peserta, pembatalan dan refund, penolakan rekanan, perusahaan dinonaktifkan, waktu kirim undangan, layanan tambahan karena hasil. **Terjawab sebagian (CR-051):** penggantian peserta dan perubahan jumlah peserta setelah konfirmasi tidak tersedia di rilis ini, perubahan lewat pembatalan + pesanan pengganti `[USER]` Q4 = B (KEPUTUSAN-1416); HR membatalkan sendiri selama "Menunggu pembayaran", invoice ikut batal, tanpa pembatalan setelah pembayaran (refund) di rilis ini `[USER]` Q51-1 = A (KEPUTUSAN-1430, US-1920). Pembatalan setelah pembayaran dan refund tetap terbuka | US-1906–US-1911, US-1916, US-1917 | User | Sebelum Fase 3 |
 | PT-64 | Pencatat dan definisi kehadiran | US-1912, US-1915 | User | Sebelum Fase 3 |
 | PT-65 | Isi, cakupan, dan penetap ringkasan; konfirmasi tafsiran BR-144 | US-1913, US-1914 | User + konsultan medis | Sebelum Fase 3 |
-| PT-66 | Layanan yang mewajibkan NIK; perlu-tidaknya verifikasi KTP peserta (AB-01) | US-1905, US-1907, US-1915 | User + legal | Sebelum Fase 3 |
+| PT-66 | Layanan yang mewajibkan NIK; perlu-tidaknya verifikasi KTP peserta (AB-01). Terjawab: cara konfirmasi identitas US-1915 = centang eksplisit `identity_confirmed` `[USER]` 2026-12-28; butir lain tetap terbuka | US-1905, US-1907, US-1915 | User + legal | Sebelum Fase 3 |
 | PT-67 | **Terjawab sebagian:** Verifikator memverifikasi, membuat perusahaan, dan memulai reset MFA HR `[USER] C21-P4`. Terbuka: perlu sub-peran baru? persetujuan orang kedua untuk perusahaan buatan admin (M-49)? | US-1903 AC1 | User | Sebelum F1-T105 |
 | PT-68 | Peran di dalam perusahaan (bawaan: semua HR sama) | US-1904 AC2 | User | Sebelum Fase 3 |
 | PT-69 | Posisi layanan korporat di urutan pengurangan scope | §2.3 | User/CEO | Gerbang re-plan 2026-12-11 |
 | PT-70 | Isi company profile, rekanan yang boleh tampil, formulir kontak, domain | US-1801 | User | Sebelum UAT |
-| PT-71 | Data peserta tak tertaut, hasil untuk peserta tak tertaut, satu email di beberapa perusahaan, kategori retensi | US-1908, US-1915 | User + legal | Sebelum Fase 3 |
+| PT-71 | Data peserta tak tertaut, hasil untuk peserta tak tertaut, satu email di beberapa perusahaan, kategori retensi. Terjawab: hasil untuk peserta tak tertaut ditolak `409` `3225` `[USER]` 2026-12-28; butir lain tetap terbuka | US-1908, US-1915 | User + legal | Sebelum Fase 3 |
 | PT-72 | **Terjawab:** NIB terdaftar ditolak `[USER] C21-P4` (US-1901 AC7). Cabang perusahaan masih terbuka | US-1901 | User | — |
 | PT-73 | Faktur dan pemotongan pajak invoice B2B. **Terjawab sebagian (CR-057):** pengaturan pajak dapat diisi Keuangan dan aplikasi tidak menerbitkan faktur pajak DJP `[USER]` P8 (KEPUTUSAN-1619). Terbuka untuk konsultan pajak: format invoice atas nama klinik (penomoran, tanda tangan, satu dokumen memuat jasa dua pihak), PPN atas margin dan biaya metode, status PPN jasa pelayanan kesehatan medis per jenis layanan, bea meterai bukti lunas | US-1909, US-1926, US-1928 | CEO + konsultan pajak | Sebelum penagihan korporat aktif di production (G-25) |
 | PT-74 | Area on-site rekanan; rekanan pengguna RME dan pesanan korporat (BR-126) | US-1906, US-1917 | User | Sebelum Fase 3 |

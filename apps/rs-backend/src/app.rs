@@ -117,6 +117,7 @@ pub struct AppState {
     corporate_resubmission_limit: Arc<RateLimiter<Uuid>>,
     participant_import_limit: Arc<RateLimiter<Uuid>>,
     patient_transaction_export: Arc<PatientTransactionExportLimits>,
+    lab_result_values_limit: Arc<RateLimiter<Uuid>>,
     trusted_proxies: Arc<TrustedProxies>,
     complaints: Option<Arc<ComplaintServices>>,
     audit_log: Option<Arc<AuditLogReader>>,
@@ -157,6 +158,15 @@ pub const CORPORATE_PARTICIPANT_IMPORT_BUDGET: RateBudget = RateBudget {
     global: 300,
 };
 
+/// Anggaran batas laju membuka nilai satu versi hasil lab per akun pasien (TD-1680): 30 per akun dan 600 seluruh akun
+/// per menit. Setiap permintaan membuka DEK wadah `lab_result` (OpenBao bila tembolok kosong) dan, untuk anggota
+/// keluarga, menulis E-05; anggaran ini membatasi pengambilan beruntun tanpa mengganggu pasien yang membuka beberapa
+/// versi dan kembali. Diperiksa sebelum database dan DEK. Angka teknis keputusan implementasi, bukan angka PRD.
+pub const LAB_RESULT_VALUES_BUDGET: RateBudget = RateBudget {
+    per_source: 30,
+    global: 600,
+};
+
 impl AppState {
     /// `problem_type_base` adalah awalan URI `type` respons galat; `readiness` pemeriksaan kesiapan.
     pub fn new(
@@ -176,6 +186,7 @@ impl AppState {
                 CORPORATE_PARTICIPANT_IMPORT_BUDGET,
             )),
             patient_transaction_export: Arc::new(PatientTransactionExportLimits::standard()),
+            lab_result_values_limit: Arc::new(RateLimiter::new(LAB_RESULT_VALUES_BUDGET)),
             trusted_proxies: Arc::new(TrustedProxies::none()),
             complaints: None,
             audit_log: None,
@@ -384,6 +395,13 @@ impl AppState {
         self
     }
 
+    /// Mengganti anggaran batas laju nilai hasil lab per akun pasien (bawaan [`LAB_RESULT_VALUES_BUDGET`]; test).
+    #[must_use]
+    pub fn with_lab_result_values_budget(mut self, budget: RateBudget) -> Self {
+        self.lab_result_values_limit = Arc::new(RateLimiter::new(budget));
+        self
+    }
+
     /// Mengganti batas laju dan waktu respons minimum pendaftaran perusahaan (test dan konfigurasi).
     #[must_use]
     pub fn with_registration_guard(mut self, guard: RegistrationGuard) -> Self {
@@ -524,6 +542,11 @@ impl AppState {
     /// Batas laju pratinjau dan konfirmasi impor peserta per akun HR (TD-589).
     pub(crate) fn participant_import_limit(&self) -> &RateLimiter<Uuid> {
         &self.participant_import_limit
+    }
+
+    /// Batas laju membuka nilai hasil lab per akun pasien (TD-1680).
+    pub(crate) fn lab_result_values_limit(&self) -> &RateLimiter<Uuid> {
+        &self.lab_result_values_limit
     }
 
     /// Batas laju dan konkurensi ekspor laporan transaksi pasien (TD-1622).
@@ -1318,7 +1341,8 @@ mod tests {
         // + 1 riwayat konsultasi pasien (US-310 AC1, AC3)
         // + 2 batalkan pesanan konsultasi sesudah bayar (TD-1604: syarat pembatalan, batalkan dengan konfirmasi nominal)
         // + 1 hasil lab pemeriksaan korporat peserta (US-1915 AC1)
-        assert_eq!(entries.len(), 90);
+        // + 1 penerima layanan untuk saringan riwayat termasuk anggota keluarga terhapus (TD-1641)
+        assert_eq!(entries.len(), 91);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

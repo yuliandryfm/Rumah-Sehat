@@ -21,6 +21,7 @@ import { formatWib } from "../../lib/verifikasi/model.ts";
 import { AksiPemulihan } from "./AksiPemulihan.tsx";
 import { DetailPemulihan } from "./DetailPemulihan.tsx";
 import { FormCatatPermintaan } from "./FormCatatPermintaan.tsx";
+import { PesanGalat } from "./PesanGalat.tsx";
 import { Halaman } from "../Halaman.tsx";
 import { useFokusPanelDetail } from "../useFokusPanelDetail.ts";
 
@@ -171,7 +172,7 @@ export function AntreanPemulihan({ csrfToken, subPeran, klien, jam }: AntreanPem
       </div>
       {galat === null ? null : (
         <Alert variant="danger" title="Antrean gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       <div className="bo-verif">
@@ -270,7 +271,7 @@ export function AntreanPemulihan({ csrfToken, subPeran, klien, jam }: AntreanPem
             )}
             {galatDetail === null ? null : (
               <Alert variant="danger" title="Detail gagal dimuat">
-                {galatDetail.pesan}
+                <PesanGalat galat={galatDetail} />
               </Alert>
             )}
             <div className="bo-aksi">

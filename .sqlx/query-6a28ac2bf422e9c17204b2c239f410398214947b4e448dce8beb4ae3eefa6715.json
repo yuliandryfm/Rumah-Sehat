@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.lab_result_release_notice (id, created_at, lab_result_id) VALUES ($1, $2, $3) ON CONFLICT ON CONSTRAINT uq_lab_result_release_notice_lab_result_id DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6a28ac2bf422e9c17204b2c239f410398214947b4e448dce8beb4ae3eefa6715"
+}

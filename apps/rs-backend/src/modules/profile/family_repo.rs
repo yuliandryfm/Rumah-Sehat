@@ -133,6 +133,38 @@ pub(super) async fn list_family_members(
     .map_err(map_db)
 }
 
+/// Satu penerima layanan untuk saringan riwayat (TD-1641).
+pub(super) struct HistoryRecipientRow {
+    pub(super) id: Uuid,
+    pub(super) is_account_owner: bool,
+    pub(super) relationship: Option<String>,
+    pub(super) full_name: String,
+    pub(super) deleted: bool,
+}
+
+/// Penerima layanan akun pasien `account_id` untuk saringan riwayat layanan (TD-1641; US-310 AC3, US-109 AC3,
+/// KEPUTUSAN-2722, KEPUTUSAN-2801): pemilik akun, anggota keluarga aktif, lalu anggota keluarga yang sudah dihapus
+/// lunak (penyaringan "punya riwayat layanan" di use case). Pengecualian baca riwayat atas filter ADR-003 yang sama dengan `care_recipient_owner_for_history`; baris
+/// yang sudah dianonimkan tidak ikut (datanya tidak lagi disimpan, PT-24). Pasien terhapus = daftar kosong.
+pub(super) async fn history_recipients(
+    pool: &PgPool,
+    account_id: Uuid,
+) -> Result<Vec<HistoryRecipientRow>, RepoError> {
+    sqlx::query_as!(
+        HistoryRecipientRow,
+        r#"SELECT cr.id, cr.is_account_owner, cr.relationship, cr.full_name,
+                  cr.deleted_at IS NOT NULL AS "deleted!"
+           FROM app.patient p
+           JOIN app.care_recipient cr ON cr.patient_id = p.id
+           WHERE p.account_id = $1 AND p.deleted_at IS NULL AND cr.anonymized_at IS NULL
+           ORDER BY cr.is_account_owner DESC, cr.deleted_at IS NOT NULL, cr.created_at, cr.id"#,
+        account_id,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
 /// Satu anggota keluarga aktif `care_recipient_id` (bukan pemilik akun). Pemanggil lebih dulu memeriksa relasi
 /// kepemilikan (`authz::care_recipient_access`).
 pub(super) async fn family_member(

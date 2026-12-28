@@ -79,8 +79,24 @@ export function SessionTimeoutWarning({
   const [extending, setExtending] = useState(false);
   const [extendFailed, setExtendFailed] = useState(false);
   const [absoluteDismissed, setAbsoluteDismissed] = useState(false);
+  // TD-585: keluar = formulir POST biasa; halaman lama tetap tampil sampai rantai pengalihan selesai, jadi tombol
+  // langsung berstatus memuat dan kiriman kedua dicegah.
+  const [keluar, setKeluar] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const expiredRef = useRef(false);
+
+  useEffect(() => {
+    // Halaman dipulihkan dari back-forward cache (tombol Kembali): status keluar dikembalikan.
+    const pulih = (e: PageTransitionEvent): void => {
+      if (e.persisted) {
+        setKeluar(false);
+      }
+    };
+    window.addEventListener("pageshow", pulih);
+    return () => {
+      window.removeEventListener("pageshow", pulih);
+    };
+  }, []);
 
   const expire = useCallback(() => {
     if (expiredRef.current) {
@@ -222,9 +238,20 @@ export function SessionTimeoutWarning({
             Sesi gagal diperpanjang. Coba lagi.
           </p>
         ) : null}
-        <form className="rs-session-dialog__aksi" method="post" action={logoutUrl}>
+        <form
+          className="rs-session-dialog__aksi"
+          method="post"
+          action={logoutUrl}
+          onSubmit={(e) => {
+            if (keluar) {
+              e.preventDefault();
+              return;
+            }
+            setKeluar(true);
+          }}
+        >
           <input type="hidden" name="csrf_token" value={status.csrfToken} />
-          <Button variant="text" type="submit">
+          <Button variant="text" type="submit" loading={keluar} loadingLabel="Sedang keluar...">
             Keluar sekarang
           </Button>
           {mode === "idle" ? (

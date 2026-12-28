@@ -5,12 +5,14 @@
 
 use super::api::{
     FamilyMemberView, NewFamilyMemberInput, ProfileError, add_family_member, delete_family_member,
-    family_member_requirements, get_family_member, list_family_members, update_family_member,
+    family_member_requirements, get_family_member, list_family_members, list_history_recipients,
+    update_family_member,
 };
 use super::family_dto::{
     AddFamilyMemberRequest, FamilyMemberCreatedEnvelope, FamilyMemberDto, FamilyMemberEnvelope,
     FamilyMemberListDto, FamilyMemberListEnvelope, FamilyRequirementsDto,
-    FamilyRequirementsEnvelope, FamilyRequirementsParams, UpdateFamilyMemberRequest,
+    FamilyRequirementsEnvelope, FamilyRequirementsParams, HistoryRecipientListDto,
+    HistoryRecipientListEnvelope, UpdateFamilyMemberRequest,
 };
 use super::http::{body_error, care_recipient_id as parse_id, fail};
 use super::policy;
@@ -33,6 +35,7 @@ const MEMBER_ROUTE: &str = "/patient/v1/family-members/{care_recipient_id}";
 pub(super) fn router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .routes(policy::patient(), routes!(family_requirements))
+        .routes(policy::patient(), routes!(history_recipients))
         .routes(policy::patient(), routes!(family_list, family_add))
         .routes(
             policy::patient(),
@@ -155,6 +158,39 @@ async fn family_list(
 ) -> Response {
     let r = list_family_members(state.identity(), &principal).await;
     list_response(&state, cid, r)
+}
+
+/// Penerima layanan akun pemanggil untuk pilihan "Tampilkan untuk" di riwayat konsultasi dan hasil lab (TD-1641):
+/// pemilik akun, anggota keluarga aktif (urut ditambahkan), lalu anggota keluarga yang sudah dihapus (`is_deleted`,
+/// US-310 AC3) yang punya riwayat layanan (pesanan konsultasi atau hasil lab). Anggota yang dihapus hanya untuk
+/// saringan riwayat, tidak untuk pemesanan. Daftar ringkas tanpa NIK dan data klinis.
+#[utoipa::path(
+    get,
+    path = "/patient/v1/history-recipients",
+    tag = "profile",
+    operation_id = "history_recipient_list",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Daftar penerima layanan untuk saringan riwayat.", body = HistoryRecipientListEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn history_recipients(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+) -> Response {
+    let r = list_history_recipients(state.identity(), &principal)
+        .await
+        .and_then(|v| {
+            HistoryRecipientListDto::from_views(v)
+                .map_err(|_| ProfileError::Internal("history_recipient_dto"))
+        });
+    match r {
+        Ok(d) => ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response(),
+        Err(e) => fail(&state, cid, e),
+    }
 }
 
 /// Tambah anggota keluarga (US-108 AC1-AC6). Satu permintaan membawa data diri, NIK, slot foto dokumen (KTP untuk

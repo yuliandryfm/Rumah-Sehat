@@ -63,7 +63,7 @@ pub use super::order::domain::CorporateOrderStatus;
 pub use super::order::participant_result::{
     LinkedParticipantAccount, ParticipantResultAccess, ParticipantResultError, PartnerResultTarget,
     ReleasedParticipant, lock_partner_result_target, participant_result_access,
-    partner_result_target, released_participants_of_account,
+    participant_result_access_in_tx, partner_result_target, released_participants_of_account,
 };
 pub use super::order::partner_message::{CORPORATE_ORDER_ENTITY, CorporateOrderComposer};
 pub use super::order::repo::OrderActor;

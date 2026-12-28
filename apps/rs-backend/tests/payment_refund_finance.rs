@@ -414,6 +414,25 @@ impl World {
             .execute(&self.owner)
             .await
             .unwrap();
+            // Salinan PB-01 harga terkunci (DD A8.8, TD-1608) seperti jalur pembayaran: nilai yang berlaku saat dikunci.
+            sqlx::query(
+                "INSERT INTO app.order_parameter_snapshot (id, created_by, order_price_lock_id, \
+                     business_parameter_id, param_code, scope_key, value_number, unit) \
+                 SELECT $1, $2, l.id, p.id, p.param_code, p.scope_key, p.value_number, p.unit \
+                   FROM app.order_price_lock l JOIN app.patient_order o ON o.id = l.patient_order_id \
+                   JOIN LATERAL (SELECT b.id, b.param_code, b.scope_key, b.value_number, b.unit \
+                                   FROM app.business_parameter b \
+                                  WHERE b.param_code = 'pb_01' AND b.scope_key = o.order_kind \
+                                    AND b.deleted_at IS NULL AND b.effective_from <= l.created_at \
+                                  ORDER BY b.effective_from DESC LIMIT 1) p ON true \
+                  WHERE l.id = $3",
+            )
+            .bind(new_id())
+            .bind(account)
+            .bind(lock)
+            .execute(&self.owner)
+            .await
+            .unwrap();
             sqlx::query(
                 "INSERT INTO app.payment_attempt (id, created_by, patient_order_id, order_price_lock_id, \
                      idempotency_key, gateway_provider, gateway_order_ref, payment_method_code, amount_idr, \

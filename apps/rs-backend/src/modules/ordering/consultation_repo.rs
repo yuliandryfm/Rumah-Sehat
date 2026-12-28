@@ -413,6 +413,7 @@ pub(super) async fn insert_snapshot(
 /// Nilai snapshot satu harga terkunci.
 pub(super) struct SnapshotRow {
     pub(super) param_code: String,
+    pub(super) scope_key: String,
     pub(super) value_number: i64,
     pub(super) unit: String,
 }
@@ -423,8 +424,8 @@ pub(super) async fn snapshot_of_lock(
 ) -> Result<Vec<SnapshotRow>, RepoError> {
     sqlx::query_as!(
         SnapshotRow,
-        "SELECT param_code, value_number, unit FROM app.order_parameter_snapshot \
-          WHERE order_price_lock_id = $1 ORDER BY param_code",
+        "SELECT param_code, scope_key, value_number, unit FROM app.order_parameter_snapshot \
+          WHERE order_price_lock_id = $1 ORDER BY param_code, scope_key",
         lock_id,
     )
     .fetch_all(conn)
@@ -535,6 +536,23 @@ pub(super) async fn lock_expired_consultation_skip_locked(
         order_id,
     )
     .fetch_optional(conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Penerima layanan (berbeda) yang pernah menjadi penerima pesanan konsultasi pasien `patient_id`, semua status
+/// (TD-1641; sumber sama dengan riwayat konsultasi `list_own`, termasuk status yang hanya tampil lewat saringan).
+pub(super) async fn consultation_care_recipients(
+    pool: &PgPool,
+    patient_id: Uuid,
+) -> Result<Vec<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT DISTINCT o.care_recipient_id AS "care_recipient_id!"
+             FROM app.patient_order o
+            WHERE o.patient_id = $1 AND o.order_kind = 'consultation' AND o.care_recipient_id IS NOT NULL"#,
+        patient_id,
+    )
+    .fetch_all(pool)
     .await
     .map_err(map_db)
 }

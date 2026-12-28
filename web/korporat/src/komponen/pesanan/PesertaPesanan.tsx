@@ -174,6 +174,7 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
     // Peserta yang dihapus di tengah penelusuran muncul lagi tanpa nama; yang lama dibuang (TD-2321).
     setButir((b) => (tambah ? gabungHalaman(b ?? [], h.items, (p) => p.corporate_participant_id) : h.items));
     setLanjut(h.hasMore ? h.nextCursor : null);
+    // Server mengirim ringkasan hanya di halaman pertama (TD-2762); halaman lanjutan mempertahankan ringkasan yang ada.
     if (h.ringkasan !== undefined) setRingkasan(h.ringkasan);
   };
 

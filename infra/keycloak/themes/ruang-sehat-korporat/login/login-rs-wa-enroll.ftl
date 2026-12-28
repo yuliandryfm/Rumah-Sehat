@@ -37,7 +37,7 @@
                 <div class="rs-kolom">
                     <label for="phone" class="rs-label">${msg("rsWaEnrollLabelNomor")}</label>
                     <div class="rs-isian">
-                        <input id="phone" name="phone" type="tel" class="rs-input" autocomplete="tel" inputmode="tel" maxlength="20" placeholder="${msg("rsWaEnrollPlaceholderNomor")}" required autofocus<#if rsGalatIsian || (message?has_content && message.type == 'error')> aria-describedby="kc-rs-wa-feedback"</#if>>
+                        <input id="phone" name="phone" type="tel" class="rs-input rs-input--tanpa-ikon" autocomplete="tel" inputmode="tel" maxlength="20" placeholder="${msg("rsWaEnrollPlaceholderNomor")}" required autofocus<#if rsGalatIsian || (message?has_content && message.type == 'error')> aria-describedby="kc-rs-wa-feedback"</#if>>
                     </div>
                 </div>
             <#elseif rsLangkah == "code">

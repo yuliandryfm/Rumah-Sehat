@@ -2,7 +2,7 @@
 
 import { Alert, Button, TextField } from "@rs/ui";
 import { useEffect, useId, useRef, useState } from "react";
-import type { KlienPemulihan } from "../../lib/pemulihan/klien.ts";
+import type { Gagal, KlienPemulihan } from "../../lib/pemulihan/klien.ts";
 import {
   ALASAN_PEMULIHAN,
   BATAS_NAMA,
@@ -17,6 +17,7 @@ import {
   type NamaIsianCatat,
 } from "../../lib/pemulihan/model.ts";
 import { GrupPilihan } from "./GrupPilihan.tsx";
+import { PesanGalat } from "./PesanGalat.tsx";
 
 export interface FormCatatPermintaanProps {
   readonly api: KlienPemulihan;
@@ -36,7 +37,7 @@ export function FormCatatPermintaan({ api, onBatal, onDiterima }: FormCatatPermi
   const id = useId();
   const [isian, setIsian] = useState<IsianCatat>(ISIAN_CATAT_KOSONG);
   const [galat, setGalat] = useState<GalatCatat>({});
-  const [galatUmum, setGalatUmum] = useState<string | null>(null);
+  const [galatUmum, setGalatUmum] = useState<Pick<Gagal, "status" | "pesan"> | null>(null);
   const [sibuk, setSibuk] = useState(false);
   const judulRef = useRef<HTMLHeadingElement>(null);
   const formulir = useRef<HTMLFormElement>(null);
@@ -75,7 +76,7 @@ export function FormCatatPermintaan({ api, onBatal, onDiterima }: FormCatatPermi
       if (pesan !== undefined) perIsian[k] = pesan;
     }
     setGalat(perIsian);
-    setGalatUmum(h.pesan);
+    setGalatUmum(h);
     fokusGalat(perIsian);
   };
 
@@ -160,7 +161,7 @@ export function FormCatatPermintaan({ api, onBatal, onDiterima }: FormCatatPermi
         </div>
         {galatUmum === null ? null : (
           <Alert variant="danger" title="Permintaan belum tercatat">
-            {galatUmum}
+            <PesanGalat galat={galatUmum} />
           </Alert>
         )}
         <div className="bo-aksi">

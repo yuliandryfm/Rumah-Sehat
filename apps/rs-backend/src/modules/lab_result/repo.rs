@@ -1,4 +1,5 @@
-//! SQL modul `lab_result`: hanya tabel modul ini (`lab_result`, `lab_result_version`; DD A10.7, A10.8). Keduanya kelas T:
+//! SQL modul `lab_result`: hanya tabel modul ini (`lab_result`, `lab_result_version`; DD A10.7, A10.8; penanda
+//! `lab_result_release_notice`, TD-2701). Semuanya kelas T:
 //! hanya `INSERT` dan `SELECT` (ADR-004). Galat sqlx tidak pernah dicatat utuh (dapat memuat nilai). Satu hasil
 //! menunjuk tepat satu sasaran (`ck_lab_result_target`): pendaftaran lab pasien (`patient_order_id`, US-901) atau peserta
 //! pesanan korporat (`corporate_order_id`, `corporate_participant_id`, `corporate_client_id`, US-1915).
@@ -456,4 +457,71 @@ pub(super) async fn version_detail(
         })
     })
     .transpose()
+}
+
+/// Pesanan di antara `order_ids` yang sudah punya hasil lab (TD-1641).
+pub(super) async fn orders_with_results(
+    pool: &PgPool,
+    order_ids: &[Uuid],
+) -> Result<Vec<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT DISTINCT patient_order_id AS "patient_order_id!" FROM app.lab_result WHERE patient_order_id = ANY($1::uuid[])"#,
+        order_ids,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Hasil peserta korporat yang belum pernah diberitahukan rilisnya (TD-2701).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct UnnoticedResult {
+    pub(super) id: Uuid,
+    pub(super) data_key_id: Uuid,
+}
+
+/// Hasil peserta `corporate_participant_id` pesanan `corporate_order_id` milik `corporate_client_id` yang belum punya
+/// baris `lab_result_release_notice` (TD-2701), urut ID. Tanpa kunci: UQ penanda yang menjaga tepat satu pemberitahuan.
+pub(super) async fn unnoticed_corporate_results(
+    conn: &mut PgConnection,
+    corporate_order_id: Uuid,
+    corporate_participant_id: Uuid,
+    corporate_client_id: Uuid,
+) -> Result<Vec<UnnoticedResult>, RepoError> {
+    sqlx::query_as!(
+        UnnoticedResult,
+        r#"SELECT r.id, r.data_key_id
+             FROM app.lab_result r
+            WHERE r.corporate_order_id = $1 AND r.corporate_participant_id = $2 AND r.corporate_client_id = $3
+              AND NOT EXISTS (SELECT 1 FROM app.lab_result_release_notice n WHERE n.lab_result_id = r.id)
+            ORDER BY r.id"#,
+        corporate_order_id,
+        corporate_participant_id,
+        corporate_client_id,
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Mencatat penanda pemberitahuan rilis pertama hasil `lab_result_id` (TD-2701); `false` = sudah dicatat transaksi
+/// lain (tanpa efek; pemanggil tidak memberi tahu lagi).
+pub(super) async fn insert_release_notice(
+    conn: &mut PgConnection,
+    id: Uuid,
+    created_at: OffsetDateTime,
+    lab_result_id: Uuid,
+) -> Result<bool, RepoError> {
+    let n = sqlx::query!(
+        "INSERT INTO app.lab_result_release_notice (id, created_at, lab_result_id) VALUES ($1, $2, $3) \
+         ON CONFLICT ON CONSTRAINT uq_lab_result_release_notice_lab_result_id DO NOTHING",
+        id,
+        created_at,
+        lab_result_id,
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(map_db)?
+    .rows_affected();
+    Ok(n == 1)
 }

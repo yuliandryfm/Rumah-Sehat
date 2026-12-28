@@ -47,7 +47,7 @@ use audit::{
     AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, ObjectRef, Outcome,
     Source, SourceComponent, Subject, in_audited_tx,
 };
-use authz::{OwnedCareRecipient, Principal};
+use authz::{OwnedCareRecipient, Principal, Sensitivity, care_recipient_access};
 use crypto::{Container, ContainerType, DataKey, NewDataKey, insert_data_key};
 use foundation::{Clock, Uuid, new_id};
 use observability::security;
@@ -857,15 +857,19 @@ const ROUTE_DETAIL: &str = "/patient/v1/consultation-bookings/{order_id}";
 
 /// Detail pesanan konsultasi milik pemanggil. Pesanan akun lain dijawab `3001` yang sama dengan "tidak ada" dan
 /// percobaannya dicatat E-05 hasil gagal dengan subjek penerima layanan pesanan itu (TD-1642, KU-03; pesanan
-/// konsultasi termasuk data kesehatan, AB-70; pola `foreign_order`). Pemilik dibaca hanya di jalur "tidak ditemukan",
-/// sehingga jalur berhasil tidak bertambah kueri.
+/// konsultasi termasuk data kesehatan, AB-70; pola `foreign_order`). Pemilik dibaca hanya di jalur "tidak ditemukan".
+///
+/// TD-1640 (US-310 AC2 "Audit: E-05", TC-US-310-2, AB-71): pesanan anggota keluarga (dewasa maupun anak, termasuk
+/// yang sudah dihapus lunak, US-310 AC3) yang dibuka pemilik akun dicatat E-05 hasil berhasil dan di-commit sebelum
+/// detail dikirim; gagal mencatat = tanpa detail (coding-standards §4.4 butir 2). Pesanan diri sendiri tidak diaudit
+/// (E-05 hanya akses oleh pihak selain subjek, PRD §3.1).
 pub(super) async fn detail(
     ctx: &ConsultationCtx<'_>,
     principal: &Principal,
     order_id: Uuid,
 ) -> Result<ConsultationView, OrderingError> {
     let patient_id = patient_of(ctx, principal).await?;
-    reported_if_foreign(
+    let view = reported_if_foreign(
         detail_of(ctx, patient_id, order_id).await,
         ctx.pool,
         principal,
@@ -874,5 +878,56 @@ pub(super) async fn detail(
         order_id,
         OrderFamily::Consultation,
     )
+    .await?;
+    record_family_access(ctx, principal, &view).await?;
+    Ok(view)
+}
+
+/// E-05 hasil berhasil bila penerima layanan pesanan `view` adalah anggota keluarga pemanggil (lihat [`detail`]).
+/// Relasi penerima layanan diperiksa ulang lewat modul profil (pertahanan berlapis, data kesehatan = `Sensitive`);
+/// penerima layanan yang sudah dianonimkan (`None`) tidak lagi punya subjek, jadi tanpa event.
+async fn record_family_access(
+    ctx: &ConsultationCtx<'_>,
+    principal: &Principal,
+    view: &ConsultationView,
+) -> Result<(), OrderingError> {
+    let Some(care_recipient_id) = view.care_recipient_id else {
+        return Ok(());
+    };
+    let owner = profile::care_recipient_owner_for_history(ctx.pool, care_recipient_id)
+        .await
+        .map_err(profile_err)?;
+    let recipient = care_recipient_access(
+        principal,
+        ROUTE_DETAIL,
+        care_recipient_id,
+        owner,
+        Sensitivity::Sensitive,
+    )
+    .map_err(|_| OrderingError::NotFound)?;
+    if recipient.is_account_owner() {
+        return Ok(());
+    }
+    let context = AuditContext::new(
+        principal.correlation_id(),
+        Source::component(SourceComponent::PatientApp).ip(client_ip(principal)?),
+    );
+    let event = AuditEvent::new(
+        EventCode::E05,
+        Code::new("access").map_err(|_| OrderingError::Internal("audit_action"))?,
+        actor(principal)?,
+        ObjectRef::with_uuid(&PATIENT_ORDER_POLICY, view.order_id),
+    )
+    .subject(Subject::care_recipient(care_recipient_id))
+    .outcome(Outcome::success())
+    .context(&context);
+    in_audited_tx(ctx.pool, ctx.clock, move |_conn| {
+        Box::pin(async move { Ok::<_, OrderingError>(((), vec![event])) })
+    })
     .await
+    .map_err(|e| match e {
+        AuditedTxError::Work(e) => e,
+        AuditedTxError::Database { .. } => OrderingError::Database,
+        AuditedTxError::Audit(_) => OrderingError::Internal("consultation_access_audit"),
+    })
 }

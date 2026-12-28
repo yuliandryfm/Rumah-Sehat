@@ -30,6 +30,7 @@ use crate::modules::identity::api as identity;
 use crate::modules::integration_gateway::api::{
     OutboundError, OutboundMessage, OutboundMessageType, enqueue_partner_message,
 };
+use crate::modules::payment::api as payment;
 use crate::modules::platform::api::{self as platform, ParameterKey};
 use crate::modules::profile::api as profile;
 use audit::{
@@ -48,7 +49,13 @@ pub const PATIENT_ORDER_ENTITY: &str = "patient_order";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PriceSource {
     /// Harga rekanan salinan pemesanan pendaftaran klinik/lab (`order_price_quote.partner_service_price_id`).
-    PartnerServicePrice(Uuid),
+    PartnerServicePrice {
+        /// `partner_service_price.id`.
+        id: Uuid,
+        /// Jenis pesanan (`clinic_registration` | `lab_registration`): lingkup PB-01 yang disalin bersama harga
+        /// terkunci (DD A8.8, TD-1608).
+        order_kind: &'static str,
+    },
     /// Tarif konsultasi tenaga kesehatan yang berlaku saat pembayaran dibuat (`consultation_rate.id`).
     ConsultationRate(Uuid),
 }
@@ -106,9 +113,16 @@ pub struct PayableRegistration {
     pub price: RegistrationPrice,
 }
 
-fn price_of(partner_service_price_id: Uuid, unit: &catalog::OfferUnitPrice) -> RegistrationPrice {
+fn price_of(
+    partner_service_price_id: Uuid,
+    kind: RegistrationKind,
+    unit: &catalog::OfferUnitPrice,
+) -> RegistrationPrice {
     RegistrationPrice::Ready(ServicePrice {
-        source: PriceSource::PartnerServicePrice(partner_service_price_id),
+        source: PriceSource::PartnerServicePrice {
+            id: partner_service_price_id,
+            order_kind: kind.as_str(),
+        },
         margin_source: unit.margin_source,
         margin: unit.margin,
         partner_total_idr: unit.unit_partner_price_idr,
@@ -146,7 +160,7 @@ pub async fn payable_registration(
             match offer.and_then(|o| o.price) {
                 Some(base) => {
                     match catalog::quote_with_partner_price(&base, row.unit_partner_price_idr) {
-                        Some(unit) => price_of(row.partner_service_price_id, &unit),
+                        Some(unit) => price_of(row.partner_service_price_id, kind, &unit),
                         None => RegistrationPrice::Unavailable,
                     }
                 }
@@ -254,10 +268,11 @@ pub async fn lock_payable_in_tx(
     }
 }
 
-/// Ringkasan aturan pembatalan pesanan terjadwal yang tampil sebelum membayar (US-801 AC3; RF-01, RF-02, PB-01).
+/// Ringkasan aturan pembatalan pesanan terjadwal di ringkasan pembayaran (US-801 AC3; RF-01, RF-02, PB-01).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CancellationTerms {
-    /// PB-01 lingkup jenis pesanan yang berlaku sekarang, dalam jam (satuan PB-01 selalu jam, DD A6.3).
+    /// PB-01 lingkup jenis pesanan dalam jam (satuan PB-01 selalu jam, DD A6.3): yang berlaku sekarang sebelum
+    /// pembayaran, nilai terkunci sesudahnya.
     pub refund_window_hours: i64,
     /// Batas pembatalan berbayar-kembali = mulai jadwal − PB-01. Pembatalan sesudahnya tanpa refund (RF-02).
     pub refund_cutoff_at: OffsetDateTime,
@@ -265,22 +280,37 @@ pub struct CancellationTerms {
     pub refund_cutoff_passed: bool,
 }
 
-/// US-801 AC3: aturan pembatalan untuk ringkasan pesanan yang masih "Menunggu pembayaran", memakai PB-01 yang berlaku
-/// `now` untuk lingkup jenis pesanan. Nilai yang mengikat pesanan dikunci saat pembayaran dibuat (AB-17, US-812 AC2) dan
-/// belum disalin ke pesanan (TD-659), sehingga pesanan yang tidak lagi menunggu pembayaran = `None` (bukan nilai
-/// sekarang yang mungkin berbeda). PB-01 belum berlaku atau nilainya rusak = `None` dengan log galat (tanpa angka
-/// bawaan; TD-1041, KEPUTUSAN-2321). Tidak menulis.
+/// US-801 AC3: aturan pembatalan untuk ringkasan pembayaran pesanan `reg`. Tidak menulis.
+///
+/// - Pesanan "Menunggu pembayaran": PB-01 yang berlaku `now` untuk lingkup jenis pesanan (nilai yang akan dikunci bila
+///   pasien membayar sekarang).
+/// - Pesanan yang sudah dibayar (ada tangkapan dana): PB-01 yang mengikat pesanan, yaitu salinan di harga terkunci
+///   percobaan yang dibayar (`order_parameter_snapshot`, AB-17, US-812 AC2, TD-1608; paruh pertama TD-1041), sama dengan
+///   nilai yang dipakai pembatalan sesudah bayar (`cancel_paid`). Nilai sekarang tidak pernah dipakai.
+/// - Pesanan lain yang tidak pernah dibayar (misalnya kedaluwarsa atau dibatalkan sebelum bayar) = `None`.
+///
+/// PB-01 belum berlaku, salinannya tidak ada, atau nilainya rusak = `None` dengan log galat, bukan galat seluruh
+/// ringkasan (tanpa angka bawaan; TD-1041, KEPUTUSAN-2321).
 pub async fn cancellation_terms(
     pool: &PgPool,
     reg: &PayableRegistration,
     now: OffsetDateTime,
 ) -> Result<Option<CancellationTerms>, OrderingError> {
+    let mut conn = pool.acquire().await.map_err(|_| OrderingError::Database)?;
     if !reg.awaiting_payment {
-        return Ok(None);
+        let Some(funds) = payment::captured_funds_in_tx(&mut conn, reg.order_id)
+            .await
+            .map_err(|_| OrderingError::Database)?
+        else {
+            return Ok(None);
+        };
+        let window =
+            super::cancel_paid::locked_pb_01(&mut conn, funds.order_price_lock_id, reg.order_kind)
+                .await?;
+        return Ok(window.and_then(|w| terms_from_window(w, reg.scheduled_start_at, now)));
     }
     let key =
         ParameterKey::new("pb_01", reg.order_kind).ok_or(OrderingError::Internal("pb_01_key"))?;
-    let mut conn = pool.acquire().await.map_err(|_| OrderingError::Database)?;
     let Some(value) = platform::business_parameter_at(&mut conn, key, now)
         .await
         .map_err(|_| OrderingError::Database)?
@@ -305,7 +335,15 @@ fn terms_from(
     scheduled_start_at: OffsetDateTime,
     now: OffsetDateTime,
 ) -> Option<CancellationTerms> {
-    let window = parameter_duration(value, unit)?;
+    terms_from_window(parameter_duration(value, unit)?, scheduled_start_at, now)
+}
+
+/// Batas pembatalan dari jendela PB-01 `window`. `None` bila batasnya di luar rentang waktu.
+fn terms_from_window(
+    window: time::Duration,
+    scheduled_start_at: OffsetDateTime,
+    now: OffsetDateTime,
+) -> Option<CancellationTerms> {
     let cutoff = scheduled_start_at.checked_sub(window)?;
     Some(CancellationTerms {
         refund_window_hours: window.whole_hours(),
@@ -360,9 +398,10 @@ pub struct LockedFee<'a> {
 }
 
 /// Menulis harga terkunci (DD A8.6) untuk pesanan `order_id`; mengembalikan ID-nya. Pemanggil sudah mengunci pesanan
-/// dengan [`lock_payable_in_tx`]. Harga dari tarif konsultasi juga menyalin nilai PB-01 (lingkup `consultation`), PB-02,
-/// dan PB-03 yang berlaku `now` ke `order_parameter_snapshot` (DD A8.8, ADR-038 butir 4); parameter tidak ada =
-/// [`OrderingError::Unavailable`] (gagal-tertutup).
+/// dengan [`lock_payable_in_tx`]. Bersama harga, nilai parameter yang berlaku `now` disalin ke
+/// `order_parameter_snapshot` (DD A8.8, AB-17): pendaftaran klinik/lab PB-01 lingkup jenis pesanannya (TD-1608), tarif
+/// konsultasi PB-01 (lingkup `consultation`), PB-02, dan PB-03 (ADR-038 butir 4). Parameter tidak ada =
+/// [`OrderingError::Unavailable`] (gagal-tertutup, tanpa angka bawaan).
 pub async fn insert_price_lock_in_tx(
     conn: &mut PgConnection,
     account_id: Uuid,
@@ -385,7 +424,7 @@ pub async fn insert_price_lock_in_tx(
         .filter(|v| *v >= 0)
         .ok_or(OrderingError::Internal("partner_share"))?;
     let (partner_service_price_id, consultation_rate_id) = match price.source {
-        PriceSource::PartnerServicePrice(id) => (Some(id), None),
+        PriceSource::PartnerServicePrice { id, .. } => (Some(id), None),
         PriceSource::ConsultationRate(id) => (None, Some(id)),
     };
     let id = new_id();
@@ -415,9 +454,27 @@ pub async fn insert_price_lock_in_tx(
     )
     .await
     .map_err(repo_err)?;
-    if consultation_rate_id.is_some() {
-        super::consultation_payment::insert_parameter_snapshot_in_tx(conn, account_id, id, now)
+    match price.source {
+        PriceSource::PartnerServicePrice { order_kind, .. } => {
+            super::consultation_payment::insert_parameter_snapshot_in_tx(
+                conn,
+                account_id,
+                id,
+                &[("pb_01", order_kind)],
+                now,
+            )
             .await?;
+        }
+        PriceSource::ConsultationRate(_) => {
+            super::consultation_payment::insert_parameter_snapshot_in_tx(
+                conn,
+                account_id,
+                id,
+                &super::consultation_payment::SNAPSHOT_PARAMETERS,
+                now,
+            )
+            .await?;
+        }
     }
     Ok(id)
 }

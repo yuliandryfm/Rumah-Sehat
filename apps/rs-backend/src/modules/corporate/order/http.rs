@@ -12,11 +12,12 @@ use super::cancel;
 use super::confirm::{self, ConfirmInput, ConfirmOutcome};
 use super::dto::{
     CorporateOrderConfirmRequest, CorporateOrderCreatedEnvelope, CorporateOrderDetailDto,
-    CorporateOrderEnvelope, CorporateOrderListEnvelope, CorporateOrderParticipantListEnvelope,
-    CorporateOrderParticipantListParams, CorporateOrderParticipantPageDto,
-    CorporateOrderParticipantPreviewDto, CorporateOrderParticipantPreviewEnvelope,
-    CorporateOrderParticipantPreviewRequest, CorporateOrderQuoteDto, CorporateOrderQuoteEnvelope,
-    CorporateOrderQuoteRequest, CorporateOrderSearchParams, CorporateOrderSummaryDto,
+    CorporateOrderEnvelope, CorporateOrderPageDto, CorporateOrderPageEnvelope,
+    CorporateOrderParticipantListEnvelope, CorporateOrderParticipantListParams,
+    CorporateOrderParticipantPageDto, CorporateOrderParticipantPreviewDto,
+    CorporateOrderParticipantPreviewEnvelope, CorporateOrderParticipantPreviewRequest,
+    CorporateOrderQuoteDto, CorporateOrderQuoteEnvelope, CorporateOrderQuoteRequest,
+    CorporateOrderSearchParams,
 };
 use super::participants::{self, OrderParticipantQuery, PreviewInput};
 use super::quote::RawOrderRequest;
@@ -76,8 +77,9 @@ fn fail(state: &AppState, cid: CorrelationId, e: CorporateError) -> Response {
     no_store(ApiFailure::new(e, cid, state.problem_type_base()).into_response())
 }
 
-/// Daftar pesanan perusahaan Anda, terbaru dulu (CR-047 Paket 2; status UP-80), dapat dicari menurut nomor pesanan
-/// (TD-910). Tanpa harga: harga terkunci ada di detail pesanan.
+/// Daftar pesanan perusahaan Anda, terbaru dulu (CR-047 Paket 2; status UP-80), dapat disaring menurut status
+/// (TD-854) dan dicari menurut nomor pesanan (TD-910), beserta jumlah per status seluruh pesanan perusahaan untuk tab
+/// status. Tanpa harga: harga terkunci ada di detail pesanan.
 #[utoipa::path(
     get,
     path = "/v1/corporate/orders",
@@ -86,10 +88,10 @@ fn fail(state: &AppState, cid: CorrelationId, e: CorporateError) -> Response {
     security(("bearer" = [])),
     params(CorporateOrderSearchParams),
     responses(
-        (status = 200, description = "Daftar pesanan perusahaan Anda.", body = CorporateOrderListEnvelope, content_type = "application/json"),
+        (status = 200, description = "Daftar pesanan perusahaan Anda dan jumlah per status.", body = CorporateOrderPageEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Parameter tidak valid (cursor, limit, atau `q` bukan nomor pesanan).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid (cursor, limit, status tidak dikenal, atau `q` bukan nomor pesanan).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -119,19 +121,20 @@ async fn list_orders(
             }
         };
         let number = service::parse_order_number_query(p.q.as_deref())?;
-        let (items, meta) =
-            service::list(state.pool(), &scope, number.as_deref(), cursor, p.limit).await?;
-        let items = items
-            .into_iter()
-            .map(CorporateOrderSummaryDto::from_view)
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok((items, meta))
+        let page = service::list(
+            state.pool(),
+            &scope,
+            p.status.map(Into::into),
+            number.as_deref(),
+            cursor,
+            p.limit,
+        )
+        .await?;
+        CorporateOrderPageDto::from_page(page)
     }
     .await;
     match r {
-        Ok((d, meta)) => {
-            no_store(ApiSuccess(Success::page(d, meta).with_correlation_id(cid)).into_response())
-        }
+        Ok(d) => no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response()),
         Err(e) => fail(&state, cid, e),
     }
 }
@@ -353,7 +356,8 @@ async fn preview_participants(
 /// Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama; peserta yang tidak
 /// lagi terdaftar di akhir, urut ID peserta. Kontak tersamar.
 /// Setiap peserta membawa status undangannya (US-1908 AC6-AC8) tanpa data akun pasien. `invitation_counts` = jumlah
-/// peserta seluruh pesanan per status undangan, tidak dipengaruhi saringan dan halaman; `invitation_status` menyaring
+/// peserta seluruh pesanan per status undangan, tidak dipengaruhi saringan dan halaman, hanya di halaman pertama (tanpa
+/// `cursor`; halaman lanjutan tanpa field ini, TD-2762); `invitation_status` menyaring
 /// daftar menurut status undangan, `needs_action` = gagal kirim dan kedaluwarsa (TD-1360).
 /// Peserta yang datanya sudah dihapus atau dianonimkan dikirim tanpa nama, kontak, dan nomor induk, tanpa kirim ulang
 /// undangan (`registered: false`).

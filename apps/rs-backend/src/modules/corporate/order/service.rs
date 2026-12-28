@@ -244,26 +244,90 @@ pub(super) fn parse_order_number_query(q: Option<&str>) -> Result<Option<String>
     Ok(Some(t.to_ascii_uppercase()))
 }
 
-/// Daftar pesanan perusahaan pemanggil, terbaru dulu, berhalaman kursor, dengan jadwal berlaku bila ada; `number`
-/// (hasil [`parse_order_number_query`]) menyaring pesanan yang nomornya memuat teks itu (TD-910).
+/// Banyaknya pesanan seluruh perusahaan per status UP-80 (tab status daftar pesanan HR, TD-854).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct OrderStatusCounts {
+    pub(super) awaiting_payment: i64,
+    pub(super) paid_awaiting_schedule: i64,
+    pub(super) scheduled: i64,
+    pub(super) completed: i64,
+    pub(super) cancelled: i64,
+    pub(super) closed_manually: i64,
+}
+
+impl OrderStatusCounts {
+    /// Semua pesanan perusahaan (jumlah seluruh status).
+    pub(super) fn total(&self) -> i64 {
+        self.awaiting_payment
+            .saturating_add(self.paid_awaiting_schedule)
+            .saturating_add(self.scheduled)
+            .saturating_add(self.completed)
+            .saturating_add(self.cancelled)
+            .saturating_add(self.closed_manually)
+    }
+
+    fn from_rows(rows: Vec<repo::OrderStatusCountRow>) -> Result<Self, CorporateError> {
+        let mut c = Self::default();
+        for r in rows {
+            let slot = match CorporateOrderStatus::parse(&r.status)
+                .ok_or_else(|| corrupt("order_status_count"))?
+            {
+                CorporateOrderStatus::AwaitingPayment => &mut c.awaiting_payment,
+                CorporateOrderStatus::PaidAwaitingSchedule => &mut c.paid_awaiting_schedule,
+                CorporateOrderStatus::Scheduled => &mut c.scheduled,
+                CorporateOrderStatus::Completed => &mut c.completed,
+                CorporateOrderStatus::Cancelled => &mut c.cancelled,
+                CorporateOrderStatus::ClosedManually => &mut c.closed_manually,
+            };
+            *slot = r.n;
+        }
+        Ok(c)
+    }
+}
+
+/// Satu halaman daftar pesanan HR beserta jumlah per status seluruh pesanan perusahaan (TD-854).
+pub(super) struct OrderListPage {
+    pub(super) items: Vec<OrderListItem>,
+    pub(super) meta: Meta,
+    pub(super) counts: OrderStatusCounts,
+}
+
+/// Daftar pesanan perusahaan pemanggil, terbaru dulu, berhalaman kursor, dengan jadwal berlaku bila ada; `status`
+/// menyaring status terkini (TD-854) dan `number` (hasil [`parse_order_number_query`]) menyaring pesanan yang nomornya
+/// memuat teks itu (TD-910). Jumlah per status selalu untuk seluruh pesanan perusahaan (tidak dipengaruhi saringan,
+/// pencarian, atau halaman; pola KEPUTUSAN-2521), dibaca dalam kueri terpisah sehingga dapat berbeda sesaat dengan
+/// halaman bila pesanan berubah status di antara keduanya.
 pub(super) async fn list(
     pool: &PgPool,
     scope: &CorporateScope,
+    status: Option<CorporateOrderStatus>,
     number: Option<&str>,
     cursor: Option<QueueCursor>,
     limit: Option<i64>,
-) -> Result<(Vec<OrderListItem>, Meta), CorporateError> {
+) -> Result<OrderListPage, CorporateError> {
     require_active(scope)?;
-    list_for_client(pool, scope.corporate_client_id(), number, cursor, limit).await
+    let client_id = scope.corporate_client_id();
+    let (items, meta) = list_for_client(pool, client_id, status, number, cursor, limit).await?;
+    let counts = OrderStatusCounts::from_rows(
+        repo::order_status_counts(pool, client_id)
+            .await
+            .map_err(db_error)?,
+    )?;
+    Ok(OrderListPage {
+        items,
+        meta,
+        counts,
+    })
 }
 
-/// Satu halaman pesanan perusahaan `client_id`, terbaru dulu, dengan jadwal berlaku bila ada, disaring nomor pesanan
-/// `number` bila ada (TD-910). Pemanggil yang
+/// Satu halaman pesanan perusahaan `client_id`, terbaru dulu, dengan jadwal berlaku bila ada, disaring status terkini
+/// `status` (TD-854) dan nomor pesanan `number` (TD-910) bila ada. Pemanggil yang
 /// menetapkan `client_id`: HR lewat [`list`] (perusahaan dari `CorporateScope`, ADR-028 butir 1) atau Verifikator
 /// lewat [`super::backoffice::list_for_company`] (US-1916 AC1).
 pub(super) async fn list_for_client(
     pool: &PgPool,
     client_id: Uuid,
+    status: Option<CorporateOrderStatus>,
     number: Option<&str>,
     cursor: Option<QueueCursor>,
     limit: Option<i64>,
@@ -272,6 +336,7 @@ pub(super) async fn list_for_client(
     let mut rows = repo::list_orders(
         pool,
         client_id,
+        status.map(CorporateOrderStatus::as_str),
         number,
         cursor.map(|c| c.submitted_at),
         cursor.map(|c| c.id),

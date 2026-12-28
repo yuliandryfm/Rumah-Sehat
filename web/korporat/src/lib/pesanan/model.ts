@@ -1,5 +1,5 @@
 import type { BadgeTone } from "@rs/ui";
-import type { StatusInvoice, StatusPesanan } from "./klien.ts";
+import type { JumlahStatusPesanan, StatusInvoice, StatusPesanan } from "./klien.ts";
 
 /**
  * Nama status pesanan persis seperti PRD (UP-80, US-1906 AC2) dan nada badge usulan brief web korporat KR-25
@@ -15,6 +15,30 @@ export const LABEL_STATUS_PESANAN: Record<StatusPesanan, { readonly label: strin
   cancelled: { label: "Dibatalkan", tone: "neutral" },
   closed_manually: { label: "Ditutup manual", tone: "neutral" },
 };
+
+/** Satu tab status di daftar pesanan (TD-854): `kunci` null = Semua. */
+export interface TabStatusPesanan {
+  readonly kunci: StatusPesanan | null;
+  readonly label: string;
+  readonly jumlah: number;
+}
+
+/** Urutan tab mockup pesanan (Semua lalu urutan UP-80); Ditutup manual tidak ada di mockup (lihat {@link tabStatusPesanan}). */
+const URUTAN_TAB_STATUS = ["awaiting_payment", "paid_awaiting_schedule", "scheduled", "completed", "cancelled"] as const satisfies readonly StatusPesanan[];
+
+/**
+ * Tab status daftar pesanan (TD-854, mockup pesanan): Semua, Menunggu pembayaran, Lunas, menunggu jadwal, Terjadwal,
+ * Selesai, Dibatalkan, selalu tampil walau jumlahnya 0 (seperti mockup). "Ditutup manual" (UP-80 CR-057, sesudah mockup)
+ * hanya tampil bila ada pesanannya atau sedang dipilih, supaya tab mockup tidak bertambah untuk kasus yang jarang.
+ */
+export function tabStatusPesanan(jumlah: JumlahStatusPesanan, aktif: StatusPesanan | null): readonly TabStatusPesanan[] {
+  const tab: TabStatusPesanan[] = [{ kunci: null, label: "Semua", jumlah: jumlah.total }];
+  for (const k of URUTAN_TAB_STATUS) tab.push({ kunci: k, label: LABEL_STATUS_PESANAN[k].label, jumlah: jumlah[k] });
+  if (jumlah.closed_manually > 0 || aktif === "closed_manually") {
+    tab.push({ kunci: "closed_manually", label: LABEL_STATUS_PESANAN.closed_manually.label, jumlah: jumlah.closed_manually });
+  }
+  return tab;
+}
 
 /** Status yang belum dikenal klien (mis. nilai baru dari server): tidak ditebak, tampil netral. */
 export const STATUS_TIDAK_DIKENAL = { label: "Status belum diketahui", tone: "neutral" } as const;

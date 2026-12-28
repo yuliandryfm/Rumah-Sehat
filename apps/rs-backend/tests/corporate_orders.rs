@@ -523,6 +523,155 @@ async fn hr_finds_own_orders_by_number_and_never_another_companys() {
     common::assert_gagal("GET", "/v1/corporate/orders");
 }
 
+fn counts(r: &Resp) -> serde_json::Value {
+    r.json()["data"]["status_counts"].clone()
+}
+
+// trace: TD-854 (tab status daftar pesanan, TD-501), KEPUTUSAN-2521 pola jumlah, US-1904 AC3 dan KU-03 (negatif T1)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hr_filters_orders_by_status_with_company_wide_counts_only() {
+    let w = world().await;
+    let a = w.company("Tab").await;
+    let b = w.company("Tab Lain").await;
+    let (offer, partner, _, _) = insert_offer(&w.app).await;
+    let (admin, _) = insert_admin(&w.app).await;
+    let waiting = insert_order(&w.app, a.client, a.hr_account, (offer, partner), None, 3).await;
+    let paid = insert_order(&w.app, a.client, a.hr_account, (offer, partner), None, 4).await;
+    let paid_too = insert_order(&w.app, a.client, a.hr_account, (offer, partner), None, 5).await;
+    for o in [paid, paid_too] {
+        assert_eq!(
+            transition(
+                &w.app,
+                o,
+                a.client,
+                CorporateOrderStatus::PaidAwaitingSchedule,
+                OrderActor::RsAdmin(admin),
+            )
+            .await,
+            Ok(2)
+        );
+    }
+    let n_paid = number_order(&w.app, paid, a.client).await;
+    // Pesanan B yang Lunas: tidak pernah ikut daftar maupun jumlah A.
+    let theirs = insert_order(&w.app, b.client, b.hr_account, (offer, partner), None, 9).await;
+    assert_eq!(
+        transition(
+            &w.app,
+            theirs,
+            b.client,
+            CorporateOrderStatus::PaidAwaitingSchedule,
+            OrderActor::RsAdmin(admin),
+        )
+        .await,
+        Ok(2)
+    );
+    let expected_a = serde_json::json!({
+        "total": 3, "awaiting_payment": 1, "paid_awaiting_schedule": 2, "scheduled": 0,
+        "completed": 0, "cancelled": 0, "closed_manually": 0
+    });
+
+    // Tanpa saringan: semua pesanan A dan jumlah seluruh perusahaan A.
+    let all = w.get(&a.hr, ORDERS).await;
+    assert_eq!(all.status, 200, "{}", all.body);
+    assert_eq!(counts(&all), expected_a);
+    common::assert_sukses("GET", "/v1/corporate/orders");
+
+    // Saringan status: hanya status itu, terbaru dulu; jumlah tetap seluruh perusahaan (tidak ikut saringan).
+    let r = w
+        .get(&a.hr, &format!("{ORDERS}?status=paid_awaiting_schedule"))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    assert_eq!(ids(&r), [paid_too.to_string(), paid.to_string()]);
+    assert_eq!(counts(&r), expected_a);
+    let r = w
+        .get(&a.hr, &format!("{ORDERS}?status=awaiting_payment"))
+        .await;
+    assert_eq!(ids(&r), [waiting.to_string()], "{}", r.body);
+    let r = w.get(&a.hr, &format!("{ORDERS}?status=scheduled")).await;
+    assert!(ids(&r).is_empty(), "{}", r.body);
+    assert_eq!(counts(&r), expected_a);
+
+    // Saringan status berhalaman kursor yang mempertahankan saringan.
+    let p1 = w
+        .get(
+            &a.hr,
+            &format!("{ORDERS}?status=paid_awaiting_schedule&limit=1"),
+        )
+        .await;
+    assert_eq!(ids(&p1), [paid_too.to_string()], "{}", p1.body);
+    let cursor = p1.json()["data"]["next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let p2 = w
+        .get(
+            &a.hr,
+            &format!("{ORDERS}?status=paid_awaiting_schedule&limit=1&cursor={cursor}"),
+        )
+        .await;
+    assert_eq!(ids(&p2), [paid.to_string()], "{}", p2.body);
+    assert_eq!(p2.json()["data"]["has_more"], false);
+    assert_eq!(counts(&p2), expected_a);
+
+    // Gabungan status + nomor: keduanya harus cocok.
+    let r = w
+        .get(
+            &a.hr,
+            &format!("{ORDERS}?status=paid_awaiting_schedule&q={n_paid}"),
+        )
+        .await;
+    assert_eq!(ids(&r), [paid.to_string()], "{}", r.body);
+    let r = w
+        .get(
+            &a.hr,
+            &format!("{ORDERS}?status=awaiting_payment&q={n_paid}"),
+        )
+        .await;
+    assert!(ids(&r).is_empty(), "{}", r.body);
+
+    // Negatif isolasi: jumlah dan daftar A tidak memuat pesanan B; B melihat jumlahnya sendiri saja.
+    for r in [
+        &all,
+        &w.get(&a.hr, &format!("{ORDERS}?status=paid_awaiting_schedule"))
+            .await,
+    ] {
+        assert!(!r.body.contains(&theirs.to_string()));
+        assert!(!r.body.contains(&b.client.to_string()));
+    }
+    let own = w
+        .get(&b.hr, &format!("{ORDERS}?status=paid_awaiting_schedule"))
+        .await;
+    assert_eq!(ids(&own), [theirs.to_string()]);
+    assert_eq!(counts(&own)["total"], 1);
+    assert_eq!(counts(&own)["paid_awaiting_schedule"], 1);
+    // Perusahaan tanpa pesanan: semua jumlah nol.
+    let empty = w.company("Tab Kosong").await;
+    let r = w
+        .get(&empty.hr, &format!("{ORDERS}?status=awaiting_payment"))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(counts(&r)["total"], 0);
+
+    // Negatif isian: status di luar UP-80, mirip injeksi, berulang, kosong, atau sangat panjang = 422 1001 tanpa data.
+    let long = "a".repeat(4096);
+    for bad in [
+        "status=paid".to_string(),
+        "status=AWAITING_PAYMENT".to_string(),
+        "status=awaiting_payment%27%20OR%20%271%27%3D%271".to_string(),
+        "status=awaiting_payment&status=scheduled".to_string(),
+        "status=".to_string(),
+        format!("status={long}"),
+    ] {
+        let r = w.get(&a.hr, &format!("{ORDERS}?{bad}")).await;
+        assert_eq!(r.status, 422, "{}: {}", &bad[..bad.len().min(40)], r.body);
+        assert_eq!(rc(&r), "1001");
+        assert!(!r.body.contains(&waiting.to_string()));
+        assert!(r.json()["data"]["status_counts"].is_null());
+    }
+    common::assert_gagal("GET", "/v1/corporate/orders");
+}
+
 // trace: US-1904 AC3, KU-03, ADR-028 butir 1 (isolasi tenant), CR-047 Paket 2 (negatif T1)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn other_company_order_is_not_found_and_not_leaked() {

@@ -72,6 +72,38 @@ describe("SessionTimeoutWarning (trace: KEPUTUSAN-170, NFR-SEC-04)", () => {
     expect((form?.querySelector('input[name="csrf_token"]') as HTMLInputElement | null)?.value).toBe(CSRF);
   });
 
+  test("TD-585: 'Keluar sekarang' dikirim → langsung 'Sedang keluar...' terkunci; kiriman kedua dibatalkan", async () => {
+    await mount(vi.fn().mockResolvedValue(status(60_000, 6 * 3600_000)));
+    const form = screen.getByRole("button", { name: "Keluar sekarang" }).closest("form");
+    if (form === null) throw new Error("formulir tidak ada");
+    expect(fireEvent.submit(form)).toBe(true);
+    const tombol = screen.getByRole("button", { name: "Sedang keluar..." });
+    expect(tombol.getAttribute("aria-busy")).toBe("true");
+    expect(tombol.getAttribute("aria-disabled")).toBe("true");
+    expect(tombol.querySelector(".rs-spinner")).not.toBeNull();
+    expect(fireEvent.submit(form)).toBe(false);
+    // Klik berulang pada tombol terkunci juga dibatalkan (tidak ada POST kedua).
+    expect(fireEvent.click(tombol)).toBe(false);
+  });
+
+  test("TD-585: halaman dipulihkan dari back-forward cache → tombol kembali 'Keluar sekarang'; pageshow biasa tidak mengubah", async () => {
+    await mount(vi.fn().mockResolvedValue(status(60_000, 6 * 3600_000)));
+    const form = screen.getByRole("button", { name: "Keluar sekarang" }).closest("form");
+    if (form === null) throw new Error("formulir tidak ada");
+    fireEvent.submit(form);
+    const pageshow = (persisted: boolean): void => {
+      act(() => {
+        const e = new Event("pageshow") as PageTransitionEvent;
+        Object.defineProperty(e, "persisted", { value: persisted });
+        window.dispatchEvent(e);
+      });
+    };
+    pageshow(false);
+    expect(screen.getByRole("button", { name: "Sedang keluar..." })).toBeTruthy();
+    pageshow(true);
+    expect(screen.getByRole("button", { name: "Keluar sekarang" }).getAttribute("aria-busy")).toBeNull();
+  });
+
   test("batas mutlak 12 jam → peringatan tanpa perpanjangan", async () => {
     await mount(vi.fn().mockResolvedValue(status(100_000, 100_000)));
     const dlg = screen.getByRole("alertdialog");

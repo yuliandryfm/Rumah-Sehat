@@ -294,10 +294,9 @@ pub(super) async fn lock_breakdown(
     .map_err(map_db)
 }
 
-/// Fakta harga terkunci untuk rencana refund (US-805, US-806 AC3) dan waktu penguncian (nilai PB-01 yang berlaku saat
-/// pembayaran dibuat, AB-17).
+/// Fakta harga terkunci untuk rencana refund (US-805, US-806 AC3). PB-01 yang berlaku saat pembayaran dibuat (AB-17)
+/// dibaca dari `order_parameter_snapshot` harga terkunci yang sama (TD-1608).
 pub(super) struct LockRefundFactsRow {
-    pub(super) created_at: OffsetDateTime,
     pub(super) service_partner_total_idr: i64,
     pub(super) service_margin_total_idr: i64,
     pub(super) service_price_total_idr: i64,
@@ -314,7 +313,7 @@ pub(super) async fn lock_refund_facts(
 ) -> Result<Option<LockRefundFactsRow>, RepoError> {
     sqlx::query_as!(
         LockRefundFactsRow,
-        "SELECT created_at, service_partner_total_idr, service_margin_total_idr, service_price_total_idr, \
+        "SELECT service_partner_total_idr, service_margin_total_idr, service_price_total_idr, \
                 shipping_fee_idr, transaction_fee_idr, total_idr \
            FROM app.order_price_lock WHERE id = $1 AND patient_order_id = $2",
         lock_id,

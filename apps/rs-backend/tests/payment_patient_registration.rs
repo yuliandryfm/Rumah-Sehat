@@ -744,7 +744,7 @@ impl World {
 // trace: US-801 AC1 (rincian harga, biaya metode, total oleh server), AB-12 (QRIS Rp0 bagi pasien, MDR dari bagian
 // klinik), US-802 AC1 (bayar lewat payment gateway, nominal = total), AC2 (pesanan Terkonfirmasi sekali saja), US-402
 // AC2 (status pesanan setelah bayar), AB-17 (harga dikunci saat bayar), E-08, E-09, KEPUTUSAN-1797, US-801 AC3 (batas
-// pembatalan PB-01 di ringkasan sebelum membayar, kosong sesudah dibayar)
+// pembatalan PB-01 di ringkasan sebelum membayar, nilai terkunci sesudah dibayar, TD-1041)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn patient_pays_with_qris_via_simulation_and_the_order_is_confirmed_once() {
     let w = world(Payments::Simulation).await;
@@ -819,6 +819,28 @@ async fn patient_pays_with_qris_via_simulation_and_the_order_is_confirmed_once()
     let mdr = mdr.expect("MDR QRIS tercatat");
     assert_eq!((fee, total, share), (0, PRICE, PARTNER_PRICE - mdr));
     assert!(mdr > 0);
+    // TD-1608 (DD A8.8, AB-17, US-812 AC2): PB-01 lingkup jenis pesanan disalin bersama harga terkunci, persis baris
+    // riwayat parameter yang berlaku saat harga dikunci; satu-satunya salinan untuk pendaftaran klinik/lab.
+    let snapshot: Vec<(String, bool, i64, String, bool)> = sqlx::query_as(
+        "SELECT s.param_code, s.scope_key = o.order_kind, s.value_number, s.unit, \
+                s.business_parameter_id = (SELECT b.id FROM app.business_parameter b \
+                                            WHERE b.param_code = 'pb_01' AND b.scope_key = o.order_kind \
+                                              AND b.deleted_at IS NULL AND b.effective_from <= l.created_at \
+                                            ORDER BY b.effective_from DESC LIMIT 1) \
+           FROM app.order_parameter_snapshot s \
+           JOIN app.order_price_lock l ON l.id = s.order_price_lock_id \
+           JOIN app.patient_order o ON o.id = l.patient_order_id \
+           JOIN app.payment_attempt a ON a.order_price_lock_id = l.id \
+          WHERE a.id = $1",
+    )
+    .bind(attempt.parse::<Uuid>().unwrap())
+    .fetch_all(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        snapshot,
+        vec![("pb_01".to_string(), true, hours, "hour".to_string(), true)]
+    );
 
     // Kiriman ulang dengan kunci dan isian sama = instruksi yang sama; isian berbeda = 3006.
     let again = w.pay(&p, o.id, key, &pay_body(&qris)).await;
@@ -879,8 +901,14 @@ async fn patient_pays_with_qris_via_simulation_and_the_order_is_confirmed_once()
     assert_eq!(after["methods"], json!([]));
     assert_eq!(after["payment_due_at"], Value::Null);
     assert_eq!(after["attempt"]["status"], "succeeded");
-    // Sesudah dibayar, nilai PB-01 yang mengikat dikunci saat pembayaran (AB-17), bukan nilai sekarang.
-    assert_eq!(after["cancellation_policy"], Value::Null);
+    // Sesudah dibayar, aturan pembatalan memakai salinan PB-01 di harga terkunci yang dibayar (AB-17, TD-1041), yang di
+    // sini sama dengan nilai sebelum membayar; perubahan PB-01 sesudahnya diuji di `payment_refund_cancellation`.
+    let locked = &after["cancellation_policy"];
+    assert_eq!(locked["refund_window_hours"], hours, "{after}");
+    assert_eq!(
+        locked["refund_cutoff_at"], policy["refund_cutoff_at"],
+        "{after}"
+    );
     let r = w.pay(&p, o.id, new_id(), &pay_body(&qris)).await;
     assert_eq!((r.status, rc(&r).as_str()), (409, "3210"));
 
@@ -1226,6 +1254,9 @@ async fn funds_with_a_different_amount_expire_the_order_without_capture() {
         (&after["payable"], &after["methods"]),
         (&json!(false), &json!([]))
     );
+    // TD-1041 (negatif): ada penerimaan dana tetapi tanpa tangkapan, jadi pesanan tidak pernah dibayar: tanpa aturan
+    // pembatalan (bukan nilai sekarang dan bukan salinan harga terkunci percobaan yang ditolak).
+    assert_eq!(after["cancellation_policy"], Value::Null, "{after}");
     let events = w.events_of(&o.id.hyphenated().to_string()).await;
     let expired = events
         .iter()
@@ -1471,6 +1502,8 @@ async fn unpaid_registrations_expire_after_the_slot_hold_and_late_funds_stay_unc
         ),
         (&json!(false), &Value::Null, &json!("expired"))
     );
+    // TD-1041: kedaluwarsa tanpa dibayar = tanpa aturan pembatalan.
+    assert_eq!(after["cancellation_policy"], Value::Null, "{after}");
     let r = w.pay(&p, o.id, new_id(), &pay_body(&qris)).await;
     assert_eq!((r.status, rc(&r).as_str()), (409, "3210"));
     let r = w.receipt(&p, o.id).await;
@@ -1811,8 +1844,10 @@ async fn paid_registration_mails_the_receipt_to_its_owner() {
         .fetch_one(&w.app)
         .await
         .unwrap();
+    // Antrean bersama DB uji bisa memuat ratusan job dari suite lain yang berjalan sebelumnya; putaran dibatasi longgar
+    // dan berhenti begitu email pasien ini terkirim.
     let mut mine = Vec::new();
-    for _ in 0..50 {
+    for _ in 0..1000 {
         jobs.round().await.unwrap();
         mine = mail
             .sent

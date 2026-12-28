@@ -2226,3 +2226,94 @@ async fn tampered_chief_complaint_fails_the_copy_without_partial_file_or_logged_
         assert!(!logs.contains(&order.to_string()), "{logs}");
     }
 }
+
+// trace: TD-2365 (pesanan salinan dibaca per halaman EXPORT_ORDER_BATCH dengan keyset; lebih dari dua halaman, termasuk
+// waktu buat kembar di batas halaman, menghasilkan semua pesanan tepat sekali dalam urutan terbaru dulu; pembayaran
+// pesanan di halaman terakhir tetap tergabung)
+#[tokio::test]
+async fn copy_pages_through_more_orders_than_one_batch_without_losing_or_reordering_any() {
+    use rs_backend::modules::ordering::api::EXPORT_ORDER_BATCH;
+    let f = Fixture::new().await;
+    let owner = owner_pool().await;
+    let p = new_patient(&f.pool).await;
+    let (partner, price, rule) = order_partner(&f.pool, &owner).await;
+
+    // Pesanan terbayar paling lama (dibuat sekarang); 2 halaman penuh pesanan lebih baru di atasnya, berpasangan dengan
+    // waktu buat yang sama sehingga urutan di dalam pasangan ditentukan `id` (pasangan terbelah di batas halaman).
+    let (paid, paid_no) = open_order(
+        &f.pool,
+        p.account_id,
+        p.owner_care_recipient_id,
+        partner,
+        "clinic_registration",
+    )
+    .await;
+    let method = capture(&owner, p.account_id, paid, (price, rule), 120_000).await;
+    let n = 2 * EXPORT_ORDER_BATCH + 1;
+    let ids: Vec<Uuid> = (0..n).map(|_| new_id()).collect();
+    let numbers: Vec<String> = (0..n)
+        .map(|_| format!("RS-270302-{}", random_code(6)))
+        .collect();
+    let offsets: Vec<i32> = (0..n).map(|i| i32::try_from(i / 2 + 1).unwrap()).collect();
+    sqlx::query(
+        "INSERT INTO app.patient_order (id, created_at, created_by, order_number, order_kind, patient_id, \
+                                        care_recipient_id, partner_id, client_request_id) \
+         SELECT t.id, now() + make_interval(secs => t.off), $4, t.no, 'clinic_registration', \
+                (SELECT id FROM app.patient WHERE account_id = $4), $5, $6, uuidv7() \
+           FROM unnest($1::uuid[], $2::text[], $3::int[]) AS t(id, no, off)",
+    )
+    .bind(&ids)
+    .bind(&numbers)
+    .bind(&offsets)
+    .bind(p.account_id)
+    .bind(p.owner_care_recipient_id)
+    .bind(partner)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.order_status_event (id, patient_order_id, order_kind, version, from_status, to_status, \
+                                             actor_type, actor_account_id, correlation_id) \
+         SELECT uuidv7(), t.id, 'clinic_registration', 1, NULL, 'awaiting_payment', 'patient', $2, \
+                uuidv7() \
+           FROM unnest($1::uuid[]) AS t(id)",
+    )
+    .bind(&ids)
+    .bind(p.account_id)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.order_state (patient_order_id, status, version) \
+         SELECT t.id, 'awaiting_payment', 1 FROM unnest($1::uuid[]) AS t(id)",
+    )
+    .bind(&ids)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let expected: Vec<String> = sqlx::query_scalar(
+        "SELECT order_number FROM app.patient_order \
+          WHERE patient_id = (SELECT id FROM app.patient WHERE account_id = $1) \
+          ORDER BY created_at DESC, id DESC",
+    )
+    .bind(p.account_id)
+    .fetch_all(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(expected.len(), n + 1);
+    assert_eq!(expected.last(), Some(&paid_no));
+
+    let doc = copy_of(&f, &p, "access_copy", p.owner_care_recipient_id).await;
+    let regs = doc["clinic_lab_registrations"].as_array().unwrap();
+    let got: Vec<String> = regs
+        .iter()
+        .map(|o| o["order_number"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(got, expected, "semua pesanan tepat sekali, terbaru dulu");
+    for o in regs {
+        assert_eq!(o["status_history"].as_array().unwrap().len(), 1);
+    }
+    let last = order_of(&doc, "clinic_lab_registrations", &paid_no);
+    assert_eq!(last["payment"]["amount_idr"], 120_000);
+    assert_eq!(last["payment"]["method_code"], method.as_str());
+}

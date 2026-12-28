@@ -238,7 +238,23 @@ pub async fn retry_refund_notifications(
     batch: u16,
 ) -> Result<BatchReport, JobError> {
     let cfg = worker_config(batch)?;
-    run_batch(pool, &cfg, clock, move |job| process(pool, clock, job)).await
+    let report = run_batch(pool, &cfg, clock, move |job| process(pool, clock, job)).await?;
+    log_failed_jobs(&report);
+    Ok(report)
+}
+
+/// Peringatan job notifikasi refund yang menjadi `failed` di satu putaran (TD-2020; kontrak `docs/05-stack.md` §4.5):
+/// percobaan habis atau payload tidak sah, sehingga pasien tidak menerima kabar hasil refund sampai dikirim ulang
+/// manual. Satu log error per putaran dengan jumlahnya saja (tanpa ID refund atau data pasien); rincian per job ada di
+/// log `job_failed` `platform_jobs` dan baris `app.job` berstatus `failed`.
+fn log_failed_jobs(report: &BatchReport) {
+    if report.failed > 0 {
+        tracing::error!(
+            failed = report.failed,
+            job_type = JOB_TYPE,
+            "refund_notification_job_failed"
+        );
+    }
 }
 
 /// Notifikasi pasien "refund dibuat" (TD-1801; pola KEPUTUSAN-2884: tujuan pesanan, tanpa nominal atau data
@@ -293,6 +309,68 @@ mod tests {
         .map(|d| d.as_str())
         .collect();
         assert_eq!(codes, ["sent", "no_recipient", "deferred", "undelivered"]);
+    }
+
+    fn capture(report: &BatchReport) -> String {
+        use observability::LogLevel;
+        use observability::log::{Component, JsonLogLayer, LogSink, MemorySink};
+        use std::sync::Arc;
+        let app = MemorySink::default();
+        let sec = MemorySink::default();
+        let layer = JsonLogLayer::new(
+            Component::Worker,
+            LogLevel::Info,
+            Arc::new(FixedClock::new(OffsetDateTime::UNIX_EPOCH)),
+        )
+        .with_sinks(
+            Arc::new(app.clone()) as Arc<dyn LogSink>,
+            Arc::new(sec.clone()) as Arc<dyn LogSink>,
+        );
+        observability::log::with_default_for_test(layer, || log_failed_jobs(report));
+        assert!(sec.text().trim().is_empty(), "{}", sec.text());
+        app.text()
+    }
+
+    // trace: TD-2020 (satu log error per putaran bila ada job notifikasi refund yang menjadi `failed`; jumlah dan jenis
+    // job saja, tanpa ID refund)
+    #[test]
+    fn failed_refund_notification_jobs_raise_one_error_line() {
+        let text = capture(&BatchReport {
+            claimed: 3,
+            failed: 2,
+            requeued: 1,
+            ..BatchReport::default()
+        });
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert!(
+            text.contains("\"refund_notification_job_failed\""),
+            "{text}"
+        );
+        assert!(text.contains("\"level\":\"error\""), "{text}");
+        assert!(text.contains("\"failed\":2"), "{text}");
+        assert!(
+            text.contains("\"job_type\":\"refund_outcome_notification\""),
+            "{text}"
+        );
+        assert!(!text.contains("refund_id"), "{text}");
+    }
+
+    // trace: TD-2020 (negatif: putaran tanpa job `failed` = tanpa peringatan, termasuk yang hanya dijadwalkan ulang)
+    #[test]
+    fn rounds_without_failed_jobs_stay_silent() {
+        for report in [
+            BatchReport::default(),
+            BatchReport {
+                claimed: 4,
+                succeeded: 1,
+                requeued: 2,
+                lease_lost: 1,
+                ..BatchReport::default()
+            },
+        ] {
+            let text = capture(&report);
+            assert!(text.trim().is_empty(), "{report:?}: {text}");
+        }
     }
 
     // trace: TD-1905 (payload job hanya ID dan kode `v<versi>`; versi tidak sah ditolak)

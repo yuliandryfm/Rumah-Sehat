@@ -4,7 +4,15 @@ import { Alert, Button, ChevronCell, ChevronHeader, ClickableRow, DataTable, Emp
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
-import { buatKlienPesanan, type Gagal, type KlienPesanan, type RingkasanPesanan } from "../../lib/pesanan/klien.ts";
+import { angka } from "../../lib/impor/model.ts";
+import {
+  buatKlienPesanan,
+  type Gagal,
+  type JumlahStatusPesanan,
+  type KlienPesanan,
+  type RingkasanPesanan,
+  type StatusPesanan,
+} from "../../lib/pesanan/klien.ts";
 import {
   PANJANG_CARI_NOMOR_MAKS,
   RUTE_BUAT_PESANAN,
@@ -13,6 +21,7 @@ import {
   labelStatusPesanan,
   nomorPesanan,
   rutePesanan,
+  tabStatusPesanan,
   teksJumlahPeserta,
 } from "../../lib/pesanan/model.ts";
 import { KepalaHero } from "../KepalaHero.tsx";
@@ -35,7 +44,10 @@ const JEDA_CARI_BAWAAN = 400;
  * KEPUTUSAN-1883; tautan baris seperti mockup pesanan), paket, rekanan, pelaksanaan (jadwal berlaku di zona lokasi,
  * TD-351), lokasi, jumlah peserta, dan status pesanan (UP-80), terbaru dulu, dengan halaman berikutnya lewat "Muat lebih
  * banyak", serta pencarian nomor pesanan penuh atau sebagian (TD-910; dicari di server, hanya pesanan perusahaan
- * sendiri). Status invoice dan filter status belum ada (TD-351, TD-501). Ponsel (<600 px, TD-853): kolom selain
+ * sendiri). Tab status dengan jumlah (TD-854, mockup pesanan `docs/design/korporat-2026-12/mockup-pesanan.html`, gaya
+ * chip saringan arah B seperti TD-1360): jumlah dari server untuk seluruh pesanan perusahaan, saringan status dikirim ke
+ * server dan dapat digabung dengan pencarian nomor. Kaki tabel "Menampilkan 1–n dari m pesanan" bila tidak mencari.
+ * Status invoice, saringan lokasi, urutan, dan paginasi bernomor belum ada (TD-351, TD-501). Ponsel (<600 px, TD-853): kolom selain
  * layanan disembunyikan; nomor, pelaksanaan, status, peserta, dan lokasi tampil di bawah nama layanan tanpa gulir samping.
  * Perusahaan yang belum Aktif dijawab server 403 dan ditampilkan sebagai layar akses. Isolasi data perusahaan
  * ditegakkan API Rust (ADR-028), bukan layar ini.
@@ -46,6 +58,9 @@ export function DaftarPesanan({ csrfToken, jedaCari = JEDA_CARI_BAWAAN, klien, a
   const idPetunjuk = useId();
   const [teks, setTeks] = useState("");
   const [cari, setCari] = useState("");
+  // Tab status terpilih (TD-854); null = Semua.
+  const [status, setStatus] = useState<StatusPesanan | null>(null);
+  const [jumlah, setJumlah] = useState<JumlahStatusPesanan | null>(null);
   const [butir, setButir] = useState<readonly RingkasanPesanan[] | null>(null);
   const [lanjut, setLanjut] = useState<string | null>(null);
   const [galat, setGalat] = useState<Gagal | null>(null);
@@ -57,24 +72,37 @@ export function DaftarPesanan({ csrfToken, jedaCari = JEDA_CARI_BAWAAN, klien, a
   const urutan = useRef(0);
   const teksSah = cariNomorSah(teks);
 
+  /** Satu halaman sesuai saringan saat ini; argumen yang tidak dipakai tidak dikirim. */
+  const muat = (cursor?: string) =>
+    status !== null
+      ? api.daftar(cursor, cari === "" ? undefined : cari, status)
+      : cari === ""
+        ? cursor === undefined
+          ? api.daftar()
+          : api.daftar(cursor)
+        : api.daftar(cursor, cari);
+
   useEffect(() => {
     const nomor = ++urutan.current;
     setGalatLanjut(null);
+    // Kursor saringan lama tidak boleh dipakai untuk saringan baru: tombol halaman berikutnya hilang sampai jawaban tiba.
+    setLanjut(null);
     void (async () => {
-      const h = await (cari === "" ? api.daftar() : api.daftar(undefined, cari));
+      const h = await muat();
       if (nomor !== urutan.current) return;
       if (h.ok) {
         setGalat(null);
         setButir(h.data.items);
         setLanjut(h.data.hasMore ? h.data.nextCursor : null);
-        if (cari !== "" || h.data.items.length > 0) setAdaPesanan(true);
+        setJumlah(h.data.jumlah ?? null);
+        if (cari !== "" || status !== null || h.data.items.length > 0 || (h.data.jumlah?.total ?? 0) > 0) setAdaPesanan(true);
       } else {
         setGalat(h);
         setButir(null);
         setLanjut(null);
       }
     })();
-  }, [api, cari]);
+  }, [api, cari, status]);
 
   useEffect(() => {
     const t = teks.trim();
@@ -93,12 +121,13 @@ export function DaftarPesanan({ csrfToken, jedaCari = JEDA_CARI_BAWAAN, klien, a
     const nomor = urutan.current;
     setMemuat(true);
     setGalatLanjut(null);
-    const h = await (cari === "" ? api.daftar(lanjut) : api.daftar(lanjut, cari));
+    const h = await muat(lanjut);
     setMemuat(false);
     if (nomor !== urutan.current) return;
     if (h.ok) {
       setButir((lama) => [...(lama ?? []), ...h.data.items]);
       setLanjut(h.data.hasMore ? h.data.nextCursor : null);
+      if (h.data.jumlah !== undefined) setJumlah(h.data.jumlah);
     } else if (adalahGalatAkses(h)) setGalat(h);
     else setGalatLanjut(h);
   };
@@ -144,6 +173,30 @@ export function DaftarPesanan({ csrfToken, jedaCari = JEDA_CARI_BAWAAN, klien, a
       ) : null}
       {adaPesanan ? (
         <div className="kp-panel kp-panel--tabel">
+          {jumlah === null ? null : (
+            <div className="kp-toolbar kp-toolbar--status">
+              <div className="kp-saring-undangan kp-saring-status" role="group" aria-label="Saring pesanan menurut status">
+                {tabStatusPesanan(jumlah, status).map((t) => (
+                  <button
+                    key={t.kunci ?? "semua"}
+                    type="button"
+                    className="kp-saring-undangan__chip"
+                    aria-pressed={status === t.kunci}
+                    onClick={() => {
+                      setStatus(t.kunci);
+                    }}
+                  >
+                    <span>{t.label}</span>{" "}
+                    <span className="kp-saring-undangan__jumlah">
+                      {angka(t.jumlah)}
+                      {" "}
+                      <span className="rs-sr-only">pesanan</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <form
             role="search"
             aria-label="Cari pesanan"
@@ -186,15 +239,33 @@ export function DaftarPesanan({ csrfToken, jedaCari = JEDA_CARI_BAWAAN, klien, a
               <Skeleton lines={4} />
             </div>
           ) : null}
-          {butir !== null && butir.length === 0 ? (
+          {butir !== null && butir.length === 0 && cari !== "" ? (
             <EmptyState
               title="Tidak ada pesanan dengan nomor itu"
               titleId="judul-pesanan-tidak-cocok"
               icon="search"
-              description="Periksa nomor di invoice atau email pesanan. Anda dapat mengetik sebagian nomor, misalnya 6 karakter terakhir."
+              description={`${status === null ? "" : `Pencarian hanya di status ${labelStatusPesanan(status).label}. `}Periksa nomor di invoice atau email pesanan. Anda dapat mengetik sebagian nomor, misalnya 6 karakter terakhir.`}
               action={
                 <Button variant="secondary" onClick={hapusCari}>
                   Hapus pencarian
+                </Button>
+              }
+            />
+          ) : null}
+          {butir !== null && butir.length === 0 && cari === "" && status !== null ? (
+            <EmptyState
+              title={`Tidak ada pesanan ${labelStatusPesanan(status).label}`}
+              titleId="judul-pesanan-status-kosong"
+              icon="receipt_long"
+              description="Pesanan dengan status ini akan tampil di sini. Pilih status lain untuk melihat pesanan lainnya."
+              action={
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setStatus(null);
+                  }}
+                >
+                  Lihat semua pesanan
                 </Button>
               }
             />
@@ -284,17 +355,35 @@ export function DaftarPesanan({ csrfToken, jedaCari = JEDA_CARI_BAWAAN, klien, a
               </tbody>
             </DataTable>
           ) : null}
+          {butir !== null && butir.length > 0 ? (
+            <div className="kp-wizard__kaki-tabel kp-kaki-daftar">
+              <span aria-live="polite">
+                {cari !== "" ? (
+                  <>
+                    Menampilkan <strong>{angka(butir.length)}</strong> pesanan yang cocok
+                  </>
+                ) : jumlah === null ? (
+                  <>
+                    Menampilkan <strong>{angka(butir.length)}</strong> pesanan
+                  </>
+                ) : (
+                  <>
+                    Menampilkan <strong>1–{angka(butir.length)}</strong> dari{" "}
+                    <strong>{angka(status === null ? jumlah.total : jumlah[status])}</strong> pesanan
+                  </>
+                )}
+              </span>
+              {lanjut === null ? null : (
+                <Button variant="secondary" onClick={() => void muatLagi()} disabled={memuat}>
+                  Muat lebih banyak
+                </Button>
+              )}
+            </div>
+          ) : null}
         </div>
       ) : null}
       {galatLanjut === null ? null : (
         <Alert variant="danger" title="Pesanan berikutnya tidak dapat dimuat">{galatLanjut.pesan}</Alert>
-      )}
-      {lanjut === null ? null : (
-        <p className="kp-baris-aksi">
-          <Button variant="secondary" onClick={() => void muatLagi()} disabled={memuat}>
-            Muat lebih banyak
-          </Button>
-        </p>
       )}
     </section>
   );

@@ -56,6 +56,17 @@ const MENU_KEUANGAN = [
   "/keamanan-akun",
 ];
 
+/** Menu Verifikator (ITEM_NAV) yang tidak tercakup Super Admin/Keuangan; TD-611: `/verifikasi-perusahaan` termasuk. */
+const MENU_VERIFIKATOR = [
+  "/verifikasi",
+  "/verifikasi-perusahaan",
+  "/perusahaan",
+  "/perubahan-data-perusahaan",
+  "/pemulihan-akses",
+  "/pendaftaran-rekanan",
+  "/verifikasi-nakes",
+];
+
 const konteks: BrowserContext[] = [];
 
 async function konteksBaru(browser: Browser): Promise<Page> {
@@ -115,6 +126,7 @@ async function periksa(p: Page, peran: string, jalur: string): Promise<void> {
 
 let superAdmin: Page;
 let keuangan: Page;
+let verifikator: Page;
 
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(600_000);
@@ -124,11 +136,14 @@ test.beforeAll(async ({ browser }) => {
   const b = perusahaanAktifSql("Arunika");
   const invA = invoiceLewatJatuhTempo(a.nib, a.emailHr, paket.namaLayanan, 40, 30);
   invoiceLewatJatuhTempo(b.nib, b.emailHr, paket.namaLayanan, 25, 0);
-  const [f1, f2, sa] = [
+  const [f1, f2, sa, vf] = [
     await buatAdmin("keuangan-ponsel-1", ["finance"]),
     await buatAdmin("keuangan-ponsel-2", ["finance"]),
     await buatAdmin("super-admin-ponsel", ["super_admin"]),
+    await buatAdmin("verifikator-ponsel", ["verifier"]),
   ];
+  verifikator = await konteksBaru(browser);
+  await masuk(verifikator, E2E.backoffice(), vf.akun);
   keuangan = await konteksBaru(browser);
   await masuk(keuangan, E2E.backoffice(), f1.akun);
   const penyetuju = await konteksBaru(browser);
@@ -160,4 +175,51 @@ test("PL-1: Super Admin: setiap halaman menu tidak melebar di 390 px (TD-1220)",
 test("PL-2: Keuangan: setiap halaman menu tidak melebar di 390 px (TD-1220)", async () => {
   test.setTimeout(600_000);
   for (const jalur of [...BERANDA_APLIKASI, ...MENU_KEUANGAN]) await periksa(keuangan, "keuangan", jalur);
+});
+
+test("PL-3: Verifikator: setiap halaman menu, juga formulir Buat perusahaan terbuka, tidak melebar di 390 px (TD-611)", async () => {
+  test.setTimeout(600_000);
+  for (const jalur of MENU_VERIFIKATOR) await periksa(verifikator, "verifikator", jalur);
+  // Formulir Buat perusahaan (dokumen, HR pertama) adalah bagian terpanjang halaman verifikasi perusahaan.
+  await verifikator.goto(`${E2E.backoffice()}/verifikasi-perusahaan`);
+  await verifikator.getByRole("button", { name: "Buat perusahaan" }).click();
+  await expect(verifikator.getByRole("heading", { name: /Buat perusahaan/ }).first()).toBeVisible();
+  await jeda(300);
+  if (DIR !== "") await verifikator.screenshot({ path: `${DIR}/ponsel-verifikator-verifikasi-perusahaan-form-buat.png`, fullPage: true });
+  const lebar = await verifikator.evaluate(() => ({ s: document.documentElement.scrollWidth, w: window.innerWidth }));
+  expect(lebar.s, "formulir Buat perusahaan: halaman melebar").toBeLessThanOrEqual(lebar.w);
+});
+
+test("PL-4: tombol Keluar berstatus memuat dan terkunci sesudah diklik, di 390 dan 1440 px (TD-585)", async () => {
+  test.setTimeout(120_000);
+  for (const ukuran of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+    await verifikator.setViewportSize(ukuran);
+    await verifikator.goto(`${E2E.backoffice()}/`);
+    const tombol = verifikator.getByRole("button", { name: "Keluar", exact: true });
+    await expect(tombol).toBeVisible();
+    // Tunggu hidrasi selesai: klik sebelum itu mengirim formulir secara native tanpa status memuat.
+    await verifikator.waitForLoadState("networkidle");
+    await jeda(500);
+    // Pendengar tingkat window (berjalan sesudah penangan React) membatalkan pengiriman sungguhan, supaya sesi uji tidak
+    // dicabut dan halaman tetap tampil seperti selama rantai pengalihan keluar berjalan. Yang dihitung: kiriman yang
+    // lolos dari penangan React (belum dibatalkan) = POST yang benar-benar akan dikirim peramban.
+    await verifikator.evaluate(() => {
+      const w = window as unknown as { __kirim: number };
+      w.__kirim = 0;
+      window.addEventListener("submit", (e) => {
+        if (!e.defaultPrevented) w.__kirim += 1;
+        e.preventDefault();
+      });
+    });
+    await tombol.click();
+    const memuat = verifikator.getByRole("button", { name: "Sedang keluar..." });
+    await expect(memuat).toHaveAttribute("aria-busy", "true");
+    await expect(memuat).toHaveAttribute("aria-disabled", "true");
+    await expect(memuat.locator(".rs-spinner")).toBeVisible();
+    if (DIR !== "") await verifikator.screenshot({ path: `${DIR}/keluar-memuat-${String(ukuran.width)}.png`, clip: { x: 0, y: 0, width: ukuran.width, height: 120 } });
+    await memuat.click({ force: true });
+    await memuat.press("Enter");
+    const kirim = await verifikator.evaluate(() => (window as unknown as { __kirim: number }).__kirim);
+    expect(kirim, "klik dan Enter berikutnya tidak mengirim POST kedua").toBe(1);
+  }
 });

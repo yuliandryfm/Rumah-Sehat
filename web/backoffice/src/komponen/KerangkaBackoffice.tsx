@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { inisialEmail } from "../lib/beranda/ringkas.ts";
 import type { ItemNav, KodeAplikasi } from "../lib/navigasi.ts";
+import { TombolKeluar } from "./TombolKeluar.tsx";
 import { GerbangAplikasi, NavAplikasi } from "./NavAplikasi.tsx";
 import { PenyediaAntrean, type KlienBeranda } from "./PenyediaAntrean.tsx";
 
@@ -87,12 +88,7 @@ export function KerangkaBackoffice({ profil, csrfToken, daftarMenu, klienAntrean
                 </span>
               </Link>
             )}
-            <form method="post" action="/auth/logout" className="bo-keluar-form">
-              <input type="hidden" name="csrf_token" value={csrfToken} />
-              <button type="submit" className="bo-keluar" aria-label="Keluar" title="Keluar">
-                <Icon name="logout" size={18} />
-              </button>
-            </form>
+            <TombolKeluar csrfToken={csrfToken} />
           </div>
         </header>
         <main id="isi" tabIndex={-1} className="bo-main">

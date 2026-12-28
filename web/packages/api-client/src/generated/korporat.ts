@@ -550,8 +550,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Daftar pesanan perusahaan Anda, terbaru dulu (CR-047 Paket 2; status UP-80), dapat dicari menurut nomor pesanan
-         *     (TD-910). Tanpa harga: harga terkunci ada di detail pesanan.
+         * Daftar pesanan perusahaan Anda, terbaru dulu (CR-047 Paket 2; status UP-80), dapat disaring menurut status
+         *     (TD-854) dan dicari menurut nomor pesanan (TD-910), beserta jumlah per status seluruh pesanan perusahaan untuk tab
+         *     status. Tanpa harga: harga terkunci ada di detail pesanan.
          */
         get: operations["corporate_order_list"];
         put?: never;
@@ -667,7 +668,8 @@ export interface paths {
          * Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama; peserta yang tidak
          *     lagi terdaftar di akhir, urut ID peserta. Kontak tersamar.
          *     Setiap peserta membawa status undangannya (US-1908 AC6-AC8) tanpa data akun pasien. `invitation_counts` = jumlah
-         *     peserta seluruh pesanan per status undangan, tidak dipengaruhi saringan dan halaman; `invitation_status` menyaring
+         *     peserta seluruh pesanan per status undangan, tidak dipengaruhi saringan dan halaman, hanya di halaman pertama (tanpa
+         *     `cursor`; halaman lanjutan tanpa field ini, TD-2762); `invitation_status` menyaring
          *     daftar menurut status undangan, `needs_action` = gagal kirim dan kedaluwarsa (TD-1360).
          *     Peserta yang datanya sudah dihapus atau dianonimkan dikirim tanpa nama, kontak, dan nomor induk, tanpa kirim ulang
          *     undangan (`registered: false`).
@@ -2176,11 +2178,6 @@ export interface components {
              */
             total_idr: number;
         };
-        /** @description Bentuk dokumentasi respons daftar pesanan korporat. */
-        CorporateOrderListEnvelope: {
-            data: components["schemas"]["CorporateOrderPageData"];
-            metadata: components["schemas"]["SuccessMetadata"];
-        };
         /**
          * @description Lokasi pelaksanaan.
          * @enum {string}
@@ -2243,13 +2240,22 @@ export interface components {
              */
             unit_price_idr: number;
         };
-        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
-        CorporateOrderPageData: {
+        /**
+         * @description Satu halaman pesanan perusahaan Anda (terbaru dulu, sesudah saringan) dan jumlah per status seluruh pesanan
+         *     perusahaan (TD-854).
+         */
+        CorporateOrderPageDto: {
             /** @description Apakah masih ada data setelah halaman ini. */
             has_more: boolean;
             items: components["schemas"]["CorporateOrderSummaryDto"][];
             /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
             next_cursor: string | null;
+            status_counts: components["schemas"]["CorporateOrderStatusCountsDto"];
+        };
+        /** @description Bentuk dokumentasi respons daftar pesanan korporat HR dengan jumlah per status (TD-854). */
+        CorporateOrderPageEnvelope: {
+            data: components["schemas"]["CorporateOrderPageDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Satu peserta di daftar beku pesanan; kontak tersamar. */
         CorporateOrderParticipantDto: {
@@ -2288,7 +2294,7 @@ export interface components {
         CorporateOrderParticipantPageDto: {
             /** @description Apakah masih ada data setelah halaman ini. */
             has_more: boolean;
-            invitation_counts: components["schemas"]["CorporateInvitationCountsDto"];
+            invitation_counts?: components["schemas"]["CorporateInvitationCountsDto"] | null;
             items: components["schemas"]["CorporateOrderParticipantDto"][];
             /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
             next_cursor: string | null;
@@ -2598,6 +2604,49 @@ export interface components {
             /** Format: date-time */
             changed_at: string;
             status: components["schemas"]["CorporateOrderStatusDto"];
+        };
+        /**
+         * @description Jumlah pesanan seluruh perusahaan per status UP-80 (tab status daftar pesanan HR, TD-854). Tidak dipengaruhi
+         *     saringan status, pencarian nomor, maupun halaman; jumlah semua status = `total`.
+         */
+        CorporateOrderStatusCountsDto: {
+            /**
+             * Format: int64
+             * @example 3
+             */
+            awaiting_payment: number;
+            /**
+             * Format: int64
+             * @example 1
+             */
+            cancelled: number;
+            /**
+             * Format: int64
+             * @description Ditutup manual (US-1925 AC9).
+             * @example 0
+             */
+            closed_manually: number;
+            /**
+             * Format: int64
+             * @example 14
+             */
+            completed: number;
+            /**
+             * Format: int64
+             * @example 2
+             */
+            paid_awaiting_schedule: number;
+            /**
+             * Format: int64
+             * @example 4
+             */
+            scheduled: number;
+            /**
+             * Format: int64
+             * @description Semua pesanan perusahaan.
+             * @example 24
+             */
+            total: number;
         };
         /**
          * @description Status pesanan korporat (UP-80).
@@ -5874,6 +5923,8 @@ export interface operations {
     corporate_order_list: {
         parameters: {
             query?: {
+                /** @description Saring menurut status terkini (tab status, TD-854); kosong = semua status. Dapat digabung dengan `q`. */
+                status?: components["schemas"]["CorporateOrderStatusDto"];
                 /**
                  * @description Cari nomor pesanan, penuh atau sebagian (mis. `PK-261220-7K3QXP` atau `7K3QXP`), tanpa membedakan huruf besar
                  *     dan kecil; 1-16 karakter huruf, angka, atau tanda hubung setelah spasi di tepi dibuang. Kosong = semua pesanan.
@@ -5892,13 +5943,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Daftar pesanan perusahaan Anda. */
+            /** @description Daftar pesanan perusahaan Anda dan jumlah per status. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CorporateOrderListEnvelope"];
+                    "application/json": components["schemas"]["CorporateOrderPageEnvelope"];
                 };
             };
             /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
@@ -5919,7 +5970,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Parameter tidak valid (cursor, limit, atau `q` bukan nomor pesanan). */
+            /** @description Parameter tidak valid (cursor, limit, status tidak dikenal, atau `q` bukan nomor pesanan). */
             422: {
                 headers: {
                     [name: string]: unknown;

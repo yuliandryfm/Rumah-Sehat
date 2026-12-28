@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT patient_order_id AS \"patient_order_id!\" FROM app.lab_result WHERE patient_order_id = ANY($1::uuid[])",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "patient_order_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lab_result",
+            "name": "patient_order_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "31acf15c5674eae85579b397db1f23158904f1c82e2d1052959d18f549425d86"
+}

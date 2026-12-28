@@ -14,7 +14,9 @@
 //! dikonfirmasi penyedia.
 //! Negatif: token tidak ada 401, pasien lain dan ID bukan UUID 404 `3001`; belum bayar, Check-in, dibatalkan sistem
 //! `3005`; jadwal sudah mulai `3231`; nominal salah (termasuk menyertakan biaya transaksi) `3230`; badan salah
-//! 400/415/422; PB-01 saat harga dikunci tidak ada = 503 tanpa efek; dua pembatalan bersamaan = satu refund; refund
+//! 400/415/422; PB-01 saat harga dikunci tidak ada = 503 tanpa efek; TD-1608: PB-01 dibaca dari salinan di harga
+//! terkunci (perubahan PB-01 sesudahnya tidak berpengaruh; salinan hilang atau lingkup lain = 503 tanpa membaca riwayat),
+//! dan migrasi pengisian menyalin nilai yang berlaku saat harga dikunci, sekali; dua pembatalan bersamaan = satu refund; refund
 //! ganda, refund RF-01 untuk pesanan yang tidak dibatalkan, nominal melebihi harga layanan, ubah/hapus refund, status
 //! dan catatan eksekusi di luar tabel transisi, dan kewajiban melebihi refund ditolak database; "Gagal" yang belum
 //! diproses ulang dan refund "Perlu dicek" tidak pernah dikirim ulang ke penyedia (AB-35). Pengerasan (migrasi
@@ -27,6 +29,8 @@
 //! bila antrean juga gagal (TD-1905).
 //! TD-1782: syarat pembatalan dan pembatalan pesanan akun lain = 404 `3001` identik dengan ID yang tidak ada, dicatat
 //! E-05 hasil gagal (perekam penolakan sungguhan).
+//! TD-1041: ringkasan pembayaran pesanan yang sudah dibayar menampilkan aturan pembatalan dari salinan PB-01 di harga
+//! terkunci (bukan nilai sekarang); salinan hilang atau berlingkup lain = `cancellation_policy` null dengan 200.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -64,8 +68,42 @@ const FEE_IDR: i64 = 4_000;
 /// Masa tenggang "kunci tidak dikenal penyedia" bawaan pekerja (TD-1614).
 const GRACE: std::time::Duration = RefundSettings::DEFAULT.unknown_grace;
 
+/// Satu baris salinan parameter harga terkunci: (ID parameter, kode, lingkup, nilai, satuan, created_at, created_by).
+type Snapshot = (
+    Uuid,
+    String,
+    String,
+    i64,
+    String,
+    OffsetDateTime,
+    Option<Uuid>,
+);
+
 /// Satu baris riwayat status refund: (versi, dari, ke, jenis pelaku, alasan).
 type HistoryRow = (i32, Option<String>, String, String, Option<String>);
+
+/// Salinan PB-01 harga terkunci `$3` (DD A8.8, TD-1608): baris riwayat `business_parameter` lingkup jenis pesanan yang
+/// berlaku pada `created_at` harga terkunci, sama dengan pemilih `platform::business_parameter_at`. Tanpa nilai berlaku =
+/// tanpa baris.
+const PB01_SNAPSHOT_FROM_HISTORY: &str = "INSERT INTO app.order_parameter_snapshot (id, created_by, order_price_lock_id, \
+         business_parameter_id, param_code, scope_key, value_number, unit) \
+     SELECT $1, $2, l.id, p.id, p.param_code, p.scope_key, p.value_number, p.unit \
+       FROM app.order_price_lock l JOIN app.patient_order o ON o.id = l.patient_order_id \
+       JOIN LATERAL (SELECT b.id, b.param_code, b.scope_key, b.value_number, b.unit FROM app.business_parameter b \
+                      WHERE b.param_code = 'pb_01' AND b.scope_key = o.order_kind AND b.deleted_at IS NULL \
+                        AND b.effective_from <= l.created_at ORDER BY b.effective_from DESC LIMIT 1) p ON true \
+      WHERE l.id = $3";
+
+/// Migrasi pengisian salinan PB-01 pesanan lama (TD-1608); pernyataannya diambil di antara penanda dan dijalankan test.
+const BACKFILL_MIGRATION: &str = include_str!(
+    "../../../db/migrations/app/20261228620000_ordering_registration_pb01_snapshot.sql"
+);
+
+/// Waktu berlaku baris PB-01 klinik masa lalu buatan test (sebelum nilai awal migrasi, sesudah waktu kunci 3.650 hari
+/// lalu yang dipakai skenario "tanpa nilai berlaku").
+const PAST_PB01_FROM: &str = "2020-01-01T00:00:00Z";
+/// Nilai PB-01 klinik masa lalu itu (jam); berbeda dari nilai sekarang supaya pembaca yang salah terlihat.
+const PAST_PB01_HOURS: i64 = 6;
 
 /// Semua test berjalan satu per satu (lihat dokumentasi berkas).
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -224,9 +262,11 @@ impl World {
 
     /// Pasien baru dengan satu pendaftaran klinik berjadwal `start` dan status `fate`. Pesanan yang pernah dibayar
     /// punya harga terkunci (harga rekanan 100.000 + margin 10% + biaya VA 4.000), percobaan, penerimaan, dan
-    /// tangkapan dana yang sungguhan; `lock_at` = waktu penguncian harga (bawaan sekarang).
+    /// tangkapan dana yang sungguhan; `lock_at` = waktu penguncian harga (bawaan sekarang). Harga terkunci membawa salinan
+    /// PB-01 (DD A8.8, TD-1608) dari riwayat parameter yang berlaku pada `lock_at`, sama dengan yang ditulis jalur
+    /// pembayaran dan migrasi pengisian; tanpa nilai berlaku pada waktu itu = tanpa salinan.
     async fn order(&self, start: OffsetDateTime, fate: Fate) -> Order {
-        self.order_locked_at(start, fate, None).await
+        self.order_with(start, fate, None, true).await
     }
 
     async fn order_locked_at(
@@ -234,6 +274,18 @@ impl World {
         start: OffsetDateTime,
         fate: Fate,
         lock_at: Option<OffsetDateTime>,
+    ) -> Order {
+        self.order_with(start, fate, lock_at, true).await
+    }
+
+    /// Seperti [`Self::order_locked_at`]; `snapshot = false` = harga terkunci tanpa salinan PB-01 (pesanan sebelum
+    /// TD-1608 yang belum diisi migrasi, atau salinan yang hilang).
+    async fn order_with(
+        &self,
+        start: OffsetDateTime,
+        fate: Fate,
+        lock_at: Option<OffsetDateTime>,
+        snapshot: bool,
     ) -> Order {
         // PostgreSQL menyimpan mikrodetik: jadwal dipotong supaya perbandingan dengan jawaban API tepat.
         let start = start
@@ -443,6 +495,15 @@ impl World {
             .execute(&self.owner)
             .await
             .unwrap();
+            if snapshot {
+                sqlx::query(PB01_SNAPSHOT_FROM_HISTORY)
+                    .bind(new_id())
+                    .bind(account)
+                    .bind(lock)
+                    .execute(&self.owner)
+                    .await
+                    .unwrap();
+            }
             sqlx::query(
                 "INSERT INTO app.payment_attempt (id, created_by, patient_order_id, order_price_lock_id, \
                      idempotency_key, gateway_provider, gateway_order_ref, payment_method_code, amount_idr, \
@@ -548,6 +609,15 @@ impl World {
             &format!("{BOOK}/{}/cancellation-terms", o.id),
         )
         .await
+    }
+
+    /// Ringkasan pembayaran pesanan `o` (US-801 AC1/AC3): harus 200; `data`.
+    async fn payment_options(&self, o: &Order) -> Value {
+        let r = self
+            .get(Some(&o.token), &format!("{BOOK}/{}/payment-options", o.id))
+            .await;
+        assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+        r.json()["data"].clone()
     }
 
     async fn detail(&self, o: &Order) -> Value {
@@ -737,6 +807,65 @@ impl World {
         )
         .bind(refund)
         .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Baris PB-01 klinik masa lalu ([`PAST_PB01_FROM`], [`PAST_PB01_HOURS`]); dibuat sekali (pemilik skema boleh
+    /// memundurkan waktu berlaku, `util.fn_effective_row_no_backdate('rs_migration')`). Tidak mengubah nilai sekarang.
+    async fn past_pb_01(&self) -> Uuid {
+        sqlx::query(
+            "INSERT INTO app.business_parameter (id, param_code, scope_key, value_number, unit, effective_from) \
+             VALUES ($1, 'pb_01', 'clinic_registration', $2, 'hour', $3::timestamptz) ON CONFLICT DO NOTHING",
+        )
+        .bind(new_id())
+        .bind(PAST_PB01_HOURS)
+        .bind(PAST_PB01_FROM)
+        .execute(&self.owner)
+        .await
+        .unwrap();
+        sqlx::query_scalar(
+            "SELECT id FROM app.business_parameter WHERE param_code = 'pb_01' AND scope_key = 'clinic_registration' \
+                AND deleted_at IS NULL AND effective_from = $1::timestamptz AND value_number = $2",
+        )
+        .bind(PAST_PB01_FROM)
+        .bind(PAST_PB01_HOURS)
+        .fetch_one(&self.owner)
+        .await
+        .unwrap()
+    }
+
+    /// Baris PB-01 klinik yang berlaku sekarang: (ID, nilai jam).
+    async fn current_pb_01(&self) -> (Uuid, i64) {
+        sqlx::query_as(
+            "SELECT id, value_number FROM app.business_parameter \
+              WHERE param_code = 'pb_01' AND scope_key = 'clinic_registration' AND deleted_at IS NULL \
+                AND effective_from <= now() ORDER BY effective_from DESC LIMIT 1",
+        )
+        .fetch_one(&self.owner)
+        .await
+        .unwrap()
+    }
+
+    /// Harga terkunci pesanan `order` (satu per pesanan fixture).
+    async fn lock_of(&self, order: Uuid) -> (Uuid, OffsetDateTime) {
+        sqlx::query_as(
+            "SELECT id, created_at FROM app.order_price_lock WHERE patient_order_id = $1",
+        )
+        .bind(order)
+        .fetch_one(&self.owner)
+        .await
+        .unwrap()
+    }
+
+    /// Salinan parameter harga terkunci `lock`: (ID parameter, kode, lingkup, nilai, satuan, created_at, created_by).
+    async fn snapshots(&self, lock: Uuid) -> Vec<Snapshot> {
+        sqlx::query_as(
+            "SELECT business_parameter_id, param_code, scope_key, value_number, unit, created_at, created_by \
+               FROM app.order_parameter_snapshot WHERE order_price_lock_id = $1 ORDER BY param_code, scope_key",
+        )
+        .bind(lock)
+        .fetch_all(&self.owner)
         .await
         .unwrap()
     }
@@ -1212,13 +1341,13 @@ async fn paid_cancellation_is_refused_outside_its_rules_without_any_effect() {
         (1, 0)
     );
 
-    // PB-01 yang berlaku saat harga dikunci tidak ada (harga dikunci sebelum parameter pertama): gagal-tertutup 503,
-    // bukan memakai nilai sekarang (AB-17); tanpa efek.
+    // PB-01 yang berlaku saat harga dikunci tidak ada (harga dikunci sebelum parameter pertama, sehingga tidak ada
+    // salinan PB-01 di harga terkunci): gagal-tertutup 503, bukan memakai nilai sekarang (AB-17); tanpa efek.
     let old = w
         .order_locked_at(
             now() + Duration::hours(72),
             Fate::Confirmed,
-            Some(now() - Duration::days(400)),
+            Some(now() - Duration::days(3_650)),
         )
         .await;
     let r = w.terms(&old).await;
@@ -1242,6 +1371,281 @@ async fn paid_cancellation_is_refused_outside_its_rules_without_any_effect() {
         "GET",
         "/patient/v1/clinic-lab-registrations/{order_id}/cancellation-terms",
     );
+}
+
+// trace: AB-17 dan US-812 AC2 (nilai PB-01 saat pembayaran dibuat yang berlaku, bukan nilai sesudahnya), US-805 AC1,
+// US-806 AC1 (RF-01), TD-1608 (salinan PB-01 di harga terkunci, DD A8.8): negatif = perubahan PB-01 sesudah harga
+// dikunci tidak berpengaruh, salinan hilang atau lingkupnya lain = 503 tanpa efek dan tanpa jatuh ke riwayat parameter
+#[tokio::test]
+async fn a_later_pb_01_change_never_changes_an_already_locked_registration() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let past = w.past_pb_01().await;
+    let (current, current_hours) = w.current_pb_01().await;
+    // Skenario hanya bermakna bila nilai sekarang lebih panjang dari sisa waktu 12 jam (seed PRD §3.7: 24 jam).
+    assert!(current_hours > 12, "PB-01 sekarang {current_hours} jam");
+
+    // Harga dikunci saat PB-01 klinik masih 6 jam; sesudahnya PB-01 berubah menjadi nilai sekarang.
+    let o = w
+        .order_locked_at(
+            now() + Duration::hours(12),
+            Fate::Confirmed,
+            Some(now() - Duration::days(400)),
+        )
+        .await;
+    let (lock, _) = w.lock_of(o.id).await;
+    let snap = w.snapshots(lock).await;
+    assert_eq!(snap.len(), 1, "{snap:?}");
+    assert_eq!(
+        (snap[0].0, snap[0].1.as_str(), snap[0].2.as_str(), snap[0].3),
+        (past, "pb_01", "clinic_registration", PAST_PB01_HOURS)
+    );
+    let r = w.terms(&o).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let t = r.json()["data"].clone();
+    assert_eq!(t["refund"]["eligible"], true, "{t}");
+    assert_eq!(t["refund"]["window_hours"], PAST_PB01_HOURS, "{t}");
+    assert_eq!(t["refund"]["amount_idr"], SERVICE_IDR, "{t}");
+    let r = w.cancel_paid(&o, SERVICE_IDR).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.json()["data"]["refund"]["amount_idr"], SERVICE_IDR);
+    assert_eq!(w.refund_count(o.id).await, 1);
+
+    // Pembanding: pesanan yang dikunci sekarang membawa nilai sekarang, sehingga 12 jam sebelum jadwal tanpa refund.
+    let fresh = w.order(now() + Duration::hours(12), Fate::Confirmed).await;
+    let (fresh_lock, _) = w.lock_of(fresh.id).await;
+    let fresh_snap = w.snapshots(fresh_lock).await;
+    assert_eq!(fresh_snap.len(), 1, "{fresh_snap:?}");
+    assert_eq!((fresh_snap[0].0, fresh_snap[0].3), (current, current_hours));
+    let t = w.terms(&fresh).await.json()["data"].clone();
+    assert_eq!(t["refund"]["eligible"], false, "{t}");
+    assert_eq!(t["refund"]["window_hours"], current_hours, "{t}");
+    assert_eq!(t["refund"]["amount_idr"], 0, "{t}");
+
+    // Salinan PB-01 hilang walaupun riwayat punya nilai pada waktu kunci: 503 tanpa efek (tidak membaca riwayat).
+    let missing = w
+        .order_with(now() + Duration::hours(72), Fate::Confirmed, None, false)
+        .await;
+    // Salinan PB-01 berlingkup jenis pesanan lain (lab) untuk pesanan klinik: juga 503 tanpa efek.
+    let wrong = w
+        .order_with(now() + Duration::hours(72), Fate::Confirmed, None, false)
+        .await;
+    let (wrong_lock, _) = w.lock_of(wrong.id).await;
+    sqlx::query(
+        "INSERT INTO app.order_parameter_snapshot (id, order_price_lock_id, business_parameter_id, param_code, \
+             scope_key, value_number, unit) \
+         SELECT $1, $2, b.id, b.param_code, b.scope_key, b.value_number, b.unit FROM app.business_parameter b \
+          WHERE b.param_code = 'pb_01' AND b.scope_key = 'lab_registration' AND b.deleted_at IS NULL \
+            AND b.effective_from <= now() ORDER BY b.effective_from DESC LIMIT 1",
+    )
+    .bind(new_id())
+    .bind(wrong_lock)
+    .execute(&w.owner)
+    .await
+    .unwrap();
+    for bad in [&missing, &wrong] {
+        let r = w.terms(bad).await;
+        assert_eq!((r.status, rc(&r).as_str()), (503, "9003"), "{}", r.body);
+        for accepted in [0, SERVICE_IDR] {
+            let r = w.cancel_paid(bad, accepted).await;
+            assert_eq!((r.status, rc(&r).as_str()), (503, "9003"), "{}", r.body);
+        }
+        assert_eq!(w.status(bad.id).await.0, "confirmed");
+        assert_eq!(
+            (w.holds(bad.id).await, w.refund_count(bad.id).await),
+            (1, 0)
+        );
+        let events = w.events_of(bad.id).await;
+        assert_eq!(action_count(&events, "patient_order_cancelled_paid"), 0);
+    }
+}
+
+// trace: US-801 AC3 (aturan pembatalan di ringkasan pembayaran), AB-17 dan US-812 AC2 (nilai PB-01 saat pembayaran
+// dibuat yang mengikat), TD-1041 paruh pertama (sesudah bayar dari salinan di harga terkunci, TD-1608), KEPUTUSAN-2321
+// (nilai tidak tersedia = `null` + log, bukan 500). Negatif: nilai sekarang tidak pernah bocor ke pesanan yang sudah
+// dibayar; salinan hilang, berlingkup lain, atau tidak pernah ada = `cancellation_policy` null dengan 200
+#[tokio::test]
+async fn payment_options_after_payment_show_the_locked_pb_01_never_the_current_value() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    w.past_pb_01().await;
+    let (_, current_hours) = w.current_pb_01().await;
+    assert_ne!(current_hours, PAST_PB01_HOURS);
+    let rfc = &time::format_description::well_known::Rfc3339;
+    let cutoff = |policy: &Value| {
+        OffsetDateTime::parse(policy["refund_cutoff_at"].as_str().unwrap(), rfc).unwrap()
+    };
+    let start = now() + Duration::hours(72);
+
+    // Dibayar saat PB-01 klinik masih 6 jam; PB-01 sesudahnya berubah ke nilai sekarang. Ringkasan memakai 6 jam,
+    // sama dengan syarat pembatalan sesudah bayar.
+    for fate in [Fate::Confirmed, Fate::CheckedIn] {
+        let o = w
+            .order_locked_at(start, fate, Some(now() - Duration::days(400)))
+            .await;
+        let d = w.payment_options(&o).await;
+        let policy = &d["cancellation_policy"];
+        assert_eq!(policy["refund_window_hours"], PAST_PB01_HOURS, "{d}");
+        assert_ne!(policy["refund_window_hours"], current_hours, "{d}");
+        assert_eq!(cutoff(policy), o.start - Duration::hours(PAST_PB01_HOURS));
+        assert_eq!(policy["refund_cutoff_passed"], false, "{d}");
+        assert_eq!(d["payable"], false, "{d}");
+        if fate == Fate::Confirmed {
+            let t = w.terms(&o).await.json()["data"].clone();
+            assert_eq!(
+                t["refund"]["window_hours"], policy["refund_window_hours"],
+                "{t}"
+            );
+        }
+    }
+
+    // Dibayar sekarang: salinan = nilai sekarang; batas yang sudah lewat tampil apa adanya (RF-02).
+    let near = w.order(now() + Duration::hours(1), Fate::Confirmed).await;
+    let policy = w.payment_options(&near).await["cancellation_policy"].clone();
+    assert_eq!(policy["refund_window_hours"], current_hours, "{policy}");
+    assert_eq!(cutoff(&policy), near.start - Duration::hours(current_hours));
+    assert_eq!(policy["refund_cutoff_passed"], true, "{policy}");
+
+    // Sebelum bayar tidak berubah: PB-01 yang berlaku sekarang.
+    let waiting = w.order(start, Fate::AwaitingPayment).await;
+    let policy = w.payment_options(&waiting).await["cancellation_policy"].clone();
+    assert_eq!(policy["refund_window_hours"], current_hours, "{policy}");
+    assert_eq!(
+        cutoff(&policy),
+        waiting.start - Duration::hours(current_hours)
+    );
+
+    // Salinan hilang (riwayat punya nilai pada waktu kunci), salinan berlingkup lain (lab untuk pesanan klinik), dan
+    // harga dikunci sebelum ada PB-01: 200 dengan aturan pembatalan null, tanpa jatuh ke nilai sekarang atau riwayat.
+    let missing = w.order_with(start, Fate::Confirmed, None, false).await;
+    let wrong = w.order_with(start, Fate::Confirmed, None, false).await;
+    let (wrong_lock, _) = w.lock_of(wrong.id).await;
+    sqlx::query(
+        "INSERT INTO app.order_parameter_snapshot (id, order_price_lock_id, business_parameter_id, param_code, \
+             scope_key, value_number, unit) \
+         SELECT $1, $2, b.id, b.param_code, b.scope_key, b.value_number, b.unit FROM app.business_parameter b \
+          WHERE b.param_code = 'pb_01' AND b.scope_key = 'lab_registration' AND b.deleted_at IS NULL \
+            AND b.effective_from <= now() ORDER BY b.effective_from DESC LIMIT 1",
+    )
+    .bind(new_id())
+    .bind(wrong_lock)
+    .execute(&w.owner)
+    .await
+    .unwrap();
+    let before_any = w
+        .order_locked_at(start, Fate::Confirmed, Some(now() - Duration::days(3_650)))
+        .await;
+    for bad in [&missing, &wrong, &before_any] {
+        let d = w.payment_options(bad).await;
+        assert_eq!(d["cancellation_policy"], Value::Null, "{d}");
+        assert_eq!(d["order_id"], bad.id.hyphenated().to_string(), "{d}");
+        // Hanya membaca: pesanan tetap "Terkonfirmasi" tanpa refund.
+        assert_eq!(w.status(bad.id).await.0, "confirmed");
+        assert_eq!(w.refund_count(bad.id).await, 0);
+    }
+}
+
+/// Pernyataan pengisian di antara penanda migrasi TD-1608.
+fn backfill_statement() -> &'static str {
+    let start = BACKFILL_MIGRATION
+        .find("-- pengisian-pb01-mulai")
+        .expect("penanda mulai");
+    let body = &BACKFILL_MIGRATION[start..];
+    let body = &body[body.find('\n').expect("baris penanda mulai") + 1..];
+    let end = body
+        .find("-- pengisian-pb01-selesai")
+        .expect("penanda selesai");
+    body[..end].trim().trim_end_matches(';')
+}
+
+// trace: TD-1608 (migrasi pengisian salinan PB-01 pesanan lama, DD A8.8), AB-17 (nilai saat harga dikunci), ADR-004
+// (hanya baris baru, tanpa mengubah baris lama): salinan = baris riwayat yang berlaku saat harga dikunci (bukan nilai
+// sekarang), tanpa nilai berlaku = tanpa salinan (tetap 503), salinan yang sudah ada tidak digandakan, idempoten
+#[tokio::test]
+async fn the_backfill_migration_copies_the_pb_01_value_in_force_at_lock_time_once() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let past = w.past_pb_01().await;
+    let (current, current_hours) = w.current_pb_01().await;
+    let start = now() + Duration::hours(72);
+
+    // Pesanan lama tanpa salinan: dikunci saat PB-01 6 jam, dikunci sekarang, dan dikunci sebelum ada PB-01.
+    let old = w
+        .order_with(
+            start,
+            Fate::Confirmed,
+            Some(now() - Duration::days(400)),
+            false,
+        )
+        .await;
+    let recent = w.order_with(start, Fate::Confirmed, None, false).await;
+    let before_any = w
+        .order_with(
+            start,
+            Fate::Confirmed,
+            Some(now() - Duration::days(3_650)),
+            false,
+        )
+        .await;
+    // Pesanan yang sudah membawa salinan dari jalur pembayaran.
+    let copied = w.order(start, Fate::Confirmed).await;
+    let locks = [
+        w.lock_of(old.id).await,
+        w.lock_of(recent.id).await,
+        w.lock_of(before_any.id).await,
+        w.lock_of(copied.id).await,
+    ];
+    let copied_before = w.snapshots(locks[3].0).await;
+    assert_eq!(copied_before.len(), 1);
+    for (lock, _) in &locks[..3] {
+        assert!(w.snapshots(*lock).await.is_empty());
+    }
+    let r = w.terms(&recent).await;
+    assert_eq!((r.status, rc(&r).as_str()), (503, "9003"), "{}", r.body);
+
+    let first = sqlx::query(backfill_statement())
+        .execute(&w.owner)
+        .await
+        .unwrap();
+    assert!(first.rows_affected() >= 2, "{}", first.rows_affected());
+
+    let want = [
+        (old.id, locks[0], past, PAST_PB01_HOURS),
+        (recent.id, locks[1], current, current_hours),
+    ];
+    for (order, (lock, locked_at), parameter, hours) in want {
+        let snap = w.snapshots(lock).await;
+        assert_eq!(
+            snap,
+            vec![(
+                parameter,
+                "pb_01".to_string(),
+                "clinic_registration".to_string(),
+                hours,
+                "hour".to_string(),
+                locked_at,
+                None
+            )],
+            "{order}"
+        );
+    }
+    assert!(w.snapshots(locks[2].0).await.is_empty());
+    assert_eq!(w.snapshots(locks[3].0).await, copied_before);
+
+    // Hasil pembatalan mengikuti nilai saat harga dikunci; pesanan tanpa nilai berlaku tetap gagal-tertutup.
+    let t = w.terms(&old).await.json()["data"].clone();
+    assert_eq!(t["refund"]["window_hours"], PAST_PB01_HOURS, "{t}");
+    let t = w.terms(&recent).await.json()["data"].clone();
+    assert_eq!(t["refund"]["window_hours"], current_hours, "{t}");
+    let r = w.terms(&before_any).await;
+    assert_eq!((r.status, rc(&r).as_str()), (503, "9003"), "{}", r.body);
+
+    // Idempoten: putaran kedua tidak menulis apa pun.
+    let second = sqlx::query(backfill_statement())
+        .execute(&w.owner)
+        .await
+        .unwrap();
+    assert_eq!(second.rows_affected(), 0);
 }
 
 // trace: AB-36/US-806 AC2 (satu refund per pesanan), ADR-015 butir 5-6 (pesanan dikunci), KU-05
@@ -2291,6 +2695,93 @@ async fn an_undeliverable_notification_still_records_the_confirmation_and_leaves
         vec![(stale_key, "succeeded".to_string(), 1)]
     );
     assert_eq!(w.outcome_notices(o.id).await, (vec![], vec![]));
+}
+
+// trace: TD-2020 (T1 negatif: job notifikasi refund yang habis percobaannya menjadi `failed` sekali dan memicu satu log
+// peringatan `refund_notification_job_failed` tanpa ID refund; putaran sesudahnya tidak menjalankan ulang job itu dan
+// tidak memicu peringatan lagi; tanpa notifikasi setengah terkirim), KEPUTUSAN-3081
+#[tokio::test]
+async fn an_exhausted_refund_notification_job_fails_once_and_raises_one_alert() {
+    use observability::LogLevel;
+    use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let (o, refund) = w.cancelled_with_refund().await;
+    let fault = inject_fault(
+        &w.owner,
+        "app.in_app_notification",
+        &format!(
+            "NEW.target_id = '{}'::uuid AND NEW.event_type LIKE 'refund_%'",
+            o.id
+        ),
+    )
+    .await;
+    let gateway = SimulatedRefundGateway::new(vec![SimulatedRefund::Succeed]);
+    let step = execute_refund(&w.app, &SystemClock, &gateway, refund).await;
+    // Sisa satu percobaan (5 dari 6 sudah dipakai): percobaan berikutnya yang gagal menjadikan job `failed`.
+    sqlx::query(
+        "UPDATE app.job SET attempt_count = max_attempts - 1 \
+          WHERE job_type = $1 AND payload ->> 'refund_id' = $2 AND status = 'queued'",
+    )
+    .bind(REFUND_NOTIFICATION_JOB_TYPE)
+    .bind(refund.hyphenated().to_string())
+    .execute(&w.owner)
+    .await
+    .unwrap();
+    let app = MemorySink::default();
+    let sec = MemorySink::default();
+    let layer = JsonLogLayer::new(Component::Worker, LogLevel::Info, Arc::new(SystemClock))
+        .with_sinks(
+            Arc::new(app.clone()) as Arc<dyn LogSink>,
+            Arc::new(sec.clone()) as Arc<dyn LogSink>,
+        );
+    let guard = set_default_for_test(layer);
+    let later = FixedClock::new(now() + Duration::hours(2));
+    let exhausted = retry_refund_notifications(&w.app, &later, 100).await;
+    let after_exhausted = app.text();
+    let jobs = notification_jobs(&w.owner, refund).await;
+    release_fault(&w.owner, fault).await;
+    // Gangguan sudah hilang: job `failed` tidak diambil lagi, tanpa peringatan baru dan tanpa notifikasi.
+    let much_later = FixedClock::new(now() + Duration::days(1));
+    let next = retry_refund_notifications(&w.app, &much_later, 100).await;
+    let after_next = app.text();
+    drop(guard);
+
+    assert_eq!(step.unwrap(), RefundStep::Succeeded);
+    let report = exhausted.unwrap();
+    assert!(report.failed >= 1, "{report:?}");
+    let key = format!("refund_outcome_notification:{}:2", refund.hyphenated());
+    assert_eq!(jobs, vec![(key.clone(), "failed".to_string(), 6)]);
+    let alerts: Vec<&str> = after_exhausted
+        .lines()
+        .filter(|l| l.contains("\"refund_notification_job_failed\""))
+        .collect();
+    assert_eq!(alerts.len(), 1, "{after_exhausted}");
+    assert!(alerts[0].contains("\"level\":\"error\""), "{}", alerts[0]);
+    assert!(
+        alerts[0].contains(&format!("\"failed\":{}", report.failed)),
+        "{}",
+        alerts[0]
+    );
+    assert!(
+        !alerts[0].contains(&refund.hyphenated().to_string()),
+        "{}",
+        alerts[0]
+    );
+    assert_eq!(next.unwrap().failed, 0);
+    assert_eq!(
+        after_next
+            .matches("\"refund_notification_job_failed\"")
+            .count(),
+        1,
+        "{after_next}"
+    );
+    assert_eq!(
+        notification_jobs(&w.owner, refund).await,
+        vec![(key, "failed".to_string(), 6)]
+    );
+    assert_eq!(w.outcome_notices(o.id).await, (vec![], vec![]));
+    assert!(sec.text().trim().is_empty(), "{}", sec.text());
 }
 
 // trace: TD-1782; KU-03 (syarat pembatalan dan pembatalan sesudah bayar untuk pesanan akun lain dijawab 404 3001 identik

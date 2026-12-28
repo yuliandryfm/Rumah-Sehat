@@ -234,13 +234,14 @@ describe("Tab Peserta: ringkasan dan saringan status undangan (TD-1360)", () => 
   });
 
   test("kirim ulang memperbarui ringkasan tanpa memuat ulang; Muat lebih banyak memakai saringan yang sama", async () => {
-    // Halaman pertama dan kedua saringan Perlu tindakan; saringan dicatat lewat argumen panggilan.
+    // Halaman pertama dan kedua saringan Perlu tindakan; saringan dicatat lewat argumen panggilan. Seperti server
+    // (TD-2762), ringkasan hanya ada di halaman pertama; halaman lanjutan tanpa ringkasan tidak menghapus chip.
     const halaman = vi.fn<KlienPesanan["peserta"]>((_, cursor) =>
       ok({
         items: cursor === undefined ? [ANDI] : [CITRA],
         hasMore: cursor === undefined,
         nextCursor: cursor === undefined ? "k1" : null,
-        ringkasan: RINGKASAN,
+        ...(cursor === undefined ? { ringkasan: RINGKASAN } : {}),
       }),
     );
     const kirim = vi.fn<KlienPesanan["kirimUlangUndangan"]>(() =>
@@ -255,6 +256,7 @@ describe("Tab Peserta: ringkasan dan saringan status undangan (TD-1360)", () => 
     fireEvent.click(await screen.findByRole("button", { name: "Tampilkan lebih banyak" }));
     expect(await screen.findByText("Citra Dewi")).toBeTruthy();
     expect(halaman).toHaveBeenLastCalledWith(PESANAN, "k1", "needs_action");
+    expect(within(grupChip()).getByRole("button", { name: "Perlu tindakan 3 peserta" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Kirim ulang untuk Andi Wijaya" }));
     expect(await screen.findByText("Undangan sedang dikirim")).toBeTruthy();

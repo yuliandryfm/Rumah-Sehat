@@ -192,7 +192,8 @@ async fn world() -> World {
     // Perlakuan PPN biaya layanan pembayaran (ADR-036 butir 4): baris berlaku bersama.
     sqlx::query(
         "INSERT INTO app.corporate_fee_tax_treatment (id, fee_kind, tax_treatment, effective_from) \
-         VALUES ($1, 'payment_fee', 'taxable', now())",
+         VALUES ($1, 'payment_fee', 'taxable', now()) \
+         ON CONFLICT (fee_kind, effective_from) WHERE deleted_at IS NULL DO NOTHING",
     )
     .bind(new_id())
     .execute(&app)

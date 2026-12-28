@@ -63,12 +63,14 @@ pub(super) struct HistoryRow {
     pub(super) created_at: OffsetDateTime,
 }
 
-/// Pesanan perusahaan `client_id`, terbaru dulu, sesudah kursor `(after_created_at, after_id)` bila ada; bila `number`
-/// ada, hanya pesanan yang nomornya memuat teks itu (TD-910; `strpos`, bukan `LIKE`, sehingga tidak ada karakter
-/// pola). Pesanan tanpa baris nomor tidak cocok.
+/// Pesanan perusahaan `client_id`, terbaru dulu, sesudah kursor `(after_created_at, after_id)` bila ada; bila `status`
+/// ada (kode UP-80), hanya pesanan berstatus terkini itu (TD-854); bila `number` ada, hanya pesanan yang nomornya
+/// memuat teks itu (TD-910; `strpos`, bukan `LIKE`, sehingga tidak ada karakter pola). Pesanan tanpa baris nomor tidak
+/// cocok.
 pub(super) async fn list_orders(
     pool: &PgPool,
     client_id: Uuid,
+    status: Option<&str>,
     number: Option<&str>,
     after_created_at: Option<OffsetDateTime>,
     after_id: Option<Uuid>,
@@ -97,6 +99,7 @@ pub(super) async fn list_orders(
            WHERE o.corporate_client_id = $1
              AND ($2::timestamptz IS NULL OR $3::uuid IS NULL OR (o.created_at, o.id) < ($2, $3))
              AND ($5::text IS NULL OR strpos(num.order_number, $5) > 0)
+             AND ($6::text IS NULL OR s.status = $6)
            ORDER BY o.created_at DESC, o.id DESC
            LIMIT $4"#,
         client_id,
@@ -104,6 +107,33 @@ pub(super) async fn list_orders(
         after_id,
         limit,
         number,
+        status,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Banyaknya pesanan per status terkini.
+pub(super) struct OrderStatusCountRow {
+    pub(super) status: String,
+    pub(super) n: i64,
+}
+
+/// Banyaknya pesanan perusahaan `client_id` per status terkini (tab status daftar pesanan HR, TD-854). Tidak
+/// dipengaruhi saringan status, pencarian nomor, maupun halaman.
+pub(super) async fn order_status_counts(
+    pool: &PgPool,
+    client_id: Uuid,
+) -> Result<Vec<OrderStatusCountRow>, sqlx::Error> {
+    sqlx::query_as!(
+        OrderStatusCountRow,
+        r#"SELECT s.status, count(*)::bigint AS "n!"
+           FROM app.corporate_order o
+           JOIN app.corporate_order_state s
+             ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
+           WHERE o.corporate_client_id = $1
+           GROUP BY s.status"#,
+        client_id,
     )
     .fetch_all(pool)
     .await

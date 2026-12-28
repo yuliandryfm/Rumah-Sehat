@@ -25,6 +25,10 @@
 //!   Keyring belum terpasang sementara ada keterangan = [`OrderingError::Unavailable`] (bukan disalin tanpa isi).
 //! - Detail yang tidak ditemukan (sesi atau pendaftaran) dikembalikan `None`, bukan galat, agar salinan tetap memuat
 //!   pesanannya.
+//! - Halaman (TD-2365): pesanan dibaca per [`EXPORT_ORDER_BATCH`] baris dengan keyset `(created_at, id)` menurun, dan
+//!   sesi, tenaga kesehatan, keluhan, riwayat status, serta rekanan dimuat per halaman itu, sehingga setiap query dan
+//!   larik `ANY(...)` berukuran terbatas walau riwayat pasien sangat panjang. Urutan dan isi hasil sama dengan membaca
+//!   semuanya sekaligus; hasil akhir tetap satu `Vec` karena dokumen salinan disusun utuh di memori (modul `privacy`).
 
 use super::data_export_repo as repo;
 use super::error::OrderingError;
@@ -39,6 +43,10 @@ use std::collections::HashMap;
 use time::OffsetDateTime;
 
 const CONSULTATION_KIND: &str = "consultation";
+
+/// Jumlah pesanan per halaman baca salinan (TD-2365). Angka teknis keputusan implementasi (sama dengan halaman job
+/// pesanan KEPUTUSAN-2460), bukan angka PRD.
+pub const EXPORT_ORDER_BATCH: usize = 200;
 
 /// Detail pendaftaran klinik/lab di salinan.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,9 +161,29 @@ pub async fn orders_for_data_export(
     patient_id: Uuid,
     care_recipient_id: Option<Uuid>,
 ) -> Result<Vec<ExportedOrder>, OrderingError> {
-    let rows = repo::orders_of_patient(pool, patient_id, care_recipient_id)
-        .await
-        .map_err(repo_err)?;
+    let limit = i64::try_from(EXPORT_ORDER_BATCH).map_err(|_| OrderingError::Internal("batch"))?;
+    let mut out = Vec::new();
+    let mut after = None;
+    loop {
+        let rows = repo::orders_of_patient_page(pool, patient_id, care_recipient_id, after, limit)
+            .await
+            .map_err(repo_err)?;
+        let full = rows.len() >= EXPORT_ORDER_BATCH;
+        after = rows.last().map(|r| (r.created_at, r.order_id));
+        out.extend(export_page(pool, keyring, patient_id, rows).await?);
+        if !full {
+            return Ok(out);
+        }
+    }
+}
+
+/// Satu halaman pesanan (urutan dipertahankan) beserta detail, keluhan, riwayat status, dan nama rekanannya.
+async fn export_page(
+    pool: &PgPool,
+    keyring: Option<&dyn DataKeyring>,
+    patient_id: Uuid,
+    rows: Vec<repo::ExportOrderRow>,
+) -> Result<Vec<ExportedOrder>, OrderingError> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }

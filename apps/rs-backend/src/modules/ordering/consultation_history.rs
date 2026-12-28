@@ -211,6 +211,17 @@ pub(super) async fn list(
     ))
 }
 
+/// TD-1641: penerima layanan pasien `patient_id` yang punya riwayat konsultasi (pesanan konsultasi status apa pun).
+/// Pemanggil wajib sudah memastikan `patient_id` adalah pasien akun pemanggil. Tidak menulis apa pun.
+pub async fn consultation_care_recipients(
+    pool: &sqlx::PgPool,
+    patient_id: Uuid,
+) -> Result<Vec<Uuid>, OrderingError> {
+    crepo::consultation_care_recipients(pool, patient_id)
+        .await
+        .map_err(repo_err)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

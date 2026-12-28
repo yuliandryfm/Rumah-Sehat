@@ -13,8 +13,10 @@
 //! kehadiran Hadir dengan konfirmasi identitas UP-87) dibaca dari `corporate::api` setiap permintaan. HR, akun
 //! perusahaan, dan admin Ruang Sehat tidak punya jalur baca hasil lengkap (ADR-028 butir 3).
 //!
-//! Belum di sini (task lain): tampilan hasil di Back Office dan portal rekanan, notifikasi saat hasil peserta korporat
-//! yang ditahan akhirnya dirilis, dan pemusnahan PDF oleh pekerja privasi.
+//! Hasil peserta yang ditahan saat diterima diberitahukan ke akun tertaut saat kehadiran Hadir + identitas
+//! dikonfirmasi dicatat kemudian (`release.rs`, TD-2701), tepat satu kali per hasil.
+//!
+//! Belum di sini (task lain): tampilan hasil di Back Office dan portal rekanan, dan pemusnahan PDF oleh pekerja privasi.
 
 pub mod api;
 mod domain;
@@ -23,6 +25,7 @@ mod error;
 mod http;
 mod policy;
 mod receive;
+mod release;
 mod repo;
 mod service;
 

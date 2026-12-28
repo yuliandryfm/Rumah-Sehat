@@ -92,6 +92,6 @@ describe("useFokusPanelDetail", () => {
     expect(awal).toBeGreaterThan(-1);
     const blok = css.slice(awal, css.indexOf("\n}\n", awal));
     expect(blok).toMatch(/\.bo-verif,[^{]*\{ grid-template-columns: 1fr; \}/);
-    expect(css).toMatch(/\.bo-verif-detail \{ scroll-margin-top: var\(--s3\); \}/);
+    expect(css).toMatch(/\.bo-verif-detail, \.bo-verif > \.bo-panel \{ scroll-margin-top: var\(--s3\); \}/);
   });
 });

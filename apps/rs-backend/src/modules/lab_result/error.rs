@@ -12,6 +12,8 @@ pub enum LabResultError {
     Validation(Vec<FieldError>),
     /// Hasil tidak ada atau bukan milik akun pemanggil (404 `3001`, KU-03: tidak dibedakan).
     NotFound,
+    /// Batas laju membuka nilai hasil per akun terlampaui (429 `1006`, TD-1680); ditolak sebelum database dan DEK.
+    RateLimited,
     /// Layanan hasil lab belum dipasang di proses ini, database, atau object storage tidak tersedia (503 `9003`).
     Unavailable,
     /// Galat tak terduga, termasuk pencatatan audit gagal (500 `9001`); sumbernya hanya untuk log.
@@ -23,6 +25,7 @@ impl fmt::Display for LabResultError {
         match self {
             Self::Validation(_) => f.write_str("parameter tidak valid"),
             Self::NotFound => f.write_str("hasil lab tidak ditemukan"),
+            Self::RateLimited => f.write_str("terlalu banyak permintaan"),
             Self::Unavailable => f.write_str("layanan tidak tersedia"),
             Self::Internal(what) => write!(f, "galat internal: {what}"),
         }
@@ -36,6 +39,7 @@ impl ApiError for LabResultError {
         match self {
             Self::Validation(_) => codes::INVALID,
             Self::NotFound => codes::NOT_FOUND,
+            Self::RateLimited => codes::RATE_LIMITED,
             Self::Unavailable => codes::UNAVAILABLE,
             Self::Internal(_) => codes::INTERNAL,
         }
@@ -84,6 +88,7 @@ mod tests {
         let cases = [
             (LabResultError::Validation(Vec::new()), "1001", 422),
             (LabResultError::NotFound, "3001", 404),
+            (LabResultError::RateLimited, "1006", 429),
             (LabResultError::Unavailable, "9003", 503),
             (LabResultError::Internal("x"), "9001", 500),
         ];

@@ -391,6 +391,30 @@ pub struct FamilyRequirementsView {
     pub consent: crate::modules::privacy::api::ActiveConsentText,
 }
 
+/// Satu penerima layanan untuk pilihan "Tampilkan untuk" di riwayat layanan (TD-1641).
+#[derive(Clone, PartialEq, Eq)]
+pub struct HistoryRecipientView {
+    /// `care_recipient.id`; dipakai sebagai saringan `care_recipient_id` riwayat konsultasi dan hasil lab.
+    pub care_recipient_id: Uuid,
+    /// Pemilik akun sendiri.
+    pub is_account_owner: bool,
+    /// `child` | `spouse` | `parent` | `other`; `None` untuk pemilik akun.
+    pub relationship: Option<String>,
+    /// Nama lengkap.
+    pub full_name: String,
+    /// Anggota keluarga yang sudah dihapus (hanya untuk membuka riwayat, US-310 AC3).
+    pub deleted: bool,
+}
+
+impl std::fmt::Debug for HistoryRecipientView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HistoryRecipientView")
+            .field("care_recipient_id", &self.care_recipient_id)
+            .field("deleted", &self.deleted)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Satu anggota keluarga aktif beserta status identitasnya (AB-05).
 #[derive(Clone, PartialEq, Eq)]
 pub struct FamilyMemberView {
@@ -490,6 +514,15 @@ pub async fn list_family_members(
     principal: &Principal,
 ) -> Result<Vec<FamilyMemberView>, ProfileError> {
     family::list(services, principal).await
+}
+
+/// TD-1641: penerima layanan akun pemanggil untuk saringan riwayat (pemilik akun, anggota keluarga aktif, lalu yang
+/// sudah dihapus dan punya riwayat konsultasi atau hasil lab).
+pub async fn list_history_recipients(
+    services: &IdentityServices,
+    principal: &Principal,
+) -> Result<Vec<HistoryRecipientView>, ProfileError> {
+    family::history_recipients(services, principal).await
 }
 
 /// Satu anggota keluarga milik pemanggil (`404` untuk ID orang lain, pemilik akun, atau yang tidak ada).

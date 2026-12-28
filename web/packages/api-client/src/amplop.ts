@@ -93,6 +93,7 @@ export const RC = {
   penerusanTiketNonaktif: "3702",
   gatewayTimeout: "4001",
   gatewayGagal: "4002",
+  galatSistem: "9001",
 } as const;
 
 /** Galat satu isian (`errors[]`). Bidang yang tidak berupa teks dilewati. */

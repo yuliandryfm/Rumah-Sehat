@@ -22,14 +22,19 @@ pub(super) struct ExportOrderRow {
     pub(super) time_zone: Option<String>,
 }
 
-/// Semua pesanan pendaftaran klinik/lab dan konsultasi pasien `patient_id` (hanya `patient_order.patient_id` = pasien
-/// itu), opsional hanya untuk penerima layanan `care_recipient_id`, terbaru dulu. Tanpa batas baris: salinan memuat
-/// seluruh riwayat, tidak dipotong diam-diam.
-pub(super) async fn orders_of_patient(
+/// Satu halaman pesanan pendaftaran klinik/lab dan konsultasi pasien `patient_id` (hanya `patient_order.patient_id` =
+/// pasien itu), opsional hanya untuk penerima layanan `care_recipient_id`, terbaru dulu (`created_at DESC, id DESC`).
+/// `after` = posisi penuh `(created_at, id)` baris terakhir halaman sebelumnya (keyset, TD-2365); paling banyak `limit`
+/// baris. Pemanggil membaca halaman demi halaman sampai habis: salinan memuat seluruh riwayat, tidak dipotong diam-diam.
+/// Dilayani `ix_patient_order_patient_id_created_at_id`.
+pub(super) async fn orders_of_patient_page(
     pool: &PgPool,
     patient_id: Uuid,
     care_recipient_id: Option<Uuid>,
+    after: Option<(OffsetDateTime, Uuid)>,
+    limit: i64,
 ) -> Result<Vec<ExportOrderRow>, RepoError> {
+    let (after_created_at, after_id) = after.unzip();
     sqlx::query_as!(
         ExportOrderRow,
         r#"SELECT o.id AS order_id, o.order_number, o.order_kind, o.care_recipient_id, o.partner_id, o.created_at,
@@ -43,9 +48,14 @@ pub(super) async fn orders_of_patient(
             WHERE o.patient_id = $1
               AND o.order_kind IN ('clinic_registration', 'lab_registration', 'consultation')
               AND ($2::uuid IS NULL OR o.care_recipient_id = $2)
-            ORDER BY o.created_at DESC, o.id DESC"#,
+              AND ($3::timestamptz IS NULL OR (o.created_at, o.id) < ($3, $4::uuid))
+            ORDER BY o.created_at DESC, o.id DESC
+            LIMIT $5"#,
         patient_id,
         care_recipient_id,
+        after_created_at,
+        after_id,
+        limit,
     )
     .fetch_all(pool)
     .await
@@ -68,8 +78,8 @@ pub(super) struct ExportStatusEventRow {
 }
 
 /// Riwayat status pesanan `order_ids` milik pasien `patient_id` (gabung `patient_order.patient_id`: ID pesanan pasien
-/// lain tidak pernah menghasilkan baris, KU-03), urut pesanan lalu versi. Tanpa batas baris: salinan memuat seluruh
-/// riwayat.
+/// lain tidak pernah menghasilkan baris, KU-03), urut pesanan lalu versi. Pemanggil mengirim satu halaman pesanan
+/// (paling banyak `EXPORT_ORDER_BATCH`, TD-2365); riwayat setiap pesanan dimuat utuh.
 pub(super) async fn status_events_of_orders(
     pool: &PgPool,
     patient_id: Uuid,

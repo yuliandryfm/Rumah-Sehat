@@ -3065,7 +3065,7 @@
         "tags": [
           "consultation-booking"
         ],
-        "summary": "Detail pesanan sesi konsultasi milik pemanggil. Keluhan awal tidak dikembalikan. Pesanan akun lain dijawab `3001`\nyang sama dengan \"tidak ada\" dan percobaannya dicatat E-05 hasil gagal (KU-03, TD-1642).",
+        "summary": "Detail pesanan sesi konsultasi milik pemanggil. Keluhan awal tidak dikembalikan. Pesanan akun lain dijawab `3001`\nyang sama dengan \"tidak ada\" dan percobaannya dicatat E-05 hasil gagal (KU-03, TD-1642). Membuka pesanan anggota\nkeluarga (termasuk yang sudah dihapus) dicatat E-05 sebelum detail dikirim (US-310, TD-1640). Chat baca-saja,\ncatatan final, dan resep sesi selesai belum tersedia (menunggu US-305, US-308, US-309).",
         "operationId": "consultation_booking_get",
         "parameters": [
           {
@@ -6358,6 +6358,52 @@
         ]
       }
     },
+    "/patient/v1/history-recipients": {
+      "get": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "Penerima layanan akun pemanggil untuk pilihan \"Tampilkan untuk\" di riwayat konsultasi dan hasil lab (TD-1641):\npemilik akun, anggota keluarga aktif (urut ditambahkan), lalu anggota keluarga yang sudah dihapus (`is_deleted`,\nUS-310 AC3) yang punya riwayat layanan (pesanan konsultasi atau hasil lab). Anggota yang dihapus hanya untuk\nsaringan riwayat, tidak untuk pemesanan. Daftar ringkas tanpa NIK dan data klinis.",
+        "operationId": "history_recipient_list",
+        "responses": {
+          "200": {
+            "description": "Daftar penerima layanan untuk saringan riwayat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryRecipientListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/ktp-photos/upload-slots": {
       "post": {
         "tags": [
@@ -6479,7 +6525,7 @@
         "tags": [
           "lab-result"
         ],
-        "summary": "Satu versi hasil lab milik akun pemanggil atau anggota keluarganya beserta nilai per pemeriksaan (TD-1100, US-902\nAC1), termasuk hasil pemeriksaan korporat yang sudah dirilis ke akun ini sebagai peserta (US-1915). Membuka hasil\nanggota keluarga dicatat E-05 sebelum nilai dikirim. Versi yang tidak ada, milik akun lain, atau hasil korporat yang\nbelum dirilis dijawab `404` yang sama (US-902 AC2, US-1915 AC2, KU-03); versi yang hanya PDF dijawab dengan `tests`\nkosong.",
+        "summary": "Satu versi hasil lab milik akun pemanggil atau anggota keluarganya beserta nilai per pemeriksaan (TD-1100, US-902\nAC1), termasuk hasil pemeriksaan korporat yang sudah dirilis ke akun ini sebagai peserta (US-1915). Membuka hasil\nanggota keluarga dicatat E-05 sebelum nilai dikirim. Versi yang tidak ada, milik akun lain, atau hasil korporat yang\nbelum dirilis dijawab `404` yang sama (US-902 AC2, US-1915 AC2, KU-03); versi yang hanya PDF dijawab dengan `tests`\nkosong. Dibatasi 30 per akun per menit (TD-1680): di atasnya `429` `1006` sebelum database dan DEK disentuh.",
         "operationId": "lab_result_version_get",
         "parameters": [
           {
@@ -6525,6 +6571,16 @@
           },
           "404": {
             "description": "3001: versi tidak ada, isinya sudah dimusnahkan, atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "1006: batas laju membuka nilai hasil per akun terlampaui (TD-1680).",
             "content": {
               "application/json": {
                 "schema": {
@@ -11371,6 +11427,77 @@
           }
         }
       },
+      "HistoryRecipientDto": {
+        "type": "object",
+        "description": "Satu penerima layanan untuk pilihan \"Tampilkan untuk\" di riwayat konsultasi dan hasil lab (TD-1641).",
+        "required": [
+          "care_recipient_id",
+          "full_name",
+          "is_account_owner",
+          "is_deleted"
+        ],
+        "properties": {
+          "care_recipient_id": {
+            "type": "string",
+            "description": "ID penerima layanan; kirim sebagai `care_recipient_id` di `GET /patient/v1/consultation-bookings` atau\n`GET /patient/v1/lab-results`.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "full_name": {
+            "type": "string",
+            "example": "Ani Santoso"
+          },
+          "is_account_owner": {
+            "type": "boolean",
+            "description": "`true` untuk pemilik akun sendiri."
+          },
+          "is_deleted": {
+            "type": "boolean",
+            "description": "`true` bila anggota keluarga sudah dihapus: hanya untuk membuka riwayat (US-310 AC3), tidak dapat dipesan."
+          },
+          "relationship": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RelationshipDto",
+                "description": "Hubungan dengan pemilik akun; `null` untuk pemilik akun."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "HistoryRecipientListDto": {
+        "type": "object",
+        "description": "Penerima layanan untuk saringan riwayat: pemilik akun, anggota keluarga aktif (urut ditambahkan), lalu anggota\nkeluarga yang sudah dihapus dan punya riwayat layanan.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HistoryRecipientDto"
+            }
+          }
+        }
+      },
+      "HistoryRecipientListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar penerima layanan untuk saringan riwayat.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HistoryRecipientListDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "IdentityDto": {
         "type": "object",
         "description": "Status identitas penerima layanan (AB-05, US-106 AC1, AC5).",
@@ -12084,7 +12211,7 @@
           "refund_window_hours": {
             "type": "integer",
             "format": "int64",
-            "description": "PB-01 yang berlaku sekarang untuk jenis layanan ini (jam sebelum jadwal).",
+            "description": "PB-01 untuk jenis layanan ini (jam sebelum jadwal): yang berlaku sekarang selama pesanan menunggu pembayaran,\nnilai yang dikunci saat pembayaran dibuat sesudah pesanan dibayar.",
             "example": 24
           }
         }
@@ -12581,7 +12708,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PatientCancellationPolicyDto",
-                "description": "Ringkasan aturan pembatalan (US-801 AC3). Hanya saat pesanan \"Menunggu pembayaran\"; `null` sesudahnya (nilai\nyang mengikat pesanan dikunci saat pembayaran dibuat, AB-17) atau bila PB-01 belum berlaku atau nilainya tidak sah."
+                "description": "Ringkasan aturan pembatalan (US-801 AC3). Saat pesanan \"Menunggu pembayaran\" memakai PB-01 yang berlaku\nsekarang; sesudah pesanan dibayar memakai nilai yang mengikat pesanan, yaitu yang dikunci saat pembayaran dibuat\n(AB-17), bukan nilai sekarang. `null` bila pesanan tidak pernah dibayar dan tidak lagi menunggu pembayaran, atau\nbila nilai PB-01 tidak tersedia atau tidak sah."
               },
               {
                 "type": "null"

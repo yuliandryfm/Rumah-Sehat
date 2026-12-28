@@ -20,6 +20,7 @@ import { DetailMutasi } from "./DetailMutasi.tsx";
 import { FormAlokasi } from "./FormAlokasi.tsx";
 import { FormCatatMutasi } from "./FormCatatMutasi.tsx";
 import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
+import { pasangLayar } from "../fokus-panel-uji.ts";
 import { DaftarMutasi } from "./DaftarMutasi.tsx";
 
 const router = { push: vi.fn(), refresh: vi.fn() };
@@ -468,6 +469,108 @@ describe("AntreanPersetujuan", () => {
     await waitFor(() => {
       expect(putuskanAlokasi).toHaveBeenCalledWith(ALOK, { status: "reversal_pending", version: 3 }, true, null);
     });
+  });
+});
+
+// trace: TD-2501, TD-2620 (panel periksa antrean persetujuan turun di bawah daftar di ponsel: digulir dan fokus ke judul)
+describe("panel periksa persetujuan di ponsel", () => {
+  const item = (o: Partial<ItemPersetujuan> = {}): ItemPersetujuan => ({
+    kind: "bank_statement_entry",
+    id: MUTASI,
+    status: "pending_approval",
+    version: 1,
+    bank_statement_entry_id: MUTASI,
+    bank_reference: "MLN0712-91002",
+    value_date: "2026-12-07",
+    payer_name: "PT BUMI KARYA PERSADA",
+    entry_amount_idr: 18_975_000,
+    amount_idr: 18_975_000,
+    requested_by_me: false,
+    requested_at: "2026-12-07T02:12:00Z",
+    ...o,
+  });
+  const dua = (): readonly ItemPersetujuan[] => [
+    item(),
+    item({ kind: "payment_allocation", id: ALOK, amount_idr: 1_000_000, invoice_number: "IV-261120-Q2ZP5V", company_legal_name: "CV Cahaya Mandiri Teknik" }),
+  ];
+  const butir = (nama: RegExp) => within(screen.getByRole("list", { name: "Menunggu persetujuan" })).getByRole("button", { name: nama });
+
+  test("ketuk butir di ponsel: panel Periksa digulir ke layar dan fokus ke judulnya; pilihan otomatis saat dibuka tidak menggulir", async () => {
+    const { gulir, pulihkan } = pasangLayar({ ponsel: true });
+    try {
+      render(<AntreanPersetujuan csrfToken="c" klien={klien({ persetujuan: () => ok(dua()) })} />);
+      await screen.findByRole("heading", { level: 2, name: /Periksa mutasi MLN0712-91002/ });
+      // Negatif: pilihan otomatis butir pertama tidak menggulir melewati daftar.
+      expect(gulir).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(document.body);
+
+      fireEvent.click(butir(/^Alokasi /));
+      const judul = await screen.findByRole("heading", { level: 2, name: /Periksa alokasi Rp1\.000\.000/ });
+      expect(gulir).toHaveBeenCalledTimes(1);
+      expect(gulir.mock.contexts[0]).toBe(judul.parentElement);
+      expect(gulir.mock.calls[0]).toEqual([{ block: "start", behavior: "smooth" }]);
+      expect(document.activeElement).toBe(judul);
+      expect(judul.getAttribute("tabindex")).toBe("-1");
+
+      // Butir yang sama diketuk lagi (staf sudah menggulir kembali ke daftar): panel digulir lagi.
+      fireEvent.click(butir(/^Alokasi /));
+      await waitFor(() => {
+        expect(gulir).toHaveBeenCalledTimes(2);
+      });
+    } finally {
+      pulihkan();
+    }
+  });
+
+  test("negatif: antrean gagal dimuat di ponsel: tanpa panel, tanpa gulir, fokus tidak berpindah", async () => {
+    const { gulir, pulihkan } = pasangLayar({ ponsel: true });
+    try {
+      render(<AntreanPersetujuan csrfToken="c" klien={klien({ persetujuan: () => gagal(403, RC.tidakDiizinkan) })} />);
+      expect(await screen.findByText("Antrean gagal dimuat")).toBeTruthy();
+      expect(screen.queryByRole("heading", { level: 2, name: /^Periksa / })).toBeNull();
+      expect(gulir).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(document.body);
+    } finally {
+      pulihkan();
+    }
+  });
+
+  test("negatif: setelah keputusan di ponsel, butir berikutnya yang terpilih otomatis tidak menggulir", async () => {
+    const { gulir, pulihkan } = pasangLayar({ ponsel: true });
+    let antrean = dua();
+    const putuskanMutasi = vi.fn(() => ok({ id: MUTASI, status: "effective" as const, version: 2 }));
+    try {
+      render(<AntreanPersetujuan csrfToken="c" klien={klien({ persetujuan: () => ok(antrean), putuskanMutasi })} />);
+      fireEvent.click(await screen.findByRole("button", { name: /^Mutasi MLN0712-91002/ }));
+      await waitFor(() => {
+        expect(gulir).toHaveBeenCalledTimes(1);
+      });
+      fireEvent.click(screen.getByLabelText(/Saya sudah mencocokkan rekening tujuan/));
+      antrean = antrean.slice(1);
+      fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
+      expect(await screen.findByRole("heading", { level: 2, name: /Periksa alokasi Rp1\.000\.000/ })).toBeTruthy();
+      expect(screen.getByText("Keputusan tersimpan")).toBeTruthy();
+      expect(gulir).toHaveBeenCalledTimes(1);
+    } finally {
+      pulihkan();
+    }
+  });
+
+  test("negatif: desktop tidak berubah: ketuk butir tanpa gulir dan tanpa pindah fokus", async () => {
+    const { gulir, pulihkan } = pasangLayar({ ponsel: false });
+    try {
+      render(<AntreanPersetujuan csrfToken="c" klien={klien({ persetujuan: () => ok(dua()) })} />);
+      await screen.findByRole("heading", { level: 2, name: /Periksa mutasi/ });
+      const tombol = butir(/^Alokasi /);
+      tombol.focus();
+      fireEvent.click(tombol);
+      const judul = await screen.findByRole("heading", { level: 2, name: /Periksa alokasi Rp1\.000\.000/ });
+      expect(gulir).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(tombol);
+      expect(judul.hasAttribute("tabindex")).toBe(false);
+    } finally {
+      pulihkan();
+    }
   });
 });
 

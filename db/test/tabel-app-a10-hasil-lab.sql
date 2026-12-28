@@ -6,6 +6,7 @@
 -- dan satu pemilik slot. Satu transaksi yang di-ROLLBACK. Data sintetis.
 -- Migrasi 20261227410000 (US-1915): sasaran kedua peserta pesanan korporat (FK komposit ke peserta beku pesanan,
 -- ck_lab_result_target tepat satu sasaran, UQ per peserta, penjaga rekanan pelaksana tg_lab_result_corporate_guard).
+-- Migrasi 20261228520000 (TD-2701): penanda rilis lab_result_release_notice, satu baris per hasil.
 
 -- 1. Struktur khusus.
 SELECT pg_temp.uji_nol('A10 US-901: komentar kelas T, hak persis, FK persis, CHECK/UQ persis, index persis, trigger persis',
@@ -222,6 +223,53 @@ SELECT pg_temp.uji_tolak('A10 NEG ADR-004: UPDATE versi hasil', 'rs_api',
   '42501', 'permission denied');
 SELECT pg_temp.uji_tolak('A10 NEG ADR-004: DELETE hasil', 'rs_api',
   'DELETE FROM app.lab_result WHERE id = ''00000000-0000-7000-8000-0000000a1041''',
+  '42501', 'permission denied');
+
+-- lab_result_release_notice (TD-2701, migrasi 20261228520000; T usulan di luar DD): struktur, hak, trigger, perilaku.
+SELECT pg_temp.uji_nol('A10 TD-2701: penanda rilis komentar kelas, hak persis, UQ persis, trigger penolak',
+  ARRAY(SELECT format('kelas: %s', coalesce(obj_description('app.lab_result_release_notice'::regclass, 'pg_class'), '<tidak ada>'))
+         WHERE obj_description('app.lab_result_release_notice'::regclass, 'pg_class') IS DISTINCT FROM 'class:T module:hasil_lab'
+        UNION ALL
+        SELECT format('hak tabel: %s', coalesce(a.k, '<kosong>'))
+          FROM (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                                  ',' ORDER BY 1) AS k
+                  FROM pg_class c, aclexplode(c.relacl) x
+                 WHERE c.oid = 'app.lab_result_release_notice'::regclass AND x.grantee <> c.relowner) a
+         WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT'
+        UNION ALL
+        SELECT format('hak kolom: %s', coalesce(a.k, '<kosong>'))
+          FROM (SELECT string_agg(pg_get_userbyid(x.grantee) || ':' || att.attname || ':' || x.privilege_type, ',' ORDER BY att.attname) AS k
+                  FROM pg_attribute att, aclexplode(att.attacl) x
+                 WHERE att.attrelid = 'app.lab_result_release_notice'::regclass AND att.attnum > 0 AND NOT att.attisdropped) a
+         WHERE a.k IS DISTINCT FROM 'rs_privacy_worker:created_at:SELECT,rs_privacy_worker:id:SELECT,rs_privacy_worker:lab_result_id:SELECT'
+        UNION ALL
+        SELECT format('UQ: %s', coalesce(u.x, '<kosong>'))
+          FROM (SELECT string_agg(conname || '=' || pg_get_constraintdef(oid), ';' ORDER BY conname) AS x
+                  FROM pg_constraint WHERE conrelid = 'app.lab_result_release_notice'::regclass AND contype = 'u') u
+         WHERE u.x IS DISTINCT FROM 'uq_lab_result_release_notice_lab_result_id=UNIQUE (lab_result_id)'
+        UNION ALL
+        SELECT format('trigger: %s', coalesce(t.x, '<kosong>'))
+          FROM (SELECT string_agg(tgname, ',' ORDER BY tgname) AS x
+                  FROM pg_trigger WHERE tgrelid = 'app.lab_result_release_notice'::regclass AND NOT tgisinternal) t
+         WHERE t.x IS DISTINCT FROM 'tg_lab_result_release_notice_reject_truncate,tg_lab_result_release_notice_reject_ud'));
+SELECT pg_temp.uji_boleh('A10 TD-2701: penanda rilis pertama hasil peserta', 'rs_api',
+  'INSERT INTO app.lab_result_release_notice (id, lab_result_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a10e1'')', 1);
+SELECT pg_temp.uji_boleh('A10 TD-2701: penanda kedua untuk hasil sama = tanpa efek (ON CONFLICT)', 'rs_api',
+  'INSERT INTO app.lab_result_release_notice (id, lab_result_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a10e1'') ON CONFLICT ON CONSTRAINT uq_lab_result_release_notice_lab_result_id DO NOTHING', 0);
+SELECT pg_temp.uji_tolak('A10 NEG TD-2701: penanda kedua untuk hasil sama', 'rs_api',
+  'INSERT INTO app.lab_result_release_notice (id, lab_result_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a10e1'')',
+  '23505', 'uq_lab_result_release_notice_lab_result_id');
+SELECT pg_temp.uji_tolak('A10 NEG TD-2701: penanda untuk hasil yang tidak ada', 'rs_api',
+  'INSERT INTO app.lab_result_release_notice (id, lab_result_id) VALUES (gen_random_uuid(), gen_random_uuid())',
+  '23503', 'fk_lab_result_release_notice_lab_result_id');
+SELECT pg_temp.uji_tolak('A10 NEG TD-2701: penanda dengan pelaku akun (selalu sistem)', 'rs_api',
+  'INSERT INTO app.lab_result_release_notice (id, created_by, lab_result_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a1001'', ''00000000-0000-7000-8000-0000000a1041'')',
+  '23514', 'ck_lab_result_release_notice_created_by');
+SELECT pg_temp.uji_tolak('A10 NEG ADR-004: UPDATE penanda rilis', 'rs_api',
+  'UPDATE app.lab_result_release_notice SET created_at = now() WHERE lab_result_id = ''00000000-0000-7000-8000-0000000a10e1''',
+  '42501', 'permission denied');
+SELECT pg_temp.uji_tolak('A10 NEG ADR-004: DELETE penanda rilis', 'rs_api',
+  'DELETE FROM app.lab_result_release_notice WHERE lab_result_id = ''00000000-0000-7000-8000-0000000a10e1''',
   '42501', 'permission denied');
 
 -- upload_slot: satu pemilik.

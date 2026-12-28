@@ -6,7 +6,7 @@
 //! 1. [`terms`] (`GET .../cancellation-terms`): hanya membaca. Pesanan "Terkonfirmasi" yang jadwalnya belum mulai dapat
 //!    dibatalkan; nominal refund = harga layanan tanpa biaya transaksi bila sisa waktu minimal PB-01 (RF-01), selain itu
 //!    Rp0 (RF-02). PB-01 yang dipakai adalah nilai saat harga dikunci, yaitu saat pembayaran dibuat (AB-17, US-812 AC2),
-//!    dibaca dari riwayat parameter (`business_parameter_at`), bukan nilai sekarang.
+//!    dibaca dari salinannya di harga terkunci (`order_parameter_snapshot`, DD A8.8, TD-1608), bukan nilai sekarang.
 //! 2. [`cancel_paid`] (`POST .../cancel-paid`): pasien mengirim nominal yang ia konfirmasi (`accepted_refund_idr`; 0 =
 //!    menyetujui pembatalan tanpa refund, AC3). Satu transaksi `audit::in_audited_tx`:
 //!    - proyeksi status pesanan dikunci (`FOR UPDATE`, pesanan dulu); pesanan pasien lain atau tidak ada = `3001`
@@ -20,7 +20,7 @@
 //! Sistem rekanan belum diberi tahu otomatis: kontrak Partner Integration API belum punya tipe pesan pembatalan
 //! (TD-750(c), ADR-014); rekanan yang belum terintegrasi ditangani manual tim Ruang Sehat (peringatan log).
 //! Pembatalan konsultasi sesudah bayar (TD-1604) ada di `consultation_cancel_paid.rs` dan memakai aturan, dasar refund
-//! ([`basis`] dengan [`Pb01Source::LockSnapshot`]), dan event yang sama dari berkas ini. Home visit menunggu fasenya.
+//! ([`basis`] dengan lingkup PB-01 `consultation`), dan event yang sama dari berkas ini. Home visit menunggu fasenya.
 
 use super::consultation_repo as crepo;
 use super::domain::OrderStatus;
@@ -35,7 +35,7 @@ use super::service::{
 use crate::modules::payment::api::{
     self as payment, LockedPriceFacts, PatientCancellationRefund, RefundError,
 };
-use crate::modules::platform::api::{self as platform, ParameterKey};
+use crate::modules::platform::api as platform;
 use audit::{
     AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, ObjectRef, Outcome,
     Source, SourceComponent, Subject, in_audited_tx,
@@ -118,44 +118,52 @@ pub(super) fn refund_error(e: RefundError) -> OrderingError {
     }
 }
 
-/// Sumber nilai PB-01 yang berlaku saat harga dikunci (AB-17). Keduanya gagal-tertutup tanpa angka bawaan.
-#[derive(Debug, Clone, Copy)]
-pub(super) enum Pb01Source {
-    /// Riwayat parameter `pb_01` lingkup `scope` pada waktu harga dikunci (pendaftaran klinik/lab).
-    ParameterAtLock(&'static str),
-    /// Salinan `pb_01` yang ditulis bersama harga terkunci (`order_parameter_snapshot`, DD A8.8; ADR-038 butir 4):
-    /// sesi konsultasi (KEPUTUSAN-2860).
-    LockSnapshot,
-}
-
-/// PB-01 dari snapshot harga terkunci `lock_id`. Tidak ada atau rusak = `9003` tanpa efek.
-async fn pb_01_from_snapshot(
+/// PB-01 lingkup `scope` (jenis pesanan) dari salinan yang ditulis bersama harga terkunci `lock_id`
+/// (`order_parameter_snapshot`, DD A8.8, AB-17): pendaftaran klinik/lab (TD-1608) dan sesi konsultasi (KEPUTUSAN-2860).
+/// Salinan tidak ada, lingkupnya lain, atau nilainya rusak = `None` dengan log galat (tanpa angka bawaan dan tanpa
+/// membaca nilai sekarang). Dipakai juga ringkasan pembayaran sesudah bayar (`payment_link::cancellation_terms`,
+/// TD-1041).
+pub(super) async fn locked_pb_01(
     conn: &mut PgConnection,
     lock_id: Uuid,
-) -> Result<time::Duration, OrderingError> {
+    scope: &str,
+) -> Result<Option<time::Duration>, OrderingError> {
     let rows = crepo::snapshot_of_lock(conn, lock_id)
         .await
         .map_err(repo_err)?;
-    let row = rows
+    // UQ (order_price_lock_id, param_code, scope_key) menjamin paling banyak satu baris yang cocok.
+    let Some(row) = rows
         .iter()
-        .find(|r| r.param_code == "pb_01")
-        .ok_or_else(|| {
-            tracing::error!("pb_01_missing_in_lock_snapshot");
-            OrderingError::Unavailable
-        })?;
-    platform::ParameterUnit::parse(&row.unit)
-        .and_then(|u| parameter_duration(row.value_number, u))
-        .ok_or_else(|| {
-            tracing::error!(unit = row.unit.as_str(), "pb_01_snapshot_invalid");
-            OrderingError::Unavailable
-        })
+        .find(|r| r.param_code == "pb_01" && r.scope_key == scope)
+    else {
+        tracing::error!(scope, "pb_01_missing_in_lock_snapshot");
+        return Ok(None);
+    };
+    let window = platform::ParameterUnit::parse(&row.unit)
+        .and_then(|u| parameter_duration(row.value_number, u));
+    if window.is_none() {
+        tracing::error!(unit = row.unit.as_str(), "pb_01_snapshot_invalid");
+    }
+    Ok(window)
 }
 
-/// Menghitung dasar refund pesanan `order_id` ("Terkonfirmasi") pada `now` di koneksi pemanggil.
+/// [`locked_pb_01`] untuk pembatalan sesudah bayar: tanpa nilai sah = `9003` tanpa efek (gagal-tertutup).
+async fn pb_01_from_snapshot(
+    conn: &mut PgConnection,
+    lock_id: Uuid,
+    scope: &str,
+) -> Result<time::Duration, OrderingError> {
+    locked_pb_01(conn, lock_id, scope)
+        .await?
+        .ok_or(OrderingError::Unavailable)
+}
+
+/// Menghitung dasar refund pesanan `order_id` ("Terkonfirmasi") pada `now` di koneksi pemanggil. `pb_01_scope` = jenis
+/// pesanan (lingkup PB-01 yang disalin saat harga dikunci).
 pub(super) async fn basis(
     conn: &mut PgConnection,
     order_id: Uuid,
-    pb_01: Pb01Source,
+    pb_01_scope: &str,
     scheduled_start_at: OffsetDateTime,
     now: OffsetDateTime,
 ) -> Result<Basis, OrderingError> {
@@ -177,24 +185,7 @@ pub(super) async fn basis(
     })
     .map_err(plan_error)?;
     // PB-01 yang berlaku saat harga dikunci (AB-17). Tanpa nilai atau nilai rusak: gagal-tertutup, tanpa angka bawaan.
-    let window = match pb_01 {
-        Pb01Source::ParameterAtLock(scope) => {
-            let key =
-                ParameterKey::new("pb_01", scope).ok_or(OrderingError::Internal("pb_01_key"))?;
-            let value = platform::business_parameter_at(&mut *conn, key, lock.created_at)
-                .await
-                .map_err(|_| OrderingError::Database)?
-                .ok_or_else(|| {
-                    tracing::error!("pb_01_missing_at_lock_time");
-                    OrderingError::Unavailable
-                })?;
-            parameter_duration(value.value, value.unit).ok_or_else(|| {
-                tracing::error!(unit = value.unit.as_str(), "pb_01_invalid");
-                OrderingError::Unavailable
-            })?
-        }
-        Pb01Source::LockSnapshot => pb_01_from_snapshot(conn, funds.order_price_lock_id).await?,
-    };
+    let window = pb_01_from_snapshot(conn, funds.order_price_lock_id, pb_01_scope).await?;
     let cutoff_at = scheduled_start_at
         .checked_sub(window)
         .ok_or(OrderingError::Unavailable)?;
@@ -265,7 +256,7 @@ pub(super) async fn terms(
     let b = basis(
         &mut conn,
         order_id,
-        Pb01Source::ParameterAtLock(view.kind.as_str()),
+        view.kind.as_str(),
         view.scheduled_start_at,
         now,
     )
@@ -391,7 +382,7 @@ pub(super) async fn cancel_paid(
             let b = basis(
                 &mut *conn,
                 order_id,
-                Pb01Source::ParameterAtLock(kind.as_str()),
+                kind.as_str(),
                 locked.scheduled_start_at,
                 now,
             )

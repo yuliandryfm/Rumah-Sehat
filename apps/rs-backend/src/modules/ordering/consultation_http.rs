@@ -612,7 +612,9 @@ async fn list_bookings(
 }
 
 /// Detail pesanan sesi konsultasi milik pemanggil. Keluhan awal tidak dikembalikan. Pesanan akun lain dijawab `3001`
-/// yang sama dengan "tidak ada" dan percobaannya dicatat E-05 hasil gagal (KU-03, TD-1642).
+/// yang sama dengan "tidak ada" dan percobaannya dicatat E-05 hasil gagal (KU-03, TD-1642). Membuka pesanan anggota
+/// keluarga (termasuk yang sudah dihapus) dicatat E-05 sebelum detail dikirim (US-310, TD-1640). Chat baca-saja,
+/// catatan final, dan resep sesi selesai belum tersedia (menunggu US-305, US-308, US-309).
 #[utoipa::path(
     get,
     path = "/patient/v1/consultation-bookings/{order_id}",

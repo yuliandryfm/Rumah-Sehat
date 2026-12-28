@@ -19,7 +19,9 @@
 //! - konfirmasi identitas di lokasi (`identity_confirmed`, US-1915 AC4, UP-87 `[USER] C21-P4`): pencatat menyatakan
 //!   identitas peserta sudah dicocokkan di lokasi layanan; hanya untuk status Hadir (selain itu `422` per field), bawaan
 //!   `false`. Baris berlaku Hadir + dikonfirmasi = syarat rilis hasil lab lengkap ke akun tertaut
-//!   (`participant_result.rs`). Cara pencocokan `[TIDAK DIKETAHUI]` (PT-66);
+//!   (`participant_result.rs`); hasil yang ditahan sebelumnya diberitahukan ke akun tertaut di transaksi pencatatan yang
+//!   sama, tepat satu kali per hasil (`lab_result::api::notify_released_corporate_results_in_tx`, TD-2701). Cara
+//!   pencocokan = centang eksplisit `identity_confirmed` (`[USER]` PT-66, 2026-12-28);
 //! - E-09 `corporate_attendance_recorded` per pesanan dan status, subjek = peserta yang berubah, tanpa nama.
 //!
 //! HR (US-1912): rekap per pesanan berisi jumlah hadir, tidak hadir, belum dicatat, dan daftar peserta (nama, nomor
@@ -46,6 +48,7 @@ use crate::modules::corporate::invitation::service::{
     self as invitation_service, HrInvitationView,
 };
 use crate::modules::corporate::policy;
+use crate::modules::lab_result::api as lab_result_api;
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
     ObjectPolicy, ObjectRef, Outcome, Source, SourceComponent, Subject, Value, in_audited_tx,
@@ -499,6 +502,22 @@ async fn write(
                 correlation_id,
             )
             .await?;
+            // TD-2701: baris berlaku baru Hadir + identitas dikonfirmasi dapat merilis hasil lab yang ditahan; akun
+            // tertaut diberi tahu di transaksi yang sama, tepat satu kali per hasil (penanda di modul lab_result).
+            if t.status == AttendanceStatus::Attended && t.identity_confirmed {
+                lab_result_api::notify_released_corporate_results_in_tx(
+                    &mut *conn,
+                    client_id,
+                    order_id,
+                    t.participant_id,
+                    now,
+                )
+                .await
+                .map_err(|e| match e {
+                    lab_result_api::ReleaseNoticeError::Unavailable => CorporateError::Database,
+                    lab_result_api::ReleaseNoticeError::Internal(w) => CorporateError::Internal(w),
+                })?;
+            }
             counts.recorded = counts.recorded.saturating_add(1);
             changed
                 .entry((t.status, t.identity_confirmed))

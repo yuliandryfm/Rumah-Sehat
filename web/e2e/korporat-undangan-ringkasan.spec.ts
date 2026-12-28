@@ -209,6 +209,17 @@ test("UR-2: Perlu tindakan menyaring di server; kirim ulang mengurangi Perlu tin
   const d = (JSON.parse(r.teks) as { data: { items: { full_name: string }[]; invitation_counts: Record<string, number> } }).data;
   expect(d.items.map((i) => i.full_name)).toEqual([nama[1], nama[2]]);
   expect(d.invitation_counts).toMatchObject({ total: 7, needs_action: 2, send_failed: 1, expired: 1, queued: 1, sent: 1, accepted: 1, declined: 1, not_sent: 1 });
+  // TD-2762: jumlah hanya di halaman pertama; halaman lanjutan (cursor) tanpa jumlah, butirnya tetap ada.
+  const r1 = await bff(halamanA, "GET", `/v1/corporate/orders/${idPesanan}/participants?limit=2`);
+  expect(r1.status, r1.teks).toBe(200);
+  const d1 = (JSON.parse(r1.teks) as { data: { next_cursor: string | null; invitation_counts?: Record<string, number> } }).data;
+  expect(d1.invitation_counts?.["total"]).toBe(7);
+  expect(d1.next_cursor).not.toBeNull();
+  const r2 = await bff(halamanA, "GET", `/v1/corporate/orders/${idPesanan}/participants?limit=2&cursor=${encodeURIComponent(d1.next_cursor ?? "")}`);
+  expect(r2.status, r2.teks).toBe(200);
+  const d2 = (JSON.parse(r2.teks) as { data: { items: unknown[] } & Record<string, unknown> }).data;
+  expect(d2.items).toHaveLength(2);
+  expect(d2).not.toHaveProperty("invitation_counts");
 });
 
 test("UR-3: negatif: HR perusahaan lain 404 tanpa jumlah atau nama peserta; saringan tidak sah 422", async () => {

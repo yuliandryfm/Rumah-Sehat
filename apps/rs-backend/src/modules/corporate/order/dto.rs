@@ -14,7 +14,9 @@ use super::patient_services::PatientServiceView;
 use super::schedule::ScheduleView;
 use super::schedule_change::{RescheduleReason, ScheduleChangeView};
 use super::selection::{CountStatus, Selection};
-use super::service::{HistoryView, LockedPriceView, OrderDetailView, OrderListItem};
+use super::service::{
+    HistoryView, LockedPriceView, OrderDetailView, OrderListItem, OrderListPage, OrderStatusCounts,
+};
 use crate::modules::catalog::api::{PackageKind, PartyTax, TaxTreatment};
 use crate::modules::corporate::billing::dto::CorporateOrderInvoiceDto;
 use crate::modules::corporate::error::CorporateError;
@@ -165,11 +167,13 @@ impl From<CorporateInvitationStatusFilter> for HrInvitationFilter {
     }
 }
 
-/// Parameter daftar pesanan HR (TD-910): halaman kursor ditambah pencarian nomor pesanan.
+/// Parameter daftar pesanan HR (TD-910, TD-854): halaman kursor ditambah saringan status dan pencarian nomor pesanan.
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CorporateOrderSearchParams {
+    /// Saring menurut status terkini (tab status, TD-854); kosong = semua status. Dapat digabung dengan `q`.
+    pub(super) status: Option<CorporateOrderStatusDto>,
     /// Cari nomor pesanan, penuh atau sebagian (mis. `PK-261220-7K3QXP` atau `7K3QXP`), tanpa membedakan huruf besar
     /// dan kecil; 1-16 karakter huruf, angka, atau tanda hubung setelah spasi di tepi dibuang. Kosong = semua pesanan.
     /// Pesanan tanpa nomor tidak pernah cocok.
@@ -980,12 +984,15 @@ pub(super) struct CorporateOrderParticipantPageDto {
     next_cursor: Option<String>,
     /// Apakah masih ada data setelah halaman ini.
     has_more: bool,
-    invitation_counts: CorporateInvitationCountsDto,
+    /// Jumlah peserta seluruh pesanan per status undangan. Hanya ada di halaman pertama (tanpa `cursor`); halaman
+    /// lanjutan tidak memuat field ini dan klien memakai jumlah dari halaman pertama (TD-2762).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    invitation_counts: Option<CorporateInvitationCountsDto>,
 }
 
 impl CorporateOrderParticipantPageDto {
     pub(super) fn from_page(p: OrderParticipantPage) -> Result<Self, CorporateError> {
-        let invitation_counts = CorporateInvitationCountsDto::from(&p.counts);
+        let invitation_counts = p.counts.as_ref().map(CorporateInvitationCountsDto::from);
         Ok(Self {
             items: p
                 .items
@@ -1122,6 +1129,77 @@ impl CorporateQuoteTaxLineDto {
         }
     }
 }
+
+/// Jumlah pesanan seluruh perusahaan per status UP-80 (tab status daftar pesanan HR, TD-854). Tidak dipengaruhi
+/// saringan status, pencarian nomor, maupun halaman; jumlah semua status = `total`.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateOrderStatusCountsDto {
+    /// Semua pesanan perusahaan.
+    #[schema(minimum = 0, example = 24)]
+    total: i64,
+    #[schema(minimum = 0, example = 3)]
+    awaiting_payment: i64,
+    #[schema(minimum = 0, example = 2)]
+    paid_awaiting_schedule: i64,
+    #[schema(minimum = 0, example = 4)]
+    scheduled: i64,
+    #[schema(minimum = 0, example = 14)]
+    completed: i64,
+    #[schema(minimum = 0, example = 1)]
+    cancelled: i64,
+    /// Ditutup manual (US-1925 AC9).
+    #[schema(minimum = 0, example = 0)]
+    closed_manually: i64,
+}
+
+impl From<OrderStatusCounts> for CorporateOrderStatusCountsDto {
+    fn from(c: OrderStatusCounts) -> Self {
+        Self {
+            total: c.total(),
+            awaiting_payment: c.awaiting_payment,
+            paid_awaiting_schedule: c.paid_awaiting_schedule,
+            scheduled: c.scheduled,
+            completed: c.completed,
+            cancelled: c.cancelled,
+            closed_manually: c.closed_manually,
+        }
+    }
+}
+
+/// Satu halaman pesanan perusahaan Anda (terbaru dulu, sesudah saringan) dan jumlah per status seluruh pesanan
+/// perusahaan (TD-854).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateOrderPageDto {
+    items: Vec<CorporateOrderSummaryDto>,
+    /// Cursor halaman berikutnya; `null` bila tidak ada.
+    #[schema(required)]
+    next_cursor: Option<String>,
+    /// Apakah masih ada data setelah halaman ini.
+    has_more: bool,
+    status_counts: CorporateOrderStatusCountsDto,
+}
+
+impl CorporateOrderPageDto {
+    pub(super) fn from_page(p: OrderListPage) -> Result<Self, CorporateError> {
+        Ok(Self {
+            items: p
+                .items
+                .into_iter()
+                .map(CorporateOrderSummaryDto::from_view)
+                .collect::<Result<_, _>>()?,
+            next_cursor: p.meta.next_cursor,
+            has_more: p.meta.has_more,
+            status_counts: p.counts.into(),
+        })
+    }
+}
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar pesanan korporat HR dengan jumlah per status (TD-854).
+    CorporateOrderPageEnvelope {
+        data: CorporateOrderPageDto
+    }
+);
 
 envelope_schema!(
     /// Bentuk dokumentasi respons detail pesanan korporat.

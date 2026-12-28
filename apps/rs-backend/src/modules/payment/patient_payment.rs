@@ -5,7 +5,8 @@
 //!   yang ditawari pembayaran, lihat `ordering::api::payable_registration`), metode bertarif segmen pasien berlaku
 //!   beserta biaya transaksi dan total yang dihitung server (AB-12: QRIS Rp0 bagi pasien), batas bayar PB-07, dan
 //!   percobaan terakhir (percobaan `pending` yang lewat masa berlaku tampil `expired`), serta ringkasan aturan
-//!   pembatalan PB-01 untuk pesanan yang menunggu pembayaran (US-801 AC3, `ordering::api::cancellation_terms`).
+//!   pembatalan PB-01 (US-801 AC3, `ordering::api::cancellation_terms`): nilai berlaku sekarang selama menunggu
+//!   pembayaran, nilai terkunci di harga yang dibayar sesudahnya (AB-17, TD-1041).
 //!   Pesanan "Menunggu pembayaran" milik akun yang gerbang persetujuannya menolak (lihat [`start`]) tidak ditawari
 //!   metode (`payable = false`).
 //! - [`start`]: membuat percobaan dengan kunci idempotensi dari aplikasi (UUID, juga `Request-Id` DOKU). Urutan:

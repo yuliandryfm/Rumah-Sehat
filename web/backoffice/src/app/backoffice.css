@@ -118,6 +118,7 @@ main:focus { outline: none; }
 .bo-keluar-form { margin: 0; flex: none; }
 .bo-keluar { width: 36px; height: 36px; padding: 0; border-radius: var(--bo-r); display: grid; place-items: center; color: var(--c-on-primary); background: transparent; border: 1px solid var(--bo-putih-18); cursor: pointer; }
 .bo-keluar:hover { background: var(--bo-putih-10); }
+.bo-keluar[aria-disabled="true"] { cursor: progress; background: var(--bo-putih-10); } /* TD-585: status memuat */
 
 /* ---------- Kepala halaman (judul di pita) ---------- */
 .bo-main { position: relative; display: block; min-width: 0; }
@@ -378,8 +379,9 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
 .bo-verif-detail h2, .bo-verif-detail h3 { margin: 0; }
 /* TD-2501 (useFokusPanelDetail): panel detail yang digulir ke layar menyisakan jarak di atasnya; judul yang menerima fokus
    terprogram (tabindex -1, bukan kontrol) tidak diberi cincin fokus, sama dengan `main:focus`. */
-.bo-verif-detail { scroll-margin-top: var(--s3); }
-.bo-verif-detail [tabindex="-1"]:focus, .bo-verif-detail[tabindex="-1"]:focus { outline: none; }
+.bo-verif-detail, .bo-verif > .bo-panel { scroll-margin-top: var(--s3); }
+.bo-verif-detail [tabindex="-1"]:focus, .bo-verif-detail[tabindex="-1"]:focus,
+.bo-verif > .bo-panel [tabindex="-1"]:focus, .bo-verif > .bo-panel[tabindex="-1"]:focus { outline: none; }
 .bo-subjudul { font: 700 12px/16px var(--f-sans); text-transform: uppercase; letter-spacing: 0.08em; color: var(--c-text-secondary); margin: 0; }
 /* US-207 AC5: seksi Verifikasi WhatsApp di kartu Akun pasien, dipisah garis dari data akun. */
 .bo-verifikasi-wa { display: flex; flex-direction: column; gap: var(--s2); padding-top: var(--s4); border-top: 1px solid var(--c-border-divider); }

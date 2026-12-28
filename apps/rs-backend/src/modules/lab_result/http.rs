@@ -13,6 +13,7 @@ use super::service::{self as svc, Ctx};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
 use crate::openapi::ErrorEnvelope;
+use crate::rate_limit::Verdict;
 use authz::{PolicyRouter, Principal};
 use axum::Extension;
 use axum::extract::rejection::QueryRejection;
@@ -22,6 +23,7 @@ use axum::http::header::CACHE_CONTROL;
 use axum::response::{IntoResponse, Response};
 use envelope::{FieldError, Success};
 use foundation::{CorrelationId, Uuid};
+use observability::security;
 use utoipa_axum::routes;
 
 pub(super) fn router() -> PolicyRouter<AppState> {
@@ -184,7 +186,7 @@ async fn corporate_lab_results(
 /// AC1), termasuk hasil pemeriksaan korporat yang sudah dirilis ke akun ini sebagai peserta (US-1915). Membuka hasil
 /// anggota keluarga dicatat E-05 sebelum nilai dikirim. Versi yang tidak ada, milik akun lain, atau hasil korporat yang
 /// belum dirilis dijawab `404` yang sama (US-902 AC2, US-1915 AC2, KU-03); versi yang hanya PDF dijawab dengan `tests`
-/// kosong.
+/// kosong. Dibatasi 30 per akun per menit (TD-1680): di atasnya `429` `1006` sebelum database dan DEK disentuh.
 #[utoipa::path(
     get,
     path = "/patient/v1/lab-result-versions/{version_id}",
@@ -197,6 +199,7 @@ async fn corporate_lab_results(
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Bukan akun pasien.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "3001: versi tidak ada, isinya sudah dimusnahkan, atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "1006: batas laju membuka nilai hasil per akun terlampaui (TD-1680).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (tanpa nilai).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
@@ -207,6 +210,16 @@ async fn lab_result_version(
     principal: Principal,
     Path(raw): Path<String>,
 ) -> Response {
+    // TD-1680: batas laju per akun dulu, sebelum database dan DEK (penolakan pertama per jendela ke security log).
+    if let Verdict::Limited { first } = state
+        .lab_result_values_limit()
+        .check(principal.account_id())
+    {
+        if first {
+            security::rate_limited(Some(principal.account_id()), svc::ROUTE_DETAIL);
+        }
+        return fail(&state, cid, LabResultError::RateLimited);
+    }
     // ID yang bukan UUID = tidak ada (404, sama dengan milik orang lain, KU-03).
     let id = tri!(
         &state,

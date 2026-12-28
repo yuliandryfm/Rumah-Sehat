@@ -35,11 +35,22 @@ export type RingkasanUndangan = S["CorporateInvitationCountsDto"];
 export type SaringanUndangan = StatusUndangan | "needs_action";
 
 /**
- * Satu halaman peserta pesanan. `ringkasan` = jumlah per status undangan seluruh pesanan dari server; tidak ada bila
- * server tidak mengirimnya (bentuk respons lama), sehingga layar tidak menampilkan ringkasan.
+ * Satu halaman peserta pesanan. `ringkasan` = jumlah per status undangan seluruh pesanan dari server; hanya ada di
+ * halaman pertama (tanpa cursor, TD-2762). Tidak ada di halaman lanjutan (layar mempertahankan ringkasan halaman
+ * pertama) atau bila server tidak mengirimnya di halaman pertama (layar tidak menampilkan ringkasan).
  */
 export interface HalamanPesertaPesanan extends HalamanApi<PesertaPesanan> {
   readonly ringkasan?: RingkasanUndangan;
+}
+/** Jumlah pesanan seluruh perusahaan per status (TD-854), tidak dipengaruhi saringan status, pencarian, dan halaman. */
+export type JumlahStatusPesanan = S["CorporateOrderStatusCountsDto"];
+
+/**
+ * Satu halaman daftar pesanan. `jumlah` = jumlah per status seluruh pesanan perusahaan dari server; tidak ada bila server
+ * tidak mengirimnya atau isinya tidak sah, sehingga layar tidak menampilkan tab status.
+ */
+export interface HalamanPesanan extends HalamanApi<RingkasanPesanan> {
+  readonly jumlah?: JumlahStatusPesanan;
 }
 export type RekapKehadiran = S["CorporateAttendanceRecapDto"];
 export type PesertaKehadiran = S["CorporateAttendanceItemDto"];
@@ -150,10 +161,11 @@ export const UKURAN_HALAMAN_PESERTA = 50;
 
 export interface KlienPesanan {
   /**
-   * Pesanan perusahaan sesi, terbaru dulu; `cursor` = `nextCursor` halaman sebelumnya; `q` = nomor pesanan penuh atau
-   * sebagian (TD-910).
+   * Pesanan perusahaan sesi, terbaru dulu; `cursor` = `nextCursor` halaman sebelumnya dengan saringan yang sama; `q` =
+   * nomor pesanan penuh atau sebagian (TD-910); `status` = hanya pesanan berstatus itu (tab status, TD-854). Membawa
+   * jumlah per status seluruh pesanan perusahaan bila server mengirimnya.
    */
-  daftar(cursor?: string, q?: string): Promise<Hasil<HalamanApi<RingkasanPesanan>>>;
+  daftar(cursor?: string, q?: string, status?: StatusPesanan): Promise<Hasil<HalamanPesanan>>;
   /** Detail satu pesanan. Pesanan perusahaan lain dijawab server sama dengan yang tidak ada (404, US-1904 AC3). */
   detail(id: string): Promise<Hasil<DetailPesanan>>;
   /** Ringkasan harga dari server (US-1906 AC1); tidak menyimpan apa pun. */
@@ -167,8 +179,8 @@ export interface KlienPesanan {
   pratinjau(isian: IsianPratinjau): Promise<HasilPesanan<PratinjauPeserta>>;
   /**
    * Peserta beku satu pesanan (snapshot saat konfirmasi), urut nama; `cursor` = `nextCursor` halaman sebelumnya dengan
-   * `saringan` yang sama; `saringan` = hanya peserta berstatus undangan itu (TD-1360). Selalu membawa ringkasan jumlah per
-   * status undangan seluruh pesanan.
+   * `saringan` yang sama; `saringan` = hanya peserta berstatus undangan itu (TD-1360). Halaman pertama (tanpa `cursor`)
+   * membawa ringkasan jumlah per status undangan seluruh pesanan; halaman lanjutan tidak (TD-2762).
    */
   peserta(id: string, cursor?: string, saringan?: SaringanUndangan): Promise<Hasil<HalamanPesertaPesanan>>;
   /**
@@ -231,6 +243,32 @@ export function bacaRingkasanUndangan(badan: unknown): RingkasanUndangan | null 
     hasil[k] = v;
   }
   return hasil as RingkasanUndangan;
+}
+
+const KUNCI_JUMLAH_STATUS = [
+  "total",
+  "awaiting_payment",
+  "paid_awaiting_schedule",
+  "scheduled",
+  "completed",
+  "cancelled",
+  "closed_manually",
+] as const satisfies readonly (keyof JumlahStatusPesanan)[];
+
+/** `data.status_counts` bila lengkap dan setiap nilainya bilangan bulat ≥ 0; selain itu `null` (tab status disembunyikan). */
+export function bacaJumlahStatus(badan: unknown): JumlahStatusPesanan | null {
+  const data = bacaData(badan);
+  if (typeof data !== "object" || data === null) return null;
+  const mentah: unknown = (data as Record<string, unknown>)["status_counts"];
+  if (typeof mentah !== "object" || mentah === null) return null;
+  const isi = mentah as Record<string, unknown>;
+  const hasil: Partial<Record<(typeof KUNCI_JUMLAH_STATUS)[number], number>> = {};
+  for (const k of KUNCI_JUMLAH_STATUS) {
+    const v = isi[k];
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) return null;
+    hasil[k] = v;
+  }
+  return hasil as JumlahStatusPesanan;
 }
 
 /** Klien dari browser lewat BFF; token CSRF sesi di `X-CSRF-Token` (token OIDC tidak ada di browser). */
@@ -379,12 +417,23 @@ export function buatKlienPesanan(csrfToken: string, opsi: OpsiKlien = {}): Klien
           return ringkasan === null ? halaman : { ...halaman, ringkasan };
         },
       ),
-    daftar: (cursor, q) =>
+    daftar: (cursor, q, status) =>
       kerjakan(
         c.GET("/v1/corporate/orders", {
-          params: { query: { limit: UKURAN_HALAMAN, ...(cursor === undefined ? {} : { cursor }), ...(q === undefined ? {} : { q }) } },
+          params: {
+            query: {
+              limit: UKURAN_HALAMAN,
+              ...(cursor === undefined ? {} : { cursor }),
+              ...(q === undefined ? {} : { q }),
+              ...(status === undefined ? {} : { status }),
+            },
+          },
         }),
-        (r) => bacaHalaman<RingkasanPesanan>(r.data),
+        (r): HalamanPesanan => {
+          const halaman = bacaHalaman<RingkasanPesanan>(r.data);
+          const jumlah = bacaJumlahStatus(r.data);
+          return jumlah === null ? halaman : { ...halaman, jumlah };
+        },
       ),
     detail: (id) =>
       kerjakan(

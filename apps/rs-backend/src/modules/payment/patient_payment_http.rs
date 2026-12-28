@@ -187,7 +187,8 @@ impl PatientPaymentAttemptDto {
 /// menampilkan bahwa harga hanya mencakup layanan yang tercantum dan tindakan tambahan dibayar di luar aplikasi (AB-16).
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct PatientCancellationPolicyDto {
-    /// PB-01 yang berlaku sekarang untuk jenis layanan ini (jam sebelum jadwal).
+    /// PB-01 untuk jenis layanan ini (jam sebelum jadwal): yang berlaku sekarang selama pesanan menunggu pembayaran,
+    /// nilai yang dikunci saat pembayaran dibuat sesudah pesanan dibayar.
     #[schema(example = 24)]
     refund_window_hours: i64,
     /// Batas pembatalan berbayar-kembali (mulai jadwal dikurangi PB-01).
@@ -229,8 +230,10 @@ pub(super) struct PatientPaymentOptionsDto {
     payment_due_at: Option<String>,
     /// Percobaan terakhir, bila ada.
     attempt: Option<PatientPaymentAttemptDto>,
-    /// Ringkasan aturan pembatalan (US-801 AC3). Hanya saat pesanan "Menunggu pembayaran"; `null` sesudahnya (nilai
-    /// yang mengikat pesanan dikunci saat pembayaran dibuat, AB-17) atau bila PB-01 belum berlaku atau nilainya tidak sah.
+    /// Ringkasan aturan pembatalan (US-801 AC3). Saat pesanan "Menunggu pembayaran" memakai PB-01 yang berlaku
+    /// sekarang; sesudah pesanan dibayar memakai nilai yang mengikat pesanan, yaitu yang dikunci saat pembayaran dibuat
+    /// (AB-17), bukan nilai sekarang. `null` bila pesanan tidak pernah dibayar dan tidak lagi menunggu pembayaran, atau
+    /// bila nilai PB-01 tidak tersedia atau tidak sah.
     #[schema(required)]
     cancellation_policy: Option<PatientCancellationPolicyDto>,
 }

@@ -8,6 +8,7 @@ import { bolehBatalkan, type DetailPemulihan } from "../../lib/pemulihan/model.t
 import { AksiLayananPelanggan } from "./AksiLayananPelanggan.tsx";
 import { AksiVerifikator } from "./AksiVerifikator.tsx";
 import { KonfirmasiAksi } from "./KonfirmasiAksi.tsx";
+import { PesanGalat } from "./PesanGalat.tsx";
 
 export interface AksiPemulihanProps {
   readonly detail: DetailPemulihan;
@@ -79,7 +80,7 @@ export function AksiPemulihan({ detail: d, subPeran, api, jam, onSelesai, onMuat
       ) : null}
       {galat === null ? null : (
         <Alert variant="danger" title="Tindakan gagal">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
           {galat.kode === RC.konflikStatus ? (
             <div className="bo-aksi">
               <Button variant="secondary" onClick={onMuatUlang}>

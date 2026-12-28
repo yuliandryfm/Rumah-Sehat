@@ -6,6 +6,7 @@ pub use super::attendance::{
     PartnerStatusResult, apply_partner_status_in_tx, normalize_check_in_code,
     run_registration_attendance, sweep_registration_attendance,
 };
+pub use super::consultation_history::consultation_care_recipients;
 pub use super::consultation_limits::{ConsultationBooking, ConsultationBookingLimits};
 pub use super::consultation_payment::{
     ConsultationServiceability, LockedConsultation, assess_consultation_receipt_in_tx,
@@ -17,8 +18,8 @@ pub use super::consultation_retention::{
     sweep_consultation_unpaid_anchors, warn_if_cursor_stalled,
 };
 pub use super::data_export::{
-    ExportedConsultation, ExportedOrder, ExportedRegistration, ExportedStatusEvent,
-    orders_for_data_export,
+    EXPORT_ORDER_BATCH, ExportedConsultation, ExportedOrder, ExportedRegistration,
+    ExportedStatusEvent, orders_for_data_export,
 };
 pub use super::error::OrderingError;
 pub use super::finance_report::{

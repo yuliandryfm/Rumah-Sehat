@@ -575,7 +575,9 @@ export interface paths {
         };
         /**
          * Detail pesanan sesi konsultasi milik pemanggil. Keluhan awal tidak dikembalikan. Pesanan akun lain dijawab `3001`
-         *     yang sama dengan "tidak ada" dan percobaannya dicatat E-05 hasil gagal (KU-03, TD-1642).
+         *     yang sama dengan "tidak ada" dan percobaannya dicatat E-05 hasil gagal (KU-03, TD-1642). Membuka pesanan anggota
+         *     keluarga (termasuk yang sudah dihapus) dicatat E-05 sebelum detail dikirim (US-310, TD-1640). Chat baca-saja,
+         *     catatan final, dan resep sesi selesai belum tersedia (menunggu US-305, US-308, US-309).
          */
         get: operations["consultation_booking_get"];
         put?: never;
@@ -1222,6 +1224,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/history-recipients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Penerima layanan akun pemanggil untuk pilihan "Tampilkan untuk" di riwayat konsultasi dan hasil lab (TD-1641):
+         *     pemilik akun, anggota keluarga aktif (urut ditambahkan), lalu anggota keluarga yang sudah dihapus (`is_deleted`,
+         *     US-310 AC3) yang punya riwayat layanan (pesanan konsultasi atau hasil lab). Anggota yang dihapus hanya untuk
+         *     saringan riwayat, tidak untuk pemesanan. Daftar ringkas tanpa NIK dan data klinis.
+         */
+        get: operations["history_recipient_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/ktp-photos/upload-slots": {
         parameters: {
             query?: never;
@@ -1254,7 +1278,7 @@ export interface paths {
          *     AC1), termasuk hasil pemeriksaan korporat yang sudah dirilis ke akun ini sebagai peserta (US-1915). Membuka hasil
          *     anggota keluarga dicatat E-05 sebelum nilai dikirim. Versi yang tidak ada, milik akun lain, atau hasil korporat yang
          *     belum dirilis dijawab `404` yang sama (US-902 AC2, US-1915 AC2, KU-03); versi yang hanya PDF dijawab dengan `tests`
-         *     kosong.
+         *     kosong. Dibatasi 30 per akun per menit (TD-1680): di atasnya `429` `1006` sebelum database dan DEK disentuh.
          */
         get: operations["lab_result_version_get"];
         put?: never;
@@ -3072,6 +3096,34 @@ export interface components {
             data: components["schemas"]["HealthWorkerSlotPageData"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /** @description Satu penerima layanan untuk pilihan "Tampilkan untuk" di riwayat konsultasi dan hasil lab (TD-1641). */
+        HistoryRecipientDto: {
+            /**
+             * @description ID penerima layanan; kirim sebagai `care_recipient_id` di `GET /patient/v1/consultation-bookings` atau
+             *     `GET /patient/v1/lab-results`.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            care_recipient_id: string;
+            /** @example Ani Santoso */
+            full_name: string;
+            /** @description `true` untuk pemilik akun sendiri. */
+            is_account_owner: boolean;
+            /** @description `true` bila anggota keluarga sudah dihapus: hanya untuk membuka riwayat (US-310 AC3), tidak dapat dipesan. */
+            is_deleted: boolean;
+            relationship?: components["schemas"]["RelationshipDto"] | null;
+        };
+        /**
+         * @description Penerima layanan untuk saringan riwayat: pemilik akun, anggota keluarga aktif (urut ditambahkan), lalu anggota
+         *     keluarga yang sudah dihapus dan punya riwayat layanan.
+         */
+        HistoryRecipientListDto: {
+            items: components["schemas"]["HistoryRecipientDto"][];
+        };
+        /** @description Bentuk dokumentasi respons daftar penerima layanan untuk saringan riwayat. */
+        HistoryRecipientListEnvelope: {
+            data: components["schemas"]["HistoryRecipientListDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Status identitas penerima layanan (AB-05, US-106 AC1, AC5). */
         IdentityDto: {
             /** @description Pengajuan yang menunggu dapat dibatalkan (US-106 AC5). */
@@ -3447,7 +3499,8 @@ export interface components {
             refund_cutoff_passed: boolean;
             /**
              * Format: int64
-             * @description PB-01 yang berlaku sekarang untuk jenis layanan ini (jam sebelum jadwal).
+             * @description PB-01 untuk jenis layanan ini (jam sebelum jadwal): yang berlaku sekarang selama pesanan menunggu pembayaran,
+             *     nilai yang dikunci saat pembayaran dibuat sesudah pesanan dibayar.
              * @example 24
              */
             refund_window_hours: number;
@@ -9629,6 +9682,44 @@ export interface operations {
             };
         };
     };
+    history_recipient_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar penerima layanan untuk saringan riwayat. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryRecipientListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     identity_ktp_upload_slot_create: {
         parameters: {
             query?: never;
@@ -9766,6 +9857,15 @@ export interface operations {
             };
             /** @description 3001: versi tidak ada, isinya sudah dimusnahkan, atau bukan milik akun ini (KU-03). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1006: batas laju membuka nilai hasil per akun terlampaui (TD-1680). */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -225,7 +225,7 @@ pub(super) async fn list_for_company(
         .await
         .map_err(db_error)?
         .ok_or(CorporateError::NotFound)?;
-    service::list_for_client(pool, client_id, None, cursor, limit).await
+    service::list_for_client(pool, client_id, None, None, cursor, limit).await
 }
 
 /// Detail pesanan `order_id` dari perusahaan mana pun. Tidak ada = `NotFound`.

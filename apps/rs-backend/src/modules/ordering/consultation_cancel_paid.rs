@@ -28,8 +28,8 @@
 //! `cancel_paid.rs`).
 
 use super::cancel_paid::{
-    Basis, PaidTerms, PatientCancelsPaid, Pb01Source, basis, cancelled_event,
-    patient_may_cancel_paid, refund_error, transition_error,
+    Basis, PaidTerms, PatientCancelsPaid, basis, cancelled_event, patient_may_cancel_paid,
+    refund_error, transition_error,
 };
 use super::consultation_domain::{CONSULTATION_KIND, ConsultationStatus};
 use super::consultation_repo as crepo;
@@ -72,14 +72,7 @@ async fn consultation_basis(
     scheduled_start_at: OffsetDateTime,
     now: OffsetDateTime,
 ) -> Result<Basis, OrderingError> {
-    basis(
-        conn,
-        order_id,
-        Pb01Source::LockSnapshot,
-        scheduled_start_at,
-        now,
-    )
-    .await
+    basis(conn, order_id, CONSULTATION_KIND, scheduled_start_at, now).await
 }
 
 /// Syarat pembatalan pesanan konsultasi `order_id` milik pemanggil (hanya membaca). Pesanan pasien lain, jenis lain,

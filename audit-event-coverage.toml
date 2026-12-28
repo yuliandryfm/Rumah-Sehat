@@ -768,11 +768,13 @@ tests = [
 # US-304 / ADR-038 butir 7: E-09 pemesanan sesi konsultasi "Menunggu pembayaran" (subjek = penerima layanan, tenant =
 # klinik penaung). Hanya status dan jenis pesanan; tanpa keluhan, tarif, ID slot, atau ID penahanan. Kiriman ulang
 # idempoten dan penolakan tidak memancarkan event. Kedaluwarsa/konfirmasi pesanan konsultasi lewat payment_link.rs.
+# TD-1640 (US-310, AB-71): E-05 hasil berhasil saat pemilik akun membuka detail pesanan konsultasi anggota keluarga.
 [[emitter]]
 file = "apps/rs-backend/src/modules/ordering/consultation_service.rs"
-codes = ["E09"]
+codes = ["E05", "E09"]
 tests = [
   "apps/rs-backend/tests/ordering_consultation_booking.rs::patient_books_pays_and_the_session_is_confirmed_once",
+  "apps/rs-backend/tests/ordering_consultation_booking.rs::opening_a_family_members_consultation_records_e05_but_never_for_own_or_foreign",
 ]
 
 # ADR-038 butir 3.5: E-09 pasien membatalkan pesanan konsultasi sebelum membayar (pola cancel.rs, KEPUTUSAN-2240).

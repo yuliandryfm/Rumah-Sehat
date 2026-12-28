@@ -163,6 +163,12 @@ impl DataKeyring for FlakyKeyring {
 }
 
 async fn world() -> World {
+    world_on(files::app_pool().await).await
+}
+
+/// Seperti [`world`], dengan pool proses `api` milik pemanggil (mis. ditandai `application_name` untuk titik tahan
+/// test balapan, TD-1660).
+async fn world_on(app: PgPool) -> World {
     let sw = SeaweedFs::start().await;
     let storage = sw
         .file_storage(UploadMethod::Post, std::time::Duration::from_secs(600))
@@ -170,7 +176,6 @@ async fn world() -> World {
         .with_pdf_inspector(Arc::new(StubInspector));
     sw.create_other_buckets(&storage).await;
     let storage = Arc::new(storage);
-    let app = files::app_pool().await;
     let relay = corporate_documents_support::pool_from("RS_TEST_DB_RELAY_URL", 2).await;
     let keys = TestKeys::generate();
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -1212,6 +1217,70 @@ async fn results_of_a_deleted_family_member_stay_readable_by_the_account_owner()
     assert_eq!(w.events(result_id, "lab_result_downloaded").await.len(), 1);
 }
 
+// trace: TD-1641 (US-310 AC3, US-109 AC3; KEPUTUSAN-2722, KEPUTUSAN-2801): anggota keluarga yang sudah dihapus dan
+// hanya punya hasil lab (tanpa riwayat konsultasi) tetap menjadi pilihan "Tampilkan untuk" dengan `is_deleted: true`;
+// anggota terhapus tanpa riwayat tidak ikut; akun lain tidak melihatnya (KU-03)
+#[tokio::test]
+async fn deleted_family_member_with_a_lab_result_stays_in_history_recipients() {
+    let w = world().await;
+    let lab = w.partner("lab").await;
+    let a = w.patient().await;
+    let b = w.patient().await;
+    let gone = w.family(&a).await;
+    let idle = w.family(&a).await;
+    let o = w
+        .order(&lab, &a, gone, "lab_registration", Fate::CheckedIn)
+        .await;
+    let slot = w.uploaded(&lab, &pdf("riwayat-penerima")).await;
+    let r = w
+        .send(&lab, &key(), &result_body(&o, "HSL-HR1", &slot, None))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    for id in [gone, idle] {
+        sqlx::query(
+            "UPDATE app.care_recipient SET deleted_at = now(), delete_reason = 'uji' WHERE id = $1",
+        )
+        .bind(id)
+        .execute(&w.app)
+        .await
+        .unwrap();
+    }
+
+    let bearer = format!("Authorization: Bearer {}", w.patient_token(&a));
+    let r = common::request(w.addr, "GET", "/patient/v1/history-recipients", &[&bearer]).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let items = r.json()["data"]["items"].as_array().unwrap().clone();
+    let summary: Vec<(String, bool, bool)> = items
+        .iter()
+        .map(|i| {
+            (
+                i["care_recipient_id"].as_str().unwrap().to_string(),
+                i["is_account_owner"].as_bool().unwrap(),
+                i["is_deleted"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (a.owner_recipient.to_string(), true, false),
+            (gone.to_string(), false, true),
+        ],
+        "{}",
+        r.body
+    );
+    let deleted = &items[1];
+    assert_eq!(deleted["full_name"], "Anak Hasil Sintetis");
+    assert_eq!(deleted["relationship"], "child");
+    assert!(!r.body.contains(&idle.to_string()), "{}", r.body);
+
+    // Akun lain tidak pernah melihat anggota keluarga akun ini.
+    let other = format!("Authorization: Bearer {}", w.patient_token(&b));
+    let r = common::request(w.addr, "GET", "/patient/v1/history-recipients", &[&other]).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert!(!r.body.contains(&gone.to_string()), "{}", r.body);
+}
+
 // trace: TD-1108 (US-901; ADR-014 butir 4 "kirim ulang dengan kunci yang sama"; ADR-018 butir 2): gagal sementara
 // (layanan kunci tidak tersedia) sesudah slot divalidasi tidak menghabiskan slot; kiriman ulang dengan kunci dan slot
 // yang sama berhasil dan isi PDF tetap utuh. Layanan kunci tidak dipanggil untuk slot yang tidak dapat dipakai.
@@ -1374,7 +1443,8 @@ async fn a_slot_in_use_by_another_request_is_retryable_not_unknown() {
     // versi; TD-2022: termasuk yang kalah saat validasi slot ketika pemenang commit di antara pemeriksaan slot dan kunci):
     // satu versi saja; masing-masing 200 (sama) atau 503 yang lalu berhasil dikirim ulang, tidak pernah 422. Beberapa
     // putaran supaya urutan yang kalah ikut teruji (jendela TD-2022 sempit: dua kueri berurutan). Urutan kalah di klaim
-    // slot diuji deterministik di `the_losing_slot_claim_gets_503_then_the_stored_answer` (TD-2363).
+    // slot diuji deterministik di `the_losing_slot_claim_gets_503_then_the_stored_answer` (TD-2363); urutan kalah sesudah
+    // pemeriksaan kunci awal (TD-1483) di `the_message_losing_after_the_key_check_gets_the_stored_answer` (TD-1660).
     for round in 0..12 {
         let slot = w.uploaded(&lab, &pdf(&format!("bersamaan-{round}"))).await;
         let k = key();
@@ -2043,12 +2113,83 @@ async fn structured_value_rejections_and_foreign_access() {
     );
 }
 
-// trace: TD-1483 (US-901; ADR-014 butir 4): kiriman identik bersamaan berisi nilai saja (tanpa slot yang menahan
-// pesan kedua) — yang kalah mendapat jawaban tersimpan (atau 503 lalu berhasil dikirim ulang), tidak pernah 422
-// "alasan koreksi wajib"; hanya satu versi tersimpan.
+/// Pool `rs_api` proses `api` satu test, ditandai `application_name` unik supaya backend miliknya dapat dikenali di
+/// `pg_stat_activity` walau DB uji dipakai bersama test lain secara paralel (pola `corporate_access_recovery_staff`).
+async fn tagged_app_pool(tag: &str) -> PgPool {
+    let url = observability::EnvSource::from_process()
+        .required_secret("RS_TEST_DB_APP_URL")
+        .unwrap_or_else(|_| {
+            panic!("RS_TEST_DB_APP_URL tidak diset: jalankan lewat scripts/db-ephemeral.sh")
+        });
+    let options: sqlx::postgres::PgConnectOptions = url.expose().parse().unwrap();
+    sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .connect_with(options.application_name(tag))
+        .await
+        .unwrap()
+}
+
+/// Menunggu sampai backend ber-`application_name` `app` menunggu kunci relasi `relation` yang (langsung atau di
+/// antrean kunci) ditahan backend `holder`; jumlahnya wajib tepat satu.
+async fn wait_tagged_blocked(locks: &PgPool, app: &str, relation: &str, holder: i32) {
+    for _ in 0..LOCK_WAIT_POLLS {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity a \
+               JOIN pg_locks l ON l.pid = a.pid AND l.locktype = 'relation' AND NOT l.granted \
+              WHERE a.application_name = $1 AND l.relation = $2::regclass \
+                AND $3 = ANY(pg_blocking_pids(a.pid))",
+        )
+        .bind(app)
+        .bind(relation)
+        .bind(holder)
+        .fetch_one(locks)
+        .await
+        .unwrap();
+        if n >= 1 {
+            assert_eq!(n, 1, "lebih dari satu permintaan menunggu {relation}");
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("permintaan test tidak pernah menunggu kunci {relation}");
+}
+
+/// Menunggu sampai backend `pid` sedang menunggu kunci relasi `relation` (pernyataan `LOCK TABLE` test masuk antrean).
+/// Dibaca dari `pg_locks`, bukan `pg_stat_activity`: kolom tunggu `pg_stat_activity` kosong bagi role pemanggil yang
+/// berbeda dari role sesi (koneksi pemilik memakai `SET role`).
+async fn wait_lock_requested(locks: &PgPool, pid: i32, relation: &str) {
+    for _ in 0..LOCK_WAIT_POLLS {
+        let waiting: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = $1 AND locktype = 'relation' \
+                              AND relation = $2::regclass AND NOT granted)",
+        )
+        .bind(pid)
+        .bind(relation)
+        .fetch_one(locks)
+        .await
+        .unwrap();
+        if waiting {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("LOCK TABLE test tidak pernah menunggu");
+}
+
+// trace: TD-1660 (menggantikan test stres acak TD-1483; pola titik tahan kunci DB KEPUTUSAN-3383/3444/3460), TD-1483,
+// KEPUTUSAN-2741; US-901; ADR-014 butir 4: jendela balapan TD-1483 dibuat deterministik tanpa kait di kode produksi.
+// Pesan nilai saja (tanpa slot). Titik tahan: transaksi test B memegang `LOCK TABLE app.inbound_idempotency_key IN
+// EXCLUSIVE MODE` sehingga W (sesudah mencatat hasil, belum commit) tertahan di `INSERT` kunci idempotensi; lalu
+// transaksi test C meminta `ACCESS EXCLUSIVE` atas `app.lab_result` (antre di belakang W). L dikirim: pemeriksaan kunci
+// awal tidak melihat kunci (W belum commit), lalu L tertahan di pemeriksaan versi (`existing_result`) di belakang C.
+// B dilepas: W commit (200), C mendapat kuncinya dan langsung dilepas; L melihat hasil W sebagai "sudah ada" (koreksi
+// tanpa alasan) dan, berkat pemeriksaan ulang kunci (`plan_rejected`), menerima jawaban tersimpan W (200 isi sama),
+// bukan `422` `correction_reason`. Tepat satu versi dan satu E-06. Negatif: pesan berbeda (kunci lain) untuk hasil yang
+// sama tanpa alasan koreksi tetap `422` `correction_reason` (pemeriksaan ulang tidak menutupi penolakan asli).
 #[tokio::test]
-async fn identical_concurrent_value_messages_get_the_stored_answer() {
-    let w = world().await;
+async fn the_message_losing_after_the_key_check_gets_the_stored_answer() {
+    let tag = format!("lab_td1660_{}", random_hex(6));
+    let w = world_on(tagged_app_pool(&tag).await).await;
     let lab = w.partner("lab").await;
     let p = w.patient().await;
     let own = w
@@ -2060,27 +2201,75 @@ async fn identical_concurrent_value_messages_get_the_stored_answer() {
             Fate::CheckedIn,
         )
         .await;
-    for round in 0..5 {
-        let external = format!("HSL-R{round}");
-        let k = key();
-        let body = values_body(&own, &external, values_v1());
-        let (a, b) = tokio::join!(w.send(&lab, &k, &body), w.send(&lab, &k, &body));
-        let mut data = Vec::new();
-        for r in [&a, &b] {
-            match r.status {
-                200 => data.push(r.json()["data"].clone()),
-                503 => {
-                    let again = w.send(&lab, &k, &body).await;
-                    assert_eq!(again.status, 200, "{}", again.body);
-                    data.push(again.json()["data"].clone());
-                }
-                _ => panic!("kiriman bersamaan: {} {}", r.status, r.body),
+    let k = key();
+    let body = values_body(&own, "HSL-T1660", values_v1());
+    // Role pemilik: `ACCESS EXCLUSIVE` atas tabel transaksi butuh hak di luar role runtime (hanya SELECT, INSERT).
+    let locks = corporate_documents_support::pool_from("RS_TEST_DB_OWNER_URL", 3).await;
+
+    let mut key_tx = locks.begin().await.unwrap();
+    let key_holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *key_tx)
+        .await
+        .unwrap();
+    sqlx::query("LOCK TABLE app.inbound_idempotency_key IN EXCLUSIVE MODE")
+        .execute(&mut *key_tx)
+        .await
+        .unwrap();
+    let mut result_tx = locks.begin().await.unwrap();
+    let result_holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *result_tx)
+        .await
+        .unwrap();
+
+    let (winner, loser) = tokio::join!(w.send(&lab, &k, &body), async {
+        // W sudah mencatat hasil (belum commit) dan tertahan di INSERT kunci idempotensi.
+        wait_tagged_blocked(&locks, &tag, "app.inbound_idempotency_key", key_holder).await;
+        let ((), loser) = tokio::join!(
+            async {
+                sqlx::query("LOCK TABLE app.lab_result IN ACCESS EXCLUSIVE MODE")
+                    .execute(&mut *result_tx)
+                    .await
+                    .unwrap();
+                // C mendapat kunci = transaksi W sudah selesai; L dilepas.
+                result_tx.rollback().await.unwrap();
+            },
+            async {
+                wait_lock_requested(&locks, result_holder, "app.lab_result").await;
+                let (loser, ()) = tokio::join!(w.send(&lab, &k, &body), async {
+                    // L lolos pemeriksaan kunci awal dan tertahan di pemeriksaan versi, di belakang C.
+                    wait_tagged_blocked(&locks, &tag, "app.lab_result", result_holder).await;
+                    key_tx.rollback().await.unwrap();
+                });
+                loser
             }
-        }
-        assert_eq!(data[0], data[1]);
-        assert_eq!(data[0]["version"], 1);
-    }
-    let versions: Vec<(Uuid, i32)> = w.results_of(own.id).await;
-    assert_eq!(versions.len(), 5);
-    assert!(versions.iter().all(|(_, v)| *v == 1), "{versions:?}");
+        );
+        loser
+    });
+
+    assert_eq!(
+        (winner.status, rc(&winner).as_str()),
+        (200, "0000"),
+        "{}",
+        winner.body
+    );
+    assert_eq!(
+        (loser.status, rc(&loser).as_str()),
+        (200, "0000"),
+        "{}",
+        loser.body
+    );
+    assert_eq!(loser.json()["data"], winner.json()["data"]);
+    assert_eq!(winner.json()["data"]["version"], 1);
+    let results = w.results_of(own.id).await;
+    assert_eq!(results, vec![(results[0].0, 1)], "{results:?}");
+    assert_eq!(w.events(results[0].0, "lab_result_received").await.len(), 1);
+
+    // Negatif: pesan lain (kunci berbeda) untuk hasil yang sama tanpa alasan koreksi = penolakan asli.
+    let r = w.send(&lab, &key(), &body).await;
+    assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
+    assert_eq!(
+        r.json()["metadata"]["errors"][0]["field"],
+        "correction_reason"
+    );
+    assert_eq!(w.results_of(own.id).await.len(), 1);
 }

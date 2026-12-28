@@ -26,15 +26,18 @@
 //! [`ResultTarget::CorporateParticipant`] = `participant_ref` (ID baris snapshot yang dikirim di `order_scheduled`) pada
 //! pesanan yang rekanan pelaksananya pengirim (`corporate::api::partner_result_target`; tidak dikenal = jawaban sama,
 //! ADR-014 butir 3). Diterima hanya bila pesanan Terjadwal/Selesai DAN peserta tertaut ke tepat satu akun pasien
-//! (selain itu [`ReceiveError::NotAccepting`]; peserta belum tertaut `[TIDAK DIKETAHUI]` PT-71, bawaan aman = ditolak
-//! tanpa efek). Wadah, versi, koreksi, dan enkripsi sama persis dengan pendaftaran lab; PDF milik akun tertaut
+//! (selain itu [`ReceiveError::NotAccepting`]; peserta belum tertaut ditolak tanpa efek, `[USER]`
+//! PT-71). Wadah, versi, koreksi, dan enkripsi sama persis dengan pendaftaran lab; PDF milik akun tertaut
 //! (`stored_file.owner_account_id`). Di transaksi, proyeksi status pesanan dikunci `FOR SHARE` (pencatat kehadiran
 //! menguncinya `FOR UPDATE`). Notifikasi "hasil lab tersedia/dikoreksi" hanya bila hasil sudah DIRILIS saat diterima
-//! (kehadiran berlaku Hadir dengan konfirmasi identitas, AC4, UP-87); hasil yang ditahan tidak memberi tahu siapa pun
-//! (pemberitahuan saat rilis menyusul, TD). E-06 bersubjek penerima layanan akun tertaut dan peserta korporat.
+//! (kehadiran berlaku Hadir dengan konfirmasi identitas, AC4, UP-87), beserta penanda rilis `lab_result_release_notice`;
+//! hasil yang ditahan tidak memberi tahu siapa pun saat diterima, pemberitahuannya menyusul saat kehadiran Hadir +
+//! identitas dikonfirmasi dicatat (`release.rs`, TD-2701), tepat satu kali per hasil. E-06 bersubjek penerima layanan
+//! akun tertaut dan peserta korporat.
 
 use super::domain::{LAB_RESULT_POLICY, LabTest, PAYLOAD_SCHEMA_VERSION};
 use super::error::ReceiveError;
+use super::release;
 use super::repo::{self, NewResult, NewResultTarget, NewVersion, RepoError};
 use crate::modules::corporate::api::{
     self as corporate, LinkedParticipantAccount, ParticipantResultError, PartnerResultTarget,
@@ -689,6 +692,13 @@ pub async fn record_partner_result_in_tx(
     // Pemilik pesanan tanpa akun (dihapus/dianonimkan) = tanpa notifikasi; hasil tetap tersimpan. Hasil peserta korporat
     // yang belum dirilis (AC4) = tanpa notifikasi.
     if let Some(account_id) = owner_account_id.filter(|_| owner.notify) {
+        // Hasil peserta korporat yang dirilis saat diterima: penanda rilis dicatat supaya rilis ulang sesudah koreksi
+        // kehadiran tidak memberi tahu lagi (TD-2701). Pemberitahuan penerimaan sendiri tidak berubah.
+        if owner.corporate_participant_id.is_some() {
+            release::mark_released(&mut *conn, prepared.lab_result_id, now)
+                .await
+                .map_err(repo_error)?;
+        }
         let event = if prepared.version == 1 {
             NotificationEvent::LabResultAvailable
         } else {

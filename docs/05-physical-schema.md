@@ -1259,6 +1259,7 @@ Dasar: `text` unik, format ditetapkan Tahap 5 `[KEPUTUSAN-57]` `[DOK: DD §0.2]`
 | `data_subject_request.request_number` | `DS-YYMMDD-XXXXXX` | `DS-270301-B7R1KC` | sama |
 | `b2b_invoice.invoice_number` | `IV-YYMMDD-XXXXXX` | `IV-270301-01Z0ZJ` | sama; tanggal = tanggal terbit WIB (CR-047 Paket 5a, `[KEPUTUSAN-1320]`) |
 | `b2b_payment_attempt.gateway_order_ref` (rancangan CR-057, §16) | `KP-YYMMDD-XXXXXX` | `KP-270301-5M8RTQ` | sama; dikirim sebagai `order.invoice_number` DOKU (16 karakter, di bawah batas 30 bila kanal kartu aktif `[SRC-1124]`); awalan `KP-` dipakai job notifikasi untuk memilah pembayaran korporat (ADR-036 butir 6, 7) |
+| `corporate_order_number.order_number` (TD-573, §22.1) | `PK-YYMMDD-XXXXXX` | `PK-261220-7K3QXP` | sama; tanggal = tanggal WIB `created_at` (CHECK `ck_co_number_date`) `[KEPUTUSAN-1883]`; awalan berbeda dari `KP-` dan `IV-` |
 | `appointment.check_in_code` | `XXXXXXXX` (8 karakter, tanpa tanggal; ditampilkan `XXXX-XXXX`) | `7K3Q-XP2M` | 32⁸ ≈ 1,1 × 10¹² |
 
 Ketentuan:
@@ -1640,3 +1641,90 @@ Rincian kolom ada di DD A20 (`corporate_order_attendance`, `corporate_order_sche
 - **Penjaga hari layanan memakai jadwal berlaku**: `app.fn_co_attendance_guard` diganti `CREATE OR REPLACE FUNCTION` (tanpa DROP TRIGGER, KEPUTUSAN-158; pemilik, SECURITY INVOKER, `search_path`, REVOKE PUBLIC tetap). Jadwal berlaku = revisi terakhir `corporate_order_schedule_change` untuk pesanan dan perusahaan yang sama (dibaca lewat `uq_co_schedule_change_corporate_order_id_revision`, mundur satu baris), atau `corporate_order_schedule` bila belum pernah diubah; aturan yang sama dengan komentar migrasi `20261217800000` dan pembacaan aplikasi (KEPUTUSAN-1791). Sebelumnya penjaga membaca jadwal awal, sehingga jadwal yang dimajukan ditolak sampai tanggal awal dan jadwal yang dimundurkan tidak ditahan lapis database. Galat tetap `ck_co_attendance_service_day` (409 3291). Gerbang aplikasi `order_gate`/`lock_order_gate` (`corporate/order/attendance.rs`) memakai `LEFT JOIN LATERAL` revisi terakhir yang sama. Test: `db/test/tabel-app-a20-kehadiran.sql` (O4 dimajukan, O5 dimundurkan) dan `tests/corporate_attendance.rs::attendance_follows_the_latest_schedule_revision_in_both_directions`.
 - **Index FK yang tidak ditambah**: `corporate_order_schedule.created_by` dan `corporate_order_attendance.recorded_by` adalah FK aktor ke `account`; `corporate_order_attendance.partner_id` FK ke `partner` (kelas M, hapus lunak). §4.1 butir 4: index FK hanya sesuai daftar DD/§9.3, FK aktor tidak diindeks karena akun tidak pernah dihapus keras; `account` dan `partner` juga tidak punya hak DELETE untuk role mana pun, jadi pemeriksaan FK sisi induk tidak pernah berjalan, dan tidak ada query aplikasi yang menyaring kolom ini. Ketiganya juga bukan kolom depan index komposit mana pun. Catatan: `ix_co_number_created_by`, `ix_co_schedule_change_created_by`, dan `ix_integration_outbox_partner_id` merujuk "§4.9" sebagai dasar, padahal §4.9 adalah templat kelas L; ketidaksesuaian ini diserahkan ke orkestrator (tanpa perubahan di migrasi ini).
 - **TD-1441, saringan status undangan HR pada pesanan 100.000 peserta: tanpa index baru**. EXPLAIN (ANALYZE, BUFFERS) data sintetis (pesanan target 100.000 snapshot dan 103.000 undangan; total 600.000 snapshot dan 609.000 undangan): saringan "Perlu tindakan" 338–430 ms, ringkasan jumlah 300–407 ms, halaman tanpa saringan 86–146 ms (mesin pengembangan dengan beban agent lain). Biaya utamanya bersifat O(peserta pesanan): status HR bergantung pada waktu acuan `now` (`expired`), sehingga semua undangan terbaru pesanan harus diurutkan/diunikkan dan digabung ke semua snapshot sebelum disaring; index tidak dapat menjadikannya sublinear. Kandidat yang diukur: index penutup `corporate_invitation (corporate_order_id, corporate_participant_id, created_at DESC, id DESC) INCLUDE (corporate_client_id, expires_at)` (61 MB, index-only scan tanpa heap) dan `corporate_invitation_state (corporate_order_id, corporate_invitation_id) INCLUDE (corporate_client_id, status)` (49 MB, hanya terpakai bila join state ditambah `s.corporate_order_id = $1`): gabungan keduanya 241–261 ms, penghematan 15–30% (masih dalam rentang derau ukur) dengan biaya ±110 MB per 600.000 undangan dan beban tulis di setiap undangan/transisi. Index yang ada (`ix_corp_inv_order_participant_created_at`, `pk_corporate_invitation_state`, `uq_co_participant_order_id_participant_id`) sudah membatasi kerja ke satu pesanan saat pesanan target menjadi bagian kecil tabel. Ditinjau ulang lewat uji beban NFR-CAP-04 (§9.3); perbaikan struktural (ringkasan hanya di halaman pertama, atau satu query untuk halaman + jumlah) diusulkan sebagai TD. Bukti lengkap disimpan orkestrator dari scratchpad lane k27.
+
+## 22. Nomor, jadwal, dan kehadiran pesanan korporat (TD-1021)
+
+Bagian ini menyalin bentuk fisik dari berkas migrasi apa adanya (`db/migrations/app/`); bila berbeda, berkas migrasi yang benar. Keempat tabel berkelas T, modul `korporat` (submodul `corporate/order`), `id uuid` UUIDv7 dari aplikasi (ADR-002), `created_at timestamptz NOT NULL DEFAULT now()`, hak `rs_app` hanya `SELECT, INSERT` (`REVOKE ALL ... FROM PUBLIC`), dan trigger penolak `tg_<tabel>_reject_ud` (BEFORE UPDATE OR DELETE) serta `tg_<tabel>_reject_truncate` memakai `util.fn_reject_modification()` (ADR-004, KEPUTUSAN-95). Isolasi tenant lewat FK komposit `(corporate_order_id, corporate_client_id)` ke `uq_corporate_order_id_corporate_client_id` atau ke snapshot peserta (ADR-028 butir 1). Tidak ada kolom data pribadi atau data kesehatan.
+
+### 22.1 `corporate_order_number` (alias `co_number`, migrasi `20261220500000_corporate_order_number.sql`, TD-573, `[KEPUTUSAN-1883]`)
+
+| Kolom | Tipe | Null | Catatan |
+| --- | --- | --- | --- |
+| `id` | `uuid` | NOT NULL | `pk_corporate_order_number` |
+| `created_at` | `timestamptz` | NOT NULL | `DEFAULT now()` |
+| `created_by` | `uuid` | NULL | `fk_co_number_created_by` → `account (id)`; NULL = sistem (pengisian pesanan lama di migrasi) |
+| `corporate_order_id` | `uuid` | NOT NULL | `uq_co_number_corporate_order_id` (satu nomor per pesanan; juga index join daftar/detail) |
+| `corporate_client_id` | `uuid` | NOT NULL | `fk_co_number_order_client (corporate_order_id, corporate_client_id)` → `corporate_order (id, corporate_client_id)` |
+| `order_number` | `text` | NOT NULL | `uq_co_number_order_number`; `ck_co_number_order_number` `~ '^PK-[0-9]{6}-[0-9A-HJKMNP-TV-Z]{6}$'` |
+
+- `ck_co_number_date`: `substr(order_number, 4, 6) = to_char(created_at AT TIME ZONE 'Asia/Jakarta', 'YYMMDD')` (§8).
+- Index: `ix_co_number_created_by (created_by)` (pengecualian §4.1 butir 4, TD-2761, §23).
+- Nomor ditulis di transaksi konfirmasi pesanan; bentrok `uq_co_number_order_number` diulang dengan nomor acak baru di savepoint (pola KEPUTUSAN-1320). Tidak ada constraint "setiap pesanan wajib bernomor": pembacaan memakai `LEFT JOIN`, pesanan tanpa nomor tampil "-".
+- Langkah 2 migrasi memberi nomor pesanan yang sudah ada (`created_at` = `created_at` pesanan, `created_by` NULL; acak dari byte 0-5 `gen_random_uuid()`, `& 31`, paling banyak 8 percobaan per pesanan).
+- Pencarian HR dan Back Office memakai `strpos(order_number, $q) > 0` dengan parameter ter-bind (KEPUTUSAN-2100, KEPUTUSAN-2620); tanpa index khusus (data per perusahaan kecil; ditinjau bila uji beban menunjukkan perlu).
+
+### 22.2 `corporate_order_schedule` (alias `co_schedule`, migrasi `20261216900000_corporate_order_schedule.sql`, US-1911)
+
+| Kolom | Tipe | Null | Catatan |
+| --- | --- | --- | --- |
+| `id` | `uuid` | NOT NULL | `pk_corporate_order_schedule` |
+| `created_at` | `timestamptz` | NOT NULL | `DEFAULT now()` |
+| `created_by` | `uuid` | NOT NULL | `fk_co_schedule_created_by` → `account (id)`; akun admin Ruang Sehat |
+| `corporate_order_id` | `uuid` | NOT NULL | `uq_co_schedule_corporate_order_id` (satu jadwal awal per pesanan) |
+| `corporate_client_id` | `uuid` | NOT NULL | `fk_co_schedule_order_client (corporate_order_id, corporate_client_id)` → `corporate_order (id, corporate_client_id)` |
+| `starts_at` | `timestamptz` | NOT NULL | saat mulai |
+| `time_zone` | `text` | NOT NULL | salinan `partner.time_zone` saat jadwal ditetapkan (AB-40); `ck_co_schedule_time_zone` `char_length BETWEEN 1 AND 64` |
+
+- Penjaga `tg_co_schedule_requires_paid` (BEFORE INSERT FOR EACH ROW, `app.fn_co_schedule_requires_paid()`, `SET search_path = pg_catalog, pg_temp`): proyeksi `corporate_order_state` pesanan wajib `scheduled` (`ck_co_schedule_order_scheduled`) dan pesanan wajib punya invoice berstatus `paid` (`ck_co_schedule_invoice_paid`, AB-83). Keduanya `check_violation` (23514).
+- Tanpa index `created_by` (berbeda dengan `co_number` dan `co_schedule_change` yang memakai pengecualian §4.1 butir 4, §23).
+
+### 22.3 `corporate_order_schedule_change` (alias `co_schedule_change`, migrasi `20261217800000_corporate_order_schedule_change.sql`, `[KEPUTUSAN-1791]`)
+
+| Kolom | Tipe | Null | Catatan |
+| --- | --- | --- | --- |
+| `id` | `uuid` | NOT NULL | `pk_corporate_order_schedule_change` |
+| `created_at` | `timestamptz` | NOT NULL | `DEFAULT now()` |
+| `created_by` | `uuid` | NOT NULL | `fk_co_schedule_change_created_by` → `account (id)`; akun admin (Layanan Pelanggan) |
+| `corporate_order_id` | `uuid` | NOT NULL | `fk_co_schedule_change_schedule` → `corporate_order_schedule (corporate_order_id)` (jadwal awal wajib ada) |
+| `corporate_client_id` | `uuid` | NOT NULL | `fk_co_schedule_change_order_client (corporate_order_id, corporate_client_id)` → `corporate_order (id, corporate_client_id)` |
+| `revision` | `integer` | NOT NULL | `ck_co_schedule_change_revision` `>= 1`; `uq_co_schedule_change_corporate_order_id_revision (corporate_order_id, revision)` |
+| `starts_at` | `timestamptz` | NOT NULL | jadwal baru |
+| `previous_starts_at` | `timestamptz` | NOT NULL | jadwal berlaku tepat sebelum perubahan; `ck_co_schedule_change_moved` `starts_at <> previous_starts_at` |
+| `time_zone` | `text` | NOT NULL | `ck_co_schedule_change_time_zone` `char_length BETWEEN 1 AND 64` |
+| `reason_code` | `text` | NOT NULL | `ck_co_schedule_change_reason_code` `IN ('clinic_declined', 'company_request')`; tanpa teks bebas (KEPUTUSAN-42) |
+
+- Jadwal berlaku = revisi terakhir tabel ini, atau jadwal awal §22.2 bila belum ada revisi (pembacaan memakai `LEFT JOIN LATERAL ... ORDER BY revision DESC LIMIT 1`).
+- Penjaga `tg_co_schedule_change_guard` (BEFORE INSERT FOR EACH ROW, `app.fn_co_schedule_change_guard()`): mengunci proyeksi `corporate_order_state` `FOR UPDATE`; wajib `scheduled` (`ck_co_schedule_change_order_scheduled`), invoice `paid` (`ck_co_schedule_change_invoice_paid`), serta `revision` = revisi terakhir + 1 dan `previous_starts_at` = jadwal berlaku (`ck_co_schedule_change_sequence`).
+- Index: `ix_co_schedule_change_created_by (created_by)` (pengecualian §4.1 butir 4, TD-2761, §23). Migrasi yang sama menambah `ix_integration_outbox_entity_type_entity_id_created_at ON app.integration_outbox (entity_type, entity_id, created_at)` (penanda tindak lanjut, TD-740(a)).
+
+### 22.4 `corporate_order_attendance` (alias `co_attendance`, migrasi `20261217700000_corporate_order_attendance.sql`, US-1912, `[KEPUTUSAN-1788]`)
+
+| Kolom | Tipe | Null | Catatan |
+| --- | --- | --- | --- |
+| `id` | `uuid` | NOT NULL | `pk_corporate_order_attendance` |
+| `created_at` | `timestamptz` | NOT NULL | `DEFAULT now()` |
+| `corporate_order_id` | `uuid` | NOT NULL | bagian FK komposit peserta |
+| `corporate_participant_id` | `uuid` | NOT NULL | bagian FK komposit peserta |
+| `corporate_client_id` | `uuid` | NOT NULL | `fk_co_attendance_order_participant_client (corporate_order_id, corporate_participant_id, corporate_client_id)` → `corporate_order_participant` (snapshot peserta, US-1908) |
+| `status` | `text` | NOT NULL | `ck_co_attendance_status` `IN ('attended', 'absent')`; "Belum dicatat" = tidak ada baris |
+| `source` | `text` | NOT NULL | `'partner'` atau `'backoffice'` (lihat `ck_co_attendance_source`) |
+| `recorded_by` | `uuid` | NULL | `fk_co_attendance_recorded_by` → `account (id)`; wajib bila `source = 'backoffice'` |
+| `partner_id` | `uuid` | NULL | `fk_co_attendance_partner_id` → `partner (id)`; wajib bila `source = 'partner'` |
+| `previous_id` | `uuid` | NULL | baris yang digantikan (koreksi); `fk_co_attendance_previous (previous_id, corporate_order_id, corporate_participant_id)` → tabel ini `uq_co_attendance_id_order_participant (id, corporate_order_id, corporate_participant_id)` |
+| `correlation_id` | `uuid` | NOT NULL | korelasi permintaan |
+
+- `ck_co_attendance_source`: `(source = 'partner' AND partner_id IS NOT NULL AND recorded_by IS NULL) OR (source = 'backoffice' AND recorded_by IS NOT NULL AND partner_id IS NULL)`.
+- Riwayat satu rantai lurus: `uq_co_attendance_previous UNIQUE NULLS NOT DISTINCT (previous_id, corporate_order_id, corporate_participant_id)` (satu baris pertama per peserta per pesanan dan satu pengganti per baris; pencatat bersamaan yang kalah mendapat 23505) dan `ck_co_attendance_not_self` (`previous_id IS NULL OR previous_id <> id`). Status berlaku = baris tanpa pengganti.
+- Index: `ix_co_attendance_order_participant (corporate_order_id, corporate_participant_id)`. Tanpa index pelayan FK `recorded_by` dan `partner_id`.
+- Penjaga `tg_co_attendance_guard` (BEFORE INSERT FOR EACH ROW, `app.fn_co_attendance_guard()`): status pesanan `scheduled` atau `completed` (`ck_co_attendance_order_status`); jadwal berlaku ada dan tanggal hari ini di zona jadwal ≥ tanggal `starts_at` jadwal berlaku (`ck_co_attendance_service_day`; revisi terakhir §22.3, atau jadwal awal §22.2 bila belum ada revisi, sejak migrasi `20261227450000`, §21); catatan `partner` hanya dari rekanan pelaksana `corporate_order.partner_id` (`ck_co_attendance_executing_partner`, ADR-014 butir 3).
+- Pola rantai pengganti ini dipakai ulang `corporate_result_summary` (migrasi `20261225200000`).
+
+## 23. Ringkasan hasil korporat mengikuti jadwal berlaku, jumlah status undangan hanya di halaman pertama, dan dasar index FK lama (migrasi `20261228500000_corporate_result_summary_effective_schedule.sql`, TD-2760, TD-2762, TD-2761)
+
+Rincian kolom ada di DD A20 (`corporate_result_summary`, `corporate_order_schedule_change`) dan DD A18/A19 (`integration_outbox`); bagian ini hanya mencatat pola fisik.
+
+- **TD-2760, penjaga ringkasan hasil memakai jadwal berlaku**: `app.fn_co_result_summary_guard` diganti `CREATE OR REPLACE FUNCTION` dengan pola yang sama dengan `fn_co_attendance_guard` (§21): jadwal berlaku = revisi terakhir `corporate_order_schedule_change` untuk pesanan dan perusahaan yang sama (lewat `uq_co_schedule_change_corporate_order_id_revision`, mundur satu baris), atau `corporate_order_schedule` bila belum pernah diubah (KEPUTUSAN-1791). Trigger `tg_co_result_summary_guard`, pemilik, SECURITY INVOKER, `search_path`, REVOKE PUBLIC, dan nama galat (`ck_co_result_summary_order_status` 409 3292, `ck_co_result_summary_service_day` 409 3293) tetap; tanpa perubahan tabel, hak, atau index. Gerbang aplikasi `corporate/order/result_summary.rs` sudah membaca jadwal berlaku lewat `order_gate`/`lock_order_gate` di `attendance.rs` (§21). Test: `db/test/tabel-app-a20-ringkasan.sql` (O4 dimajukan diterima, O5 dimundurkan ditolak) dan `tests/corporate_result_summary.rs::recording_follows_the_latest_schedule_revision_in_both_directions`.
+- **TD-2762, jumlah status undangan hanya di halaman pertama**: kueri jumlah per status undangan tab Peserta bersifat O(peserta pesanan) (§21: 300–407 ms pada 100.000 peserta). `GET /v1/corporate/orders/{corporate_order_id}/participants` kini menghitungnya hanya bila tanpa `cursor`; halaman lanjutan tidak memuat `invitation_counts` (field opsional di OpenAPI) dan web korporat mempertahankan jumlah halaman pertama. Pergantian saringan selalu memuat ulang halaman pertama, jadi jumlah yang tampil tetap dari satu `now`. Halaman pertama tetap menjalankan dua kueri O(peserta) bila bersaring; penggabungan halaman + jumlah dalam satu kueri ditinjau lewat uji beban NFR-CAP-04 (§9.3) bila halaman pertama melampaui NFR-PERF-01. Tanpa perubahan skema.
+- **TD-2761, dasar index FK yang salah rujuk di migrasi lama**: komentar `-- Pelayan FK ... (§4.9)` di `20261216100000_integration_gateway_outbound.sql` (`ix_integration_outbox_partner_id`), `20261217800000_corporate_order_schedule_change.sql` (`ix_co_schedule_change_created_by`), dan `20261220500000_corporate_order_number.sql` (`ix_co_number_created_by`) salah rujuk: §4.9 adalah templat kelas L. Migrasi yang sudah diterapkan tidak diubah (maju saja, ADR-019); dasar yang benar dicatat di sini:
+  - `ix_integration_outbox_partner_id`: sah menurut §4.1 butir 4, karena DD (catatan implementasi US-1403 di `integration_outbox`) mencantumkan "index tambahan `ix (partner_id)` pelayan FK", dan `partner_id` bukan FK aktor.
+  - `ix_co_schedule_change_created_by` dan `ix_co_number_created_by`: **pengecualian** §4.1 butir 4. Keduanya FK aktor ke `account` yang tidak tercantum di daftar index DD maupun §9.3; akun tidak pernah dihapus keras dan tidak ada role yang punya hak DELETE pada `account`, sehingga pemeriksaan FK sisi induk tidak pernah berjalan, dan tidak ada kueri aplikasi yang menyaring kolom ini. Biayanya kecil (satu baris per perubahan jadwal atau per pesanan), jadi index dibiarkan; migrasi baru tidak menjadikannya preseden dan tetap mengikuti §4.1 butir 4 (FK aktor tidak diindeks kecuali tercantum di DD atau §9.3).

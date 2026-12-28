@@ -455,13 +455,17 @@ impl InvitationCounts {
 pub(super) struct OrderParticipantPage {
     pub(super) items: Vec<OrderParticipantItem>,
     pub(super) meta: Meta,
-    pub(super) counts: InvitationCounts,
+    /// Hanya halaman pertama (tanpa cursor, TD-2762); halaman lanjutan `None` dan klien memakai jumlah halaman pertama.
+    pub(super) counts: Option<InvitationCounts>,
 }
 
 /// Daftar peserta beku pesanan `order_id` milik perusahaan pemanggil (US-1906 AC2, tab Peserta). Pesanan perusahaan
 /// lain = `404` yang sama dengan tidak ada, percobaannya dicatat; `page` = parameter halaman (cursor, limit, saringan
 /// status undangan) atau galat query. TD-1360: ringkasan jumlah per status undangan untuk seluruh pesanan dan saringan
-/// status dihitung server pada satu `now` yang sama dengan status per butir.
+/// status dihitung server pada satu `now` yang sama dengan status per butir. TD-2762: ringkasan hanya dihitung di
+/// halaman pertama (tanpa cursor); kuerinya O(peserta pesanan) (±300-400 ms pada 100.000 peserta, physical schema §21)
+/// dan halaman lanjutan tidak mengubah ringkasan yang sudah tampil, jadi "Muat lagi" tidak membayarnya lagi
+/// (NFR-PERF-01). Pergantian saringan selalu memuat ulang halaman pertama, sehingga ringkasan tetap segar.
 pub(super) async fn order_participants(
     pool: &PgPool,
     clock: &dyn Clock,
@@ -495,11 +499,14 @@ pub(super) async fn order_participants(
             Some(c)
         }
     };
-    let counts = InvitationCounts::from_rows(
-        repo::invitation_status_counts(pool, client_id, order_id, now)
-            .await
-            .map_err(db_error)?,
-    )?;
+    let counts = match after {
+        Some(_) => None,
+        None => Some(InvitationCounts::from_rows(
+            repo::invitation_status_counts(pool, client_id, order_id, now)
+                .await
+                .map_err(db_error)?,
+        )?),
+    };
     let mut rows = match q.filter {
         None => repo::snapshot_page(
             pool,

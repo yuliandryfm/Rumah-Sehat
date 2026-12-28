@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT o.care_recipient_id AS \"care_recipient_id!\"\n             FROM app.patient_order o\n            WHERE o.patient_id = $1 AND o.order_kind = 'consultation' AND o.care_recipient_id IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "care_recipient_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "patient_order",
+            "name": "care_recipient_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "0974a7f7bc52531aadeb5ab6201d8c391c1df4b648bce2035ae7016063343040"
+}

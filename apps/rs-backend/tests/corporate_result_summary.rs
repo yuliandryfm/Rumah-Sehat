@@ -12,7 +12,8 @@
 //! Negatif: tanpa persetujuan, persetujuan ditarik, dan ringkasan belum ada dijawab SAMA (AC2); percobaan detail yang
 //! ditolak tercatat E-05 gagal; hasil lengkap tidak ada (AC3); admin sub-peran apa pun tidak dapat membaca (AC4);
 //! tanpa agregat (AC7); perusahaan lain dan peserta pesanan lain `404 3001`; pesanan belum Terjadwal `409 3292`;
-//! sebelum hari pelaksanaan `409 3293`; bukan Layanan Pelanggan `403`; realm salah `401`; isian rusak `422`; peserta
+//! sebelum hari pelaksanaan `409 3293` (juga bila jadwal dimundurkan walau jadwal awal sudah lewat, dan penjaga database
+//! menolak sisipan langsung; jadwal dimajukan membuka pencatatan, KEPUTUSAN-1791, TD-2760); bukan Layanan Pelanggan `403`; realm salah `401`; isian rusak `422`; peserta
 //! Tidak hadir, belum dicatat, atau dikoreksi menjadi Tidak hadir `422` `not_attended` untuk seluruh permintaan
 //! (KEPUTUSAN-2813); peserta yang dihapus atau dianonimkan tanpa nama dan nomor induk di daftar, detail, dan ekspor
 //! (KEPUTUSAN-3106). Kehadiran dicatat lewat endpoint Back Office sungguhan (pola `corporate_attendance.rs`).
@@ -158,7 +159,8 @@ async fn world() -> World {
     .unwrap();
     sqlx::query(
         "INSERT INTO app.corporate_fee_tax_treatment (id, fee_kind, tax_treatment, effective_from) \
-         VALUES ($1, 'payment_fee', 'taxable', now())",
+         VALUES ($1, 'payment_fee', 'taxable', now()) \
+         ON CONFLICT (fee_kind, effective_from) WHERE deleted_at IS NULL DO NOTHING",
     )
     .bind(new_id())
     .execute(&app)
@@ -666,6 +668,34 @@ impl World {
         .await
         .unwrap();
         tx.commit().await.unwrap();
+    }
+
+    /// Perubahan jadwal berikutnya (revisi terakhir + 1, KEPUTUSAN-1791) ke `days` hari dari sekarang, ditulis langsung
+    /// dengan bentuk yang sama dengan `schedule_change.rs` (penjaga `tg_co_schedule_change_guard` tetap berlaku: pesanan
+    /// Terjadwal, invoice Lunas, revisi berurutan dari jadwal berlaku). Jalur API menolak waktu lampau.
+    async fn move_schedule(&self, c: &Company, b: &Billed, admin: Uuid, days: i32) {
+        sqlx::query(
+            "WITH cur AS ( \
+               SELECT COALESCE((SELECT c.revision FROM app.corporate_order_schedule_change c \
+                                 WHERE c.corporate_order_id = $3 ORDER BY c.revision DESC LIMIT 1), 0) AS revision, \
+                      COALESCE((SELECT c.starts_at FROM app.corporate_order_schedule_change c \
+                                 WHERE c.corporate_order_id = $3 ORDER BY c.revision DESC LIMIT 1), \
+                               (SELECT s.starts_at FROM app.corporate_order_schedule s \
+                                 WHERE s.corporate_order_id = $3)) AS starts_at) \
+             INSERT INTO app.corporate_order_schedule_change \
+                 (id, created_by, corporate_order_id, corporate_client_id, revision, starts_at, previous_starts_at, \
+                  time_zone, reason_code) \
+             SELECT $1, $2, $3, $4, cur.revision + 1, now() + make_interval(days => $5), \
+                    cur.starts_at, 'Asia/Makassar', 'company_request' FROM cur",
+        )
+        .bind(new_id())
+        .bind(admin)
+        .bind(b.order)
+        .bind(c.client)
+        .bind(days)
+        .execute(&self.app)
+        .await
+        .unwrap();
     }
 
     /// Peserta perusahaan `c` di snapshot pesanan `order` (data sintetis; email ada supaya status undangan terisi).
@@ -1938,6 +1968,89 @@ async fn recording_accepts_only_participants_currently_attended() {
             .len(),
         2
     );
+}
+
+// trace: TD-2760, KEPUTUSAN-1791, KEPUTUSAN-1789, US-1914 AC6. Hari layanan pencatatan ringkasan mengikuti jadwal
+// berlaku (revisi terakhir perubahan jadwal) di aplikasi dan di penjaga database (migrasi `20261228500000`), ke dua
+// arah: jadwal dimajukan membuka pencatatan sebelum tanggal jadwal awal, jadwal dimundurkan menutupnya walau tanggal
+// jadwal awal sudah lewat (aplikasi `409 3293`, sisipan langsung role runtime ditolak `ck_co_result_summary_service_day`).
+#[tokio::test]
+async fn recording_follows_the_latest_schedule_revision_in_both_directions() {
+    let w = world().await;
+    let c = w.company().await;
+    let (cs_id, cs) = w.admin(&["customer_service"]).await;
+
+    // Dimajukan: jadwal awal minggu depan, revisi 1 dua minggu lagi, revisi 2 kemarin.
+    let earlier = w.invoice(&c).await;
+    w.pay(&c, &earlier).await;
+    w.schedule_at(&c, &earlier, cs_id, "7 days").await;
+    let e1 = w.member(&c, earlier.order, "Indah Jadwal", None).await;
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path_record(earlier.order),
+            &json!({"records": [record(e1, "fit")]}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3293".into()), "{}", r.body);
+    w.move_schedule(&c, &earlier, cs_id, 14).await;
+    w.move_schedule(&c, &earlier, cs_id, -1).await;
+    w.attend(&cs, earlier.order, &[(e1, "attended")]).await;
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path_record(earlier.order),
+            &json!({"records": [record(e1, "fit")]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(w.summary_rows(earlier.order).await.len(), 1);
+
+    // Dimundurkan: jadwal awal kemarin (kehadiran sudah dicatat), revisi 1 minggu depan.
+    let later = w.invoice(&c).await;
+    w.pay(&c, &later).await;
+    w.schedule_at(&c, &later, cs_id, "-1 day").await;
+    let l1 = w.member(&c, later.order, "Kartika Jadwal", None).await;
+    w.attend(&cs, later.order, &[(l1, "attended")]).await;
+    w.move_schedule(&c, &later, cs_id, 7).await;
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path_record(later.order),
+            &json!({"records": [record(l1, "fit")]}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3293".into()), "{}", r.body);
+    // Lapis kedua: sisipan langsung role runtime melewati aplikasi tetap ditolak penjaga database (penjaga BEFORE INSERT
+    // berjalan sebelum FK DEK diperiksa, jadi DEK tidak perlu ada).
+    let id = new_id();
+    let err = sqlx::query(
+        "INSERT INTO app.corporate_result_summary \
+             (id, corporate_order_id, corporate_participant_id, corporate_client_id, summary_enc, data_key_id, \
+              recorded_by, correlation_id) \
+         VALUES ($1, $2, $3, $4, decode(repeat('01', 40), 'hex'), $5, $6, $7)",
+    )
+    .bind(id)
+    .bind(later.order)
+    .bind(l1.participant)
+    .bind(c.client)
+    .bind(new_id())
+    .bind(cs_id)
+    .bind(new_id())
+    .execute(&w.app)
+    .await
+    .unwrap_err();
+    let db = err.as_database_error().expect("galat database");
+    assert_eq!(db.code().as_deref(), Some("23514"), "{err}");
+    assert_eq!(
+        db.constraint(),
+        Some("ck_co_result_summary_service_day"),
+        "{err}"
+    );
+    assert!(w.summary_rows(later.order).await.is_empty());
 }
 
 // trace: TD-2122, KEPUTUSAN-3106, US-1914 AC1, AC2. Daftar ringkasan dan ekspornya: peserta terdaftar urut nama, lalu

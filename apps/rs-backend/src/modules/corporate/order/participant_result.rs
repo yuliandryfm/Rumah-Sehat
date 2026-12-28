@@ -12,12 +12,12 @@
 //! **Rilis (AC4, UP-87):** hasil dirilis ke akun pemilik hanya bila kehadiran BERLAKU peserta (baris tanpa pengganti,
 //! KEPUTUSAN-1792) berstatus `attended` DAN `identity_confirmed` (klinik pelaksana atau Layanan Pelanggan menyatakan
 //! identitas peserta sudah dicocokkan di lokasi layanan). Diperiksa setiap kali dibaca: koreksi kehadiran menjadi Tidak
-//! hadir atau tanpa konfirmasi identitas menahan kembali hasil pada permintaan berikutnya. Cara pencocokan (KTP atau
-//! data lain) `[TIDAK DIKETAHUI]` (PT-66). Baris snapshot peserta yang dihapus atau dianonimkan (KEPUTUSAN-3106) =
+//! hadir atau tanpa konfirmasi identitas menahan kembali hasil pada permintaan berikutnya. Cara pencocokan = centang
+//! eksplisit `identity_confirmed` oleh klinik atau CS (`[USER]` PT-66, 2026-12-28). Baris snapshot peserta yang dihapus atau dianonimkan (KEPUTUSAN-3106) =
 //! tidak dirilis dan tidak menerima hasil baru.
 //!
-//! **Peserta belum tertaut (AC3, PT-71 `[TIDAK DIKETAHUI]`):** bawaan aman = hasil dari rekanan DITOLAK (`409` `3225`,
-//! tanpa efek; data tetap di sistem klinik), tidak disimpan untuk orang tanpa akun. Diajukan ke owner.
+//! **Peserta belum tertaut (AC3, `[USER]` PT-71, 2026-12-28):** hasil dari rekanan DITOLAK (`409` `3225`, tanpa efek;
+//! data tetap di sistem klinik), tidak disimpan untuk orang tanpa akun.
 
 use super::service::db_error;
 use crate::modules::corporate::error::CorporateError;
@@ -265,6 +265,18 @@ pub async fn participant_result_access(
         .acquire()
         .await
         .map_err(|e| ParticipantResultError::from(db_error(e)))?;
+    participant_result_access_in_tx(&mut conn, client_id, order_id, participant_id).await
+}
+
+/// Seperti [`participant_result_access`] di koneksi/transaksi pemanggil, sehingga kehadiran yang baru ditulis di
+/// transaksi itu ikut terlihat (TD-2701: pemberitahuan saat hasil yang ditahan dirilis). Tanpa kunci; pemanggil
+/// pencatat kehadiran sudah mengunci proyeksi status pesanan `FOR UPDATE`.
+pub async fn participant_result_access_in_tx(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    order_id: Uuid,
+    participant_id: Uuid,
+) -> Result<ParticipantResultAccess, ParticipantResultError> {
     let active = sqlx::query_scalar!(
         r#"SELECT EXISTS (
              SELECT 1 FROM app.corporate_order_participant p
@@ -278,9 +290,9 @@ pub async fn participant_result_access(
     .fetch_one(&mut *conn)
     .await
     .map_err(|e| ParticipantResultError::from(db_error(e)))?;
-    let owner = unique_link(&mut conn, client_id, order_id, participant_id).await?;
+    let owner = unique_link(&mut *conn, client_id, order_id, participant_id).await?;
     let confirmed =
-        identity_confirmed_attendance(&mut conn, client_id, order_id, participant_id).await?;
+        identity_confirmed_attendance(&mut *conn, client_id, order_id, participant_id).await?;
     Ok(ParticipantResultAccess {
         owner,
         released: active && confirmed,

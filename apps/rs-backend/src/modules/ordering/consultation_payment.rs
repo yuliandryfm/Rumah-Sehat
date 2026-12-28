@@ -36,7 +36,7 @@ use status_flow::TransitionRules;
 use time::OffsetDateTime;
 
 /// Kode parameter yang disalin bersama harga terkunci konsultasi dan lingkupnya.
-const SNAPSHOT_PARAMETERS: [(&str, &str); 3] =
+pub(super) const SNAPSHOT_PARAMETERS: [(&str, &str); 3] =
     [("pb_01", CONSULTATION_KIND), ("pb_02", ""), ("pb_03", "")];
 
 fn db_unavailable<E>(_: E) -> OrderingError {
@@ -186,20 +186,23 @@ pub async fn lock_consultation_payment_in_tx(
     }))
 }
 
-/// Menyalin nilai PB-01 (`consultation`), PB-02, PB-03 yang berlaku `now` ke harga terkunci `lock_id` (DD A8.8).
+/// Menyalin nilai parameter `parameters` (pasangan kode dan lingkup) yang berlaku `now` ke harga terkunci `lock_id`
+/// (DD A8.8): konsultasi [`SNAPSHOT_PARAMETERS`], pendaftaran klinik/lab PB-01 lingkup jenis pesanannya (TD-1608).
+/// Parameter tidak ada = [`OrderingError::Unavailable`] tanpa efek (gagal-tertutup).
 pub(super) async fn insert_parameter_snapshot_in_tx(
     conn: &mut PgConnection,
     account_id: Uuid,
     lock_id: Uuid,
+    parameters: &[(&'static str, &'static str)],
     now: OffsetDateTime,
 ) -> Result<(), OrderingError> {
-    for (code, scope) in SNAPSHOT_PARAMETERS {
+    for &(code, scope) in parameters {
         let key = ParameterKey::new(code, scope).ok_or(OrderingError::Internal("parameter_key"))?;
         let value = platform::business_parameter_at(&mut *conn, key, now)
             .await
             .map_err(db_unavailable)?
             .ok_or_else(|| {
-                tracing::error!(parameter = code, "consultation_snapshot_parameter_missing");
+                tracing::error!(parameter = code, "lock_snapshot_parameter_missing");
                 OrderingError::Unavailable
             })?;
         crepo::insert_snapshot(

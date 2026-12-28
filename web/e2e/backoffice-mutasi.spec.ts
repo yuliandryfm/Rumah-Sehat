@@ -4,6 +4,7 @@
 // di atas sisa tagihan ditolak), alokasi lintas perusahaan wajib dikonfirmasi (Q5 = A), pelunasan membuat invoice Lunas
 // dan pesanan "Lunas, menunggu jadwal" (AC2), pembalik alokasi setelah Lunas mengembalikan invoice Terbit selama pesanan
 // belum terjadwal dan ditolak sesudahnya (AC5, Q3 = A), peran lain ditolak, dan audit E-08/E-05 tanpa nomor rekening.
+// Tambahan TD-2501/TD-2620 (MB-2): panel Periksa antrean persetujuan di 390 px tergulir ke layar dan judulnya difokus.
 //
 // Dijalankan hanya lewat `bash scripts/e2e-korporat.sh backoffice-mutasi.spec.ts` (stack sekali pakai; KEPUTUSAN-816/820),
 // bukan oleh vitest atau scripts/verify.sh. Skenario berurutan dan berbagi keadaan, mode serial. Tangkapan layar untuk
@@ -58,6 +59,13 @@ async function setujui(teks: string, pesanSukses: RegExp): Promise<void> {
   await k2.getByRole("checkbox").check();
   await k2.getByRole("button", { name: "Setujui" }).click();
   await expect(k2.getByText(pesanSukses)).toBeVisible();
+}
+
+/** Tangkapan viewport apa adanya (posisi gulir dipertahankan, beda dengan `tangkap`) bila `E2E_TANGKAPAN` diisi. */
+async function fotoLayar(page: Page, nama: string): Promise<void> {
+  const dir = process.env["E2E_TANGKAPAN"];
+  if (dir === undefined || dir === "") return;
+  await page.screenshot({ path: `${dir}/${nama}.png` });
 }
 
 /** Membuka halaman alokasi dan menunggu pencarian awal (dari berita transfer) selesai agar tidak menimpa pencarian uji. */
@@ -147,8 +155,48 @@ test("MB-2: pencatat tidak dapat menyetujui catatannya; orang kedua wajib mencen
   await expect(k1.getByRole("button", { name: "Setujui" })).toHaveCount(0);
   await tangkap(k1, "04-persetujuan-catatan-sendiri");
 
+  // TD-2501/TD-2620: di 390 px panel Periksa turun di bawah daftar; mengetuk butir menggulir panel ke layar dan memfokus
+  // judulnya. Pilihan otomatis saat halaman dibuka tidak menggulir (daftar tetap terlihat); desktop tidak berubah.
+  const butir = k2.getByRole("list", { name: "Menunggu persetujuan" }).getByRole("button", { name: new RegExp(referensi.toUpperCase()) });
+  const judul = k2.getByRole("heading", { level: 2, name: new RegExp(`^Periksa mutasi ${referensi.toUpperCase()}`) });
+  await k2.setViewportSize({ width: 390, height: 844 });
   await k2.goto(`${E2E.backoffice()}/persetujuan-keuangan`);
-  await k2.getByRole("list", { name: "Menunggu persetujuan" }).getByRole("button", { name: new RegExp(referensi.toUpperCase()) }).click();
+  await expect(judul).toBeAttached();
+  await expect(judul, "pilihan otomatis memindah fokus").not.toBeFocused();
+  expect(await k2.evaluate(() => window.scrollY), "pilihan otomatis menggulir halaman").toBe(0);
+  await expect(butir).toBeInViewport();
+  await fotoLayar(k2, "16-persetujuan-ponsel-awal");
+  await butir.click();
+  await expect(judul, "judul panel tidak menerima fokus di 390 px").toBeFocused();
+  await expect(judul, "judul panel tidak tergulir ke layar di 390 px").toBeInViewport({ ratio: 1 });
+  // Gulir halus selesai: halaman benar-benar bergulir dan tepi atas panel di awal layar (scroll-margin-top 12 px), atau
+  // halaman sudah di ujung bawah bila panel lebih pendek dari sisa layar; bukan sekadar judul yang sejak awal terlihat.
+  const panel = judul.locator("xpath=..");
+  await expect
+    .poll(
+      async () => {
+        const y = (await panel.boundingBox())?.y ?? 999;
+        const { gulir, ujung } = await k2.evaluate(() => ({
+          gulir: window.scrollY,
+          ujung: window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1,
+        }));
+        return gulir > 0 && (y <= 24 || ujung);
+      },
+      { message: "panel tidak digulir ke awal layar di 390 px" },
+    )
+    .toBe(true);
+  expect(await k2.evaluate(() => document.documentElement.scrollWidth), "halaman melebar di 390 px").toBeLessThanOrEqual(390);
+  await fotoLayar(k2, "17-persetujuan-ponsel-panel");
+  // Negatif: desktop 1440 px, panel di samping daftar: tanpa gulir dan fokus tetap di butir yang diketuk.
+  await k2.setViewportSize({ width: 1440, height: 900 });
+  await k2.goto(`${E2E.backoffice()}/persetujuan-keuangan`);
+  await butir.click();
+  await expect(judul).toBeVisible();
+  await expect(butir).toBeFocused();
+  await expect(judul).not.toBeFocused();
+  expect(await k2.evaluate(() => window.scrollY), "desktop menggulir halaman").toBe(0);
+  await fotoLayar(k2, "18-persetujuan-desktop");
+
   await k2.getByRole("button", { name: "Setujui" }).click();
   await expect(k2.getByText("Centang setelah mencocokkan dengan rekening koran.")).toBeVisible();
   await tangkap(k2, "05-periksa-mutasi");

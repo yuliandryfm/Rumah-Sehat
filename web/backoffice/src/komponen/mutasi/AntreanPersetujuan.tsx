@@ -10,6 +10,7 @@ import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
 import { PilihAlasan } from "./bersama.tsx";
 import { Halaman } from "../Halaman.tsx";
 import { useAntrean } from "../PenyediaAntrean.tsx";
+import { useFokusPanelDetail } from "../useFokusPanelDetail.ts";
 
 export interface AntreanPersetujuanProps {
   readonly csrfToken: string;
@@ -46,6 +47,14 @@ export function AntreanPersetujuan({ csrfToken, klien }: AntreanPersetujuanProps
   const [galatAksi, setGalatAksi] = useState<Gagal | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [sibuk, setSibuk] = useState(false);
+  /**
+   * Ketukan staf terakhir pada butir antrean (standar panel detail di ponsel TD-2501/TD-2620): ID butir dan nomor urut
+   * ketukan. Panel hanya digulir dan difokus untuk butir yang diketuk staf sendiri: pilihan otomatis saat halaman dibuka,
+   * setelah keputusan, atau pengganti butir yang hilang setelah muat ulang konflik tidak menggulir (di ponsel daftar
+   * antrean tetap terlihat). Setiap ketukan menggulir lagi, termasuk butir yang sama, karena isi panel tersedia seketika
+   * tanpa melewati keadaan memuat.
+   */
+  const [ketukan, setKetukan] = useState<{ readonly id: string; readonly n: number } | null>(null);
 
   const muat = useCallback(async (): Promise<void> => {
     const h = await api.persetujuan();
@@ -64,6 +73,7 @@ export function AntreanPersetujuan({ csrfToken, klien }: AntreanPersetujuanProps
 
   const pilih = (id: string): void => {
     setAktif(id);
+    setKetukan((k) => ({ id, n: (k?.n ?? 0) + 1 }));
     setCocok(false);
     setAlasan("");
     setGalatAlasan(null);
@@ -72,6 +82,7 @@ export function AntreanPersetujuan({ csrfToken, klien }: AntreanPersetujuanProps
   };
 
   const dipilih = item?.find((i) => i.id === aktif) ?? null;
+  const panelRef = useFokusPanelDetail<HTMLDivElement>(ketukan !== null && dipilih?.id === ketukan.id ? `${ketukan.id}#${String(ketukan.n)}` : null);
   const perluCocok = dipilih !== null && dipilih.kind === "bank_statement_entry" && dipilih.status === "pending_approval";
 
   const putuskan = async (setuju: boolean): Promise<void> => {
@@ -113,6 +124,7 @@ export function AntreanPersetujuan({ csrfToken, klien }: AntreanPersetujuanProps
     }
     setInfo(pesan);
     setAktif(null);
+    setKetukan(null);
     muatUlangHitungan();
     await muat();
   };
@@ -174,7 +186,7 @@ export function AntreanPersetujuan({ csrfToken, klien }: AntreanPersetujuanProps
               <p>Pilih catatan di antrean untuk diperiksa.</p>
             </Card>
           ) : (
-            <div className="bo-panel">
+            <div ref={panelRef} className="bo-panel">
               <h2>
                 Periksa {jenis(dipilih).toLowerCase()} {dipilih.kind === "bank_statement_entry" ? dipilih.bank_reference : formatRupiah(dipilih.amount_idr)}
               </h2>

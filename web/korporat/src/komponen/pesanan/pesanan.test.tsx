@@ -10,6 +10,7 @@ import {
   type DetailPesanan as Detail,
   type HalamanApi,
   type BerkasKehadiran,
+  type JumlahStatusPesanan,
   type KlienPesanan,
   type RekapKehadiran,
   type RingkasanPesanan,
@@ -27,6 +28,7 @@ import {
   pelaksanaan,
   ruteKehadiranPesanan,
   rutePesanan,
+  tabStatusPesanan,
 } from "../../lib/pesanan/model.ts";
 import { DaftarPesanan } from "./DaftarPesanan.tsx";
 import { DetailPesanan } from "./DetailPesanan.tsx";
@@ -373,6 +375,115 @@ describe("DaftarPesanan", () => {
       expect(daftar).toHaveBeenLastCalledWith(undefined, "7k3qxp");
     });
     expect(screen.queryByText("Nomor pesanan hanya berisi huruf, angka, dan tanda hubung.")).toBeNull();
+  });
+  // trace: TD-854 (tab status dengan jumlah, TD-501)
+  test("tab status: jumlah dari server, memilih tab mengirim status, digabung dengan cari, kaki tabel memakai jumlah tab", async () => {
+    const jumlah: JumlahStatusPesanan = {
+      total: 24,
+      awaiting_payment: 3,
+      paid_awaiting_schedule: 2,
+      scheduled: 4,
+      completed: 14,
+      cancelled: 1,
+      closed_manually: 0,
+    };
+    const lunas = ringkasan({ corporate_order_id: "b", service_name: "Paket lunas", status: "paid_awaiting_schedule", order_number: "PK-261221-ABCDEF" });
+    const daftar = vi.fn((_cursor?: string, q?: string, status?: string) =>
+      ok({
+        ...halaman(status === "paid_awaiting_schedule" ? [lunas] : status === "scheduled" ? [] : [ringkasan(), lunas], status === undefined && q === undefined ? "k2" : null),
+        jumlah,
+      }),
+    );
+    const { container } = render(<DaftarPesanan csrfToken="c" jedaCari={60_000} klien={klien({ daftar })} />, dalamMain);
+    const grup = await screen.findByRole("group", { name: "Saring pesanan menurut status" });
+    const tombol = within(grup).getAllByRole("button");
+    expect(tombol.map((b) => b.textContent)).toEqual([
+      "Semua 24 pesanan",
+      "Menunggu pembayaran 3 pesanan",
+      "Lunas, menunggu jadwal 2 pesanan",
+      "Terjadwal 4 pesanan",
+      "Selesai 14 pesanan",
+      "Dibatalkan 1 pesanan",
+    ]);
+    expect(within(grup).getByRole("button", { name: /^Semua/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(/Menampilkan/).textContent).toBe("Menampilkan 1–2 dari 24 pesanan");
+    expect(await pelanggaranA11y(container)).toEqual([]);
+
+    fireEvent.click(within(grup).getByRole("button", { name: /^Lunas, menunggu jadwal/ }));
+    await waitFor(() => {
+      expect(screen.queryByText("Paket MCU dasar")).toBeNull();
+    });
+    expect(daftar).toHaveBeenLastCalledWith(undefined, undefined, "paid_awaiting_schedule");
+    expect(within(grup).getByRole("button", { name: /^Lunas, menunggu jadwal/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(/Menampilkan/).textContent).toBe("Menampilkan 1–1 dari 2 pesanan");
+    expect(screen.queryByRole("button", { name: "Muat lebih banyak" })).toBeNull();
+
+    // Cari di dalam tab: status dan nomor dikirim bersama.
+    fireEvent.change(screen.getByRole("searchbox", { name: "Cari nomor pesanan" }), { target: { value: "ABCDEF" } });
+    fireEvent.submit(screen.getByRole("search", { name: "Cari pesanan" }));
+    await waitFor(() => {
+      expect(daftar).toHaveBeenLastCalledWith(undefined, "ABCDEF", "paid_awaiting_schedule");
+    });
+    expect(await screen.findByText(/pesanan yang cocok/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Terjadwal/ }));
+    expect(await screen.findByRole("heading", { name: "Tidak ada pesanan dengan nomor itu" })).toBeTruthy();
+    expect(screen.getByText(/Pencarian hanya di status Terjadwal\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Hapus pencarian" }));
+    expect(await screen.findByRole("heading", { name: "Tidak ada pesanan Terjadwal" })).toBeTruthy();
+    expect(daftar).toHaveBeenLastCalledWith(undefined, undefined, "scheduled");
+    fireEvent.click(screen.getByRole("button", { name: "Lihat semua pesanan" }));
+    expect(await screen.findByText("Paket MCU dasar")).toBeTruthy();
+    expect(daftar).toHaveBeenLastCalledWith();
+  });
+  test("tab status: halaman berikutnya mempertahankan status; tanpa jumlah dari server tab tidak tampil", async () => {
+    const jumlah: JumlahStatusPesanan = { total: 3, awaiting_payment: 3, paid_awaiting_schedule: 0, scheduled: 0, completed: 0, cancelled: 0, closed_manually: 0 };
+    const daftar = vi.fn((cursor?: string) => ok({ ...halaman([ringkasan({ corporate_order_id: cursor ?? "a" })], cursor === undefined ? "k2" : null), jumlah }));
+    render(<DaftarPesanan csrfToken="c" klien={klien({ daftar })} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Menunggu pembayaran/ }));
+    await waitFor(() => {
+      expect(daftar).toHaveBeenLastCalledWith(undefined, undefined, "awaiting_payment");
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Muat lebih banyak" }));
+    await waitFor(() => {
+      expect(daftar).toHaveBeenLastCalledWith("k2", undefined, "awaiting_payment");
+    });
+    cleanup();
+    render(<DaftarPesanan csrfToken="c" klien={klien({ daftar: () => ok(halaman([ringkasan()])) })} />);
+    await screen.findByText("Paket MCU dasar");
+    expect(screen.queryByRole("group", { name: "Saring pesanan menurut status" })).toBeNull();
+    expect(screen.getByText(/Menampilkan/).textContent).toBe("Menampilkan 1 pesanan");
+  });
+  test("tabStatusPesanan: urutan mockup, Ditutup manual hanya bila ada atau dipilih", () => {
+    const nol: JumlahStatusPesanan = { total: 0, awaiting_payment: 0, paid_awaiting_schedule: 0, scheduled: 0, completed: 0, cancelled: 0, closed_manually: 0 };
+    expect(tabStatusPesanan(nol, null).map((t) => t.kunci)).toEqual([null, "awaiting_payment", "paid_awaiting_schedule", "scheduled", "completed", "cancelled"]);
+    expect(tabStatusPesanan({ ...nol, total: 1, closed_manually: 1 }, null).at(-1)).toEqual({ kunci: "closed_manually", label: "Ditutup manual", jumlah: 1 });
+    expect(tabStatusPesanan(nol, "closed_manually").at(-1)?.kunci).toBe("closed_manually");
+  });
+  test("klien: status dikirim bersama q; status_counts dibaca bila lengkap, selain itu diabaikan", async () => {
+    const dipanggil: string[] = [];
+    const jumlah = { total: 1, awaiting_payment: 1, paid_awaiting_schedule: 0, scheduled: 0, completed: 0, cancelled: 0, closed_manually: 0 };
+    const badan: unknown[] = [
+      amplop({ items: [], has_more: false, next_cursor: null, status_counts: jumlah }),
+      amplop({ items: [], has_more: false, next_cursor: null, status_counts: { ...jumlah, scheduled: -1 } }),
+      amplop({ items: [], has_more: false, next_cursor: null, status_counts: { ...jumlah, cancelled: "1" } }),
+    ];
+    const f = vi.fn((r: Request) => {
+      const u = new URL(r.url);
+      dipanggil.push(`${u.pathname}${u.search}`);
+      return json(200, badan.shift());
+    });
+    const k = buatKlienPesanan("c", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    const h = await k.daftar(undefined, "PK-26", "awaiting_payment");
+    expect(h.ok && h.data.jumlah).toEqual(jumlah);
+    const rusak = await k.daftar(undefined, undefined, "scheduled");
+    expect(rusak.ok && rusak.data.jumlah).toBeUndefined();
+    const salahTipe = await k.daftar();
+    expect(salahTipe.ok && salahTipe.data.jumlah).toBeUndefined();
+    expect(dipanggil).toEqual([
+      "/bff/v1/corporate/orders?limit=20&q=PK-26&status=awaiting_payment",
+      "/bff/v1/corporate/orders?limit=20&status=scheduled",
+      "/bff/v1/corporate/orders?limit=20",
+    ]);
   });
   test("perusahaan tanpa pesanan sama sekali tidak melihat kotak cari", async () => {
     render(<DaftarPesanan csrfToken="c" klien={klien({ daftar: () => ok(halaman([])) })} />);

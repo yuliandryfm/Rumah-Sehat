@@ -2612,6 +2612,52 @@ def cek_sesi_aktif_pekerja(realm, panggil, uid, sid):
     periksa(r.status == 404, f"[{realm}] mengakhiri ulang sesi yang sama = 404 (idempoten di worker)", f"HTTP {r.status}")
 
 
+# TD-1920: job Rust `idp_list_sessions`/`idp_end_session` dijalankan terhadap Keycloak run ini (bukan tiruan Admin REST).
+# Dinyalakan scripts/keycloak-check.sh ephemeral (KC_CHECK_RUST_SESI=1); test Rust bergerbang RS_KC_E2E_BASE_URL dan
+# mencetak penanda yang sama dengan RAN_MARKER di apps/rs-backend/tests/identity_session_keycloak.rs.
+RUST_SESI = os.environ.get("KC_CHECK_RUST_SESI") == "1"
+PENANDA_RUST_SESI = "TD-1920: job sesi IdP lulus terhadap Keycloak sungguhan"
+
+
+def cek_job_sesi_rust(realm, uid, user, sid):
+    """TD-1920: siapkan sesi kedua pengguna uji dan satu sesi pengguna lain, jalankan test Rust
+    `identity_session_keycloak` (PostgreSQL sekali pakai lewat scripts/db-ephemeral.sh, worker IdP sungguhan dengan secret
+    klien worker run ini), lalu periksa sisi Keycloak secara mandiri: sesi lain hilang, "Sesi ini" dan sesi pengguna lain
+    tetap hidup. Secret dan token tidak dicetak."""
+    if not RUST_SESI:
+        print(f"  INFO [{realm}] TD-1920 job sesi Rust: hanya mode ephemeral (KC_CHECK_RUST_SESI=1)")
+        return
+    lain = sesi_aktif(realm, user)
+    sid_lain = klaim(lain["access_token"]).get("sid") if lain else None
+    if not periksa(bool(sid_lain) and sid_lain != sid and POLA_ID_AMAN.match(sid_lain or "") is not None,
+                   f"[{realm}] TD-1920: sesi kedua pengguna uji terbit (sid berbeda)"):
+        return
+    asing = UserUji(realm, "td1920")
+    tok_asing = login_mfa_lengkap(realm, asing)
+    sid_asing = klaim(tok_asing["access_token"]).get("sid") if tok_asing else None
+    if not periksa(bool(sid_asing), f"[{realm}] TD-1920: sesi pengguna lain terbit"):
+        return
+    env_rust = dict(os.environ, SQLX_OFFLINE="true", RS_KC_E2E_BASE_URL=BASE,
+                    RS_KC_E2E_IDP_WORKER_SECRET=os.environ.get(f"RS_KC_IDP_WORKER_{realm.upper()}_SECRET") or "",
+                    RS_KC_E2E_SUBJECT=uid, RS_KC_E2E_CURRENT_SESSION=sid, RS_KC_E2E_OTHER_SESSION=sid_lain,
+                    RS_KC_E2E_FOREIGN_SESSION=sid_asing)
+    print(f"== [{realm}] TD-1920: test Rust identity_session_keycloak (db-ephemeral + cargo test)")
+    r = subprocess.run(["bash", "scripts/db-ephemeral.sh", "cargo", "test", "--quiet", "--locked", "-p", "rs-backend",
+                        "--test", "identity_session_keycloak", "--", "--nocapture", "--test-threads=1"],
+                       env=env_rust, capture_output=True, text=True, timeout=3600)
+    if not periksa(r.returncode == 0 and PENANDA_RUST_SESI in r.stdout,
+                   f"[{realm}] TD-1920: test Rust job idp_list_sessions/idp_end_session lulus dan benar-benar berjalan (penanda tercetak)",
+                   f"exit {r.returncode}"):
+        for baris in (r.stdout + "\n" + r.stderr).strip().splitlines()[-40:]:
+            print(f"    {baris}")
+    sesi = [x.get("id") for x in ADMIN.get(f"{realm}/users/{uid}/sessions")]
+    periksa(sid_lain not in sesi, f"[{realm}] TD-1920: sesi yang diakhiri job idp_end_session hilang dari Keycloak")
+    periksa(sid in sesi, f"[{realm}] TD-1920: \"Sesi ini\" tetap hidup di Keycloak")
+    sesi_asing = [x.get("id") for x in ADMIN.get(f"{realm}/users/{asing.id}/sessions")]
+    periksa(sid_asing in sesi_asing,
+            f"[{realm}] TD-1920: sesi pengguna lain tidak diakhiri (niat ditolak session_not_listed)")
+
+
 def cek_pekerja_idp(realm):
     """ADR-030 langkah 4 (CR-026, F1-T50): klien worker IdP realm korporat dan pasien berhak minimum; atribut user profile
     `rs_intent_id` hanya Admin dan tidak masuk token; siklus job IdP (apps/rs-backend modul identity,
@@ -2753,6 +2799,10 @@ def cek_pekerja_idp(realm):
         jenis = sorted(x.get("type") for x in (r.json() if r.status == 200 else []))
         periksa(r.status == 200 and "password" in jenis,
                 f"[{realm}] worker melihat pengguna berkredensial (prasyarat penolakan email aktivasi/hapus yatim)", str(jenis))
+
+        # TD-1920: job Rust sesi aktif terhadap Keycloak ini (realm pasien), sebelum sesi token diakhiri di bawah.
+        if realm == "pasien" and tok is not None:
+            cek_job_sesi_rust(realm, uid, user, klaim(tok["access_token"]).get("sid"))
 
         # US-110: sesi aktif aplikasi pasien dan Back Office (realm admin, TD-1964).
         if realm in ("pasien", "admin") and tok is not None:
@@ -5421,14 +5471,16 @@ def jalankan(nama, fungsi, *args):
         return None
 
 
-# Run parsial untuk varian merah (rancangan TD-204 §3.6): nama fungsi skenario realm korporat dipisah koma. Run parsial
+# Run parsial untuk varian merah (rancangan TD-204 §3.6): nama fungsi skenario realm korporat (atau realm
+# KC_CHECK_SKENARIO_REALM) dipisah koma. Run parsial
 # TIDAK PERNAH hijau (selalu keluar 1); hanya untuk membaca asersi mana yang merah. keycloak-check.sh dan verify tidak
 # menyetelnya.
 SKENARIO_PARSIAL = [x.strip() for x in (os.environ.get("KC_CHECK_SKENARIO") or "").split(",") if x.strip()]
 
 
 def main_parsial():
-    realm = "korporat"
+    # Bawaan korporat; KC_CHECK_SKENARIO_REALM memilih realm lain (mis. pasien untuk cek_pekerja_idp, TD-1920).
+    realm = os.environ.get("KC_CHECK_SKENARIO_REALM") or "korporat"
     asli = smtp_ke_penangkap(realm) if WA_AKTIF else None
     try:
         for nama in SKENARIO_PARSIAL:

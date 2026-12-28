@@ -22,6 +22,8 @@
 #       `email-relay` (rs-backend email-relay, sertifikat dari CA uji yang dibangkitkan saat test, dipercaya
 #       lewat conf/truststores Keycloak) → tiruan SES HTTPS yang memvalidasi SigV4 (SesTiruan.java). Kunci
 #       akses SES (contoh fiktif AWS) dibaca relay dari OpenBao dev sekali pakai. Tidak ada panggilan ke AWS.
+#       TD-1920: juga menjalankan test Rust job sesi IdP (identity_session_keycloak) terhadap Keycloak ini dengan
+#       PostgreSQL sekali pakai (scripts/db-ephemeral.sh; butuh sqlx-cli 0.9.1 seperti verify).
 #   "rinci" mencetak setiap baris LULUS; tanpa itu hanya galat dan ringkasan.
 #   KC_CHECK_WA_MODE=reverse bash scripts/keycloak-check.sh ephemeral [rinci]
 #       Verifikasi WhatsApp mode reverse (ADR-037, CR-062 R5, TD-772): Keycloak ephemeral dengan factor-mode=reverse dan
@@ -614,6 +616,12 @@ export KC_CHECK_SINK_CONTAINER="$SINK" KC_CHECK_SINK_PORT="$SINK_PORT"
 # dinaikkan dari run hijau 2026-12-04 (ephemeral 1317, compose 1264). EN-17 (realm nakes): ephemeral dinaikkan dari run
 # hijau 2026-12-13 (2716 lulus, empat realm); compose belum diukur ulang dengan realm nakes.
 export KC_CHECK_WA_WAJIB=1
+# TD-1920: mode ephemeral (keluar) juga menjalankan test Rust job worker IdP `idp_list_sessions`/`idp_end_session` terhadap
+# Keycloak ini (apps/rs-backend/tests/identity_session_keycloak.rs lewat scripts/db-ephemeral.sh, dipanggil skenario worker
+# IdP realm pasien di keycloak_check.py dengan URL, secret worker, dan ID sesi sebagai variabel lingkungan RS_KC_E2E_*).
+if [ "$MODE" = "ephemeral" ] && [ "$KC_CHECK_WA_MODE" = "outbound" ]; then
+  export KC_CHECK_RUST_SESI=1
+fi
 if [ "$KC_CHECK_WA_MODE" = "reverse" ]; then
   # TD-772: hanya skenario reverse korporat dan pasien; batas bawah = run hijau pertama 2026-12-19 (86 lulus).
   export KC_CHECK_MIN_LULUS=86

@@ -9,7 +9,10 @@
 //!
 //! Positif: hasil diterima untuk peserta tertaut, ditahan sampai kehadiran berlaku Hadir dengan konfirmasi identitas
 //! (AC4), lalu tampil hanya di akun tertaut (daftar, nilai, unduh PDF dengan E-12), koreksi = versi baru dan notifikasi
-//! hanya setelah dirilis; konfirmasi identitas lewat Back Office dan lewat pesan kehadiran klinik.
+//! hanya setelah dirilis; konfirmasi identitas lewat Back Office dan lewat pesan kehadiran klinik. TD-2701: hasil yang
+//! ditahan diberitahukan ("tersedia", kotak notifikasi + email, tanpa nilai) tepat satu kali saat dirilis, termasuk saat
+//! pencatatan diulang, dikoreksi bolak-balik, atau dicatat bersamaan; rilis saat diterima tetap satu pemberitahuan;
+//! hasil yang masih ditahan (Hadir tanpa konfirmasi, Tidak hadir) dan peserta lain tidak diberi tahu.
 //!
 //! Negatif (aturan-kerja §1 T1): akun pasien lain (`404 3001` seragam + E-05 gagal), HR dan akun perusahaan (realm
 //! `korporat` ditolak di rute pasien, dan tidak ada rute HR yang mengembalikan nilai hasil lengkap), admin Ruang Sehat
@@ -180,7 +183,8 @@ async fn world() -> World {
     .unwrap();
     sqlx::query(
         "INSERT INTO app.corporate_fee_tax_treatment (id, fee_kind, tax_treatment, effective_from) \
-         VALUES ($1, 'payment_fee', 'taxable', now())",
+         VALUES ($1, 'payment_fee', 'taxable', now()) \
+         ON CONFLICT (fee_kind, effective_from) WHERE deleted_at IS NULL DO NOTHING",
     )
     .bind(new_id())
     .execute(&app)
@@ -1146,6 +1150,40 @@ impl World {
         .unwrap()
     }
 
+    /// Job email "hasil lab tersedia" untuk hasil `result` (kunci deduplikasi memuat kode kejadian dan ID hasil).
+    async fn available_emails(&self, result: Uuid) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM app.job WHERE dedupe_key LIKE '%:lab_result_available:' || $1 || ':%'",
+        )
+        .bind(result.hyphenated().to_string())
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Baris penanda rilis hasil `result` (TD-2701).
+    async fn release_marks(&self, result: Uuid) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM app.lab_result_release_notice WHERE lab_result_id = $1",
+        )
+        .bind(result)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Klinik pelaksana mengirim kehadiran satu peserta (kunci idempotensi baru).
+    async fn attend_partner(&self, clinic: &str, m: Member, status: &str, identity: bool) -> Resp {
+        self.partner_post(
+            clinic,
+            ATTENDANCE,
+            Some(&idem()),
+            &json!({"records": [{"participant_ref": m.reference.to_string(), "status": status,
+                                 "identity_confirmed": identity}]}),
+        )
+        .await
+    }
+
     /// Perusahaan, pesanan lunas berjadwal kemarin, Layanan Pelanggan, dan token klinik pelaksana terintegrasi.
     async fn ready(&self) -> (Company, Billed, String, String) {
         let (c, b, cs) = self.scheduled_order().await;
@@ -1286,9 +1324,15 @@ async fn participant_sees_full_results_only_after_identity_confirmed_attendance(
         })
         .collect();
     assert_eq!(flags, vec![(2, false), (1, true)]);
+    // TD-2701: rilis lewat pesan kehadiran memberi tahu "tersedia", lalu koreksi memberi tahu "dikoreksi".
     let notices = w.notices(result).await;
-    assert_eq!(notices.len(), 1, "{notices:?}");
-    assert_eq!(notices[0].0, p.account);
+    assert_eq!(
+        notices,
+        vec![
+            (p.account, "lab_result_available".to_string()),
+            (p.account, "lab_result_corrected".to_string())
+        ]
+    );
 
     // Kehadiran dikoreksi menjadi Tidak hadir: hasil ditahan lagi pada permintaan berikutnya.
     let r = w.attend_id(&cs, b.order, &[(ani, "absent", false)]).await;
@@ -1297,10 +1341,11 @@ async fn participant_sees_full_results_only_after_identity_confirmed_attendance(
     let r = w.patient_get(&p, &detail_path(v1)).await;
     assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
 
-    // Konfirmasi identitas lewat Back Office: dirilis lagi.
+    // Konfirmasi identitas lewat Back Office: dirilis lagi, tanpa pemberitahuan kedua (TD-2701).
     let r = w.attend_id(&cs, b.order, &[(ani, "attended", true)]).await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(items(&w.patient_get(&p, LIST).await).len(), 1);
+    assert_eq!(w.notices(result).await.len(), 2);
 }
 
 // trace: US-1915 AC2 (KU-03), ADR-028 butir 3 (hasil lengkap tanpa jalur baca HR/admin), US-1914 AC3, invarian kanal
@@ -1576,4 +1621,176 @@ async fn intake_rejects_unlinked_deleted_foreign_and_unscheduled_participants() 
         )
         .await;
     assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
+}
+
+// trace: TD-2701 (pemberitahuan saat hasil yang ditahan dirilis), US-1915 AC4, UP-87; AB-73 (notifikasi tanpa nilai);
+// ADR-028 butir 2 (hanya akun tertaut)
+#[tokio::test]
+async fn held_result_release_notifies_linked_account_exactly_once() {
+    let w = world().await;
+    let (c, b, cs, clinic) = w.ready().await;
+    let marker = random_hex(3);
+    let ani = w.member(&c, b.order, "Ani Ditahan", None).await;
+    let budi = w.member(&c, b.order, "Budi Tetap Ditahan", None).await;
+    let p = w.linked(&c, b.order, ani).await;
+    let pb = w.linked(&c, b.order, budi).await;
+    for (m, ext) in [(ani, "MCU-TA-1"), (budi, "MCU-TB-1")] {
+        let r = w
+            .send(&clinic, &result_body(m, ext, Some(values(&marker)), None))
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+    let (result, _, _) = w.versions_of(b.order, ani).await[0];
+    let (budi_result, _, _) = w.versions_of(b.order, budi).await[0];
+
+    // Masih ditahan (belum dicatat, lalu Hadir tanpa konfirmasi identitas): tanpa pemberitahuan dan tanpa penanda.
+    assert!(w.notices(result).await.is_empty());
+    let r = w.attend_id(&cs, b.order, &[(ani, "attended", false)]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(w.notices(result).await.is_empty());
+    assert_eq!(w.available_emails(result).await, 0);
+    assert_eq!(w.release_marks(result).await, 0);
+
+    // Hadir + identitas dikonfirmasi: tepat satu pemberitahuan "tersedia" ke akun tertaut (kotak notifikasi + email).
+    let r = w.attend_id(&cs, b.order, &[(ani, "attended", true)]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        w.notices(result).await,
+        vec![(p.account, "lab_result_available".to_string())]
+    );
+    assert_eq!(w.available_emails(result).await, 1);
+    assert_eq!(w.release_marks(result).await, 1);
+    // Tanpa nilai hasil di notifikasi maupun job email (AB-73).
+    let stored: Vec<String> = sqlx::query_scalar(
+        "SELECT params::text FROM app.in_app_notification WHERE target_id = $1 \
+         UNION ALL SELECT payload::text FROM app.job WHERE dedupe_key LIKE '%' || $2 || '%'",
+    )
+    .bind(result)
+    .bind(result.hyphenated().to_string())
+    .fetch_all(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(stored.len(), 2);
+    assert!(stored.iter().all(|s| !s.contains(&marker)), "{stored:?}");
+    // Peserta lain yang masih ditahan tidak ikut diberi tahu.
+    assert!(w.notices(budi_result).await.is_empty());
+    let budi_inbox: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.in_app_notification WHERE recipient_account_id = $1",
+    )
+    .bind(pb.account)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(budi_inbox, 0);
+
+    // Pencatatan ulang yang sama (Back Office dan pesan klinik dengan kunci baru) tidak menulis apa pun.
+    let r = w.attend_id(&cs, b.order, &[(ani, "attended", true)]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = w.attend_partner(&clinic, ani, "attended", true).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["recorded_count"], json!(0));
+    // Koreksi bolak-balik (Tidak hadir -> Hadir dikonfirmasi lewat klinik): dirilis lagi tanpa pemberitahuan kedua.
+    let r = w.attend_id(&cs, b.order, &[(ani, "absent", false)]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = w.attend_partner(&clinic, ani, "attended", true).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["recorded_count"], json!(1));
+    assert_eq!(items(&w.patient_get(&p, LIST).await).len(), 1);
+    assert_eq!(w.notices(result).await.len(), 1);
+    assert_eq!(w.available_emails(result).await, 1);
+    assert_eq!(w.release_marks(result).await, 1);
+
+    // Negatif: peserta yang dicatat Tidak hadir (tanpa konfirmasi identitas) tetap ditahan: tanpa pemberitahuan dan
+    // tanpa penanda.
+    let cici = w.member(&c, b.order, "Cici Tidak Hadir", None).await;
+    let pc = w.linked(&c, b.order, cici).await;
+    let r = w
+        .send(
+            &clinic,
+            &result_body(cici, "MCU-TC-1", Some(values(&marker)), None),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let (cici_result, _, _) = w.versions_of(b.order, cici).await[0];
+    let r = w.attend_partner(&clinic, cici, "absent", false).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(w.notices(cici_result).await.is_empty());
+    assert_eq!(w.available_emails(cici_result).await, 0);
+    assert_eq!(w.release_marks(cici_result).await, 0);
+    assert!(items(&w.patient_get(&pc, LIST).await).is_empty());
+}
+
+// trace: TD-2701 (tepat satu pemberitahuan saat pencatat kehadiran bersamaan), US-1915 AC4
+#[tokio::test]
+async fn concurrent_release_notifies_once() {
+    let w = world().await;
+    let (c, b, cs, clinic) = w.ready().await;
+    let eko = w.member(&c, b.order, "Eko Bersamaan", None).await;
+    let p = w.linked(&c, b.order, eko).await;
+    let r = w
+        .send(
+            &clinic,
+            &result_body(eko, "MCU-TE-1", Some(values(&random_hex(3))), None),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let (result, _, _) = w.versions_of(b.order, eko).await[0];
+
+    // Back Office dan klinik mencatat Hadir + identitas dikonfirmasi bersamaan: pencatat berurutan lewat kunci pesanan;
+    // yang kalah menjawab tanpa perubahan atau konflik sementara, tidak pernah pemberitahuan kedua.
+    let rows = [(eko, "attended", true)];
+    let (r1, r2, r3, r4) = tokio::join!(
+        w.attend_id(&cs, b.order, &rows),
+        w.attend_partner(&clinic, eko, "attended", true),
+        w.attend_id(&cs, b.order, &rows),
+        w.attend_partner(&clinic, eko, "attended", true),
+    );
+    let statuses = [r1.status, r2.status, r3.status, r4.status];
+    assert!(statuses.contains(&200), "{statuses:?}");
+    assert!(
+        statuses.iter().all(|s| *s == 200 || *s == 409),
+        "{statuses:?}"
+    );
+    assert_eq!(
+        w.notices(result).await,
+        vec![(p.account, "lab_result_available".to_string())]
+    );
+    assert_eq!(w.available_emails(result).await, 1);
+    assert_eq!(w.release_marks(result).await, 1);
+}
+
+// trace: TD-2701 (perilaku rilis saat diterima tidak berubah), US-1915 AC4
+#[tokio::test]
+async fn result_released_at_receipt_notifies_once_across_attendance_corrections() {
+    let w = world().await;
+    let (c, b, cs, clinic) = w.ready().await;
+    let dedi = w.member(&c, b.order, "Dedi Langsung Rilis", None).await;
+    let p = w.linked(&c, b.order, dedi).await;
+    let r = w.attend_id(&cs, b.order, &[(dedi, "attended", true)]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Kehadiran sudah dikonfirmasi saat hasil diterima: satu pemberitahuan "tersedia" seperti sebelumnya.
+    let r = w
+        .send(
+            &clinic,
+            &result_body(dedi, "MCU-TD-1", Some(values(&random_hex(3))), None),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let (result, _, _) = w.versions_of(b.order, dedi).await[0];
+    assert_eq!(
+        w.notices(result).await,
+        vec![(p.account, "lab_result_available".to_string())]
+    );
+    assert_eq!(w.available_emails(result).await, 1);
+    assert_eq!(w.release_marks(result).await, 1);
+
+    // Koreksi kehadiran lalu konfirmasi ulang: tidak memberi tahu lagi.
+    let r = w.attend_id(&cs, b.order, &[(dedi, "absent", false)]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = w.attend_id(&cs, b.order, &[(dedi, "attended", true)]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(w.notices(result).await.len(), 1);
+    assert_eq!(w.available_emails(result).await, 1);
+    assert_eq!(w.release_marks(result).await, 1);
 }

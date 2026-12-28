@@ -620,6 +620,45 @@ async fn filtered_pages_follow_name_order_with_cursor() {
     assert_eq!(counts_of(&r)["sent"], 3);
 }
 
+// trace: TD-2762 (NFR-PERF-01): ringkasan jumlah hanya di halaman pertama (tanpa cursor), dengan atau tanpa saringan;
+// halaman lanjutan tanpa field `invitation_counts` (klien memakai jumlah halaman pertama), butirnya tetap lengkap.
+#[tokio::test]
+async fn counts_are_sent_only_on_the_first_page() {
+    let w = world().await;
+    let a = w.company().await;
+    let (order, ids) = w.order(&a, "Halaman Jumlah", 5, &[]).await;
+    let patient = w.patient().await;
+    for id in &ids {
+        w.invitation(&a, order, *id, Shape::Live("send_failed"), 10, patient)
+            .await;
+    }
+    for filter in ["", "&invitation_status=needs_action"] {
+        let first = w.list(&a.hr, order, &format!("?limit=2{filter}")).await;
+        assert_eq!(first.status, 200, "{}", first.body);
+        assert_eq!(counts_of(&first)["total"], 5, "{filter}");
+        assert_eq!(counts_of(&first)["needs_action"], 5, "{filter}");
+        let d = first.json()["data"].clone();
+        assert_eq!(d["has_more"], Value::Bool(true), "{filter}");
+        let cursor = d["next_cursor"].as_str().unwrap().to_string();
+        let next = w
+            .list(&a.hr, order, &format!("?limit=2{filter}&cursor={cursor}"))
+            .await;
+        assert_eq!(next.status, 200, "{}", next.body);
+        assert!(
+            next.json()["data"].get("invitation_counts").is_none(),
+            "{filter}: {}",
+            next.body
+        );
+        assert_eq!(
+            next.json()["data"]["items"].as_array().unwrap().len(),
+            2,
+            "{filter}"
+        );
+    }
+    // Semua halaman tetap memuat setiap peserta tepat sekali.
+    assert_eq!(w.all_pages(&a.hr, order, None).await.len(), 5);
+}
+
 // trace: TD-1360 negatif (isolasi tenant ADR-028 butir 1, KU-03; realm lain ADR-011 butir 3; parameter tidak sah)
 #[tokio::test]
 async fn other_company_other_realm_and_bad_filter_are_rejected_without_leaks() {

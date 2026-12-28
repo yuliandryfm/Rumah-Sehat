@@ -345,6 +345,11 @@ body.rs-korporat--masuk {
   padding-right: 48px;
 }
 
+/* Isian tanpa ikon di kiri (nomor WhatsApp pendaftaran, TD-787): padding kiri sama dengan kanan, bukan ruang ikon 44px. */
+.rs-input--tanpa-ikon {
+  padding-left: 16px;
+}
+
 .rs-input::placeholder {
   color: var(--k-outline);
   opacity: 1;
@@ -592,22 +597,27 @@ body.rs-korporat--masuk {
   color: var(--k-on-surface-variant);
 }
 
+/* Catatan keamanan di kaki panel (TD-787): kalimat utuh yang wajib dibaca, jadi bukan gaya caption/label 12 px
+   berjarak huruf 0.4px (DG §3.3 type.caption "tidak untuk informasi yang wajib dibaca"), melainkan teks isi kecil
+   tanpa jarak huruf seperti .rs-catatan-kecil (TD-773; DG type.bodySm web 13 px, tinggi baris >= 1,3x). Ikon rata
+   baris pertama saat kalimat dibungkus menjadi dua baris di ponsel. */
 .rs-keamanan {
   display: flex;
-  align-items: center;
-  gap: 4px;
+  align-items: flex-start;
+  gap: 8px;
   color: var(--k-on-surface-variant);
-  font-family: var(--k-font-judul);
-  font-size: 12px;
-  line-height: 16px;
-  letter-spacing: 0.4px;
-  font-weight: 600;
+  font-family: var(--k-font-isi);
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: 0;
+  font-weight: 400;
 }
 
 .rs-keamanan__ikon {
   color: var(--k-primary);
   display: inline-flex;
   flex-shrink: 0;
+  margin-top: 1px;
 }
 
 /* sm (640 px): blok "belum terdaftar" menjadi baris. */

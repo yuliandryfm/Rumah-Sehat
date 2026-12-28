@@ -2,7 +2,9 @@
 //! (coding-standards §2.5); permintaan menolak field yang tidak dikenal. DTO berisi data pribadi memakai `Debug`
 //! manual tanpa nilai (KEPUTUSAN-122, ADR-005). NIK tidak pernah ada di respons, hanya 4 digit terakhir.
 
-use super::api::{FamilyMemberInput, FamilyMemberView, FamilyRequirementsView};
+use super::api::{
+    FamilyMemberInput, FamilyMemberView, FamilyRequirementsView, HistoryRecipientView,
+};
 use super::dto::{DtoError, IdentityStatusDto};
 use super::profile_dto::SexDto;
 use crate::openapi::envelope_schema;
@@ -385,6 +387,81 @@ envelope_schema!(
     /// Bentuk dokumentasi respons daftar anggota keluarga.
     FamilyMemberListEnvelope {
         data: FamilyMemberListDto
+    }
+);
+
+/// Satu penerima layanan untuk pilihan "Tampilkan untuk" di riwayat konsultasi dan hasil lab (TD-1641).
+#[derive(Serialize, ToSchema)]
+pub(super) struct HistoryRecipientDto {
+    /// ID penerima layanan; kirim sebagai `care_recipient_id` di `GET /patient/v1/consultation-bookings` atau
+    /// `GET /patient/v1/lab-results`.
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")]
+    pub(super) care_recipient_id: String,
+    #[schema(example = "Ani Santoso")]
+    pub(super) full_name: String,
+    /// `true` untuk pemilik akun sendiri.
+    pub(super) is_account_owner: bool,
+    /// Hubungan dengan pemilik akun; `null` untuk pemilik akun.
+    #[schema(nullable)]
+    pub(super) relationship: Option<RelationshipDto>,
+    /// `true` bila anggota keluarga sudah dihapus: hanya untuk membuka riwayat (US-310 AC3), tidak dapat dipesan.
+    pub(super) is_deleted: bool,
+}
+
+impl fmt::Debug for HistoryRecipientDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HistoryRecipientDto")
+            .field("care_recipient_id", &self.care_recipient_id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl HistoryRecipientDto {
+    fn from_view(v: HistoryRecipientView) -> Result<Self, DtoError> {
+        Ok(Self {
+            care_recipient_id: v.care_recipient_id.hyphenated().to_string(),
+            full_name: v.full_name,
+            is_account_owner: v.is_account_owner,
+            relationship: v
+                .relationship
+                .as_deref()
+                .map(RelationshipDto::parse)
+                .transpose()?,
+            is_deleted: v.deleted,
+        })
+    }
+}
+
+/// Penerima layanan untuk saringan riwayat: pemilik akun, anggota keluarga aktif (urut ditambahkan), lalu anggota
+/// keluarga yang sudah dihapus dan punya riwayat layanan.
+#[derive(Serialize, ToSchema)]
+pub(super) struct HistoryRecipientListDto {
+    pub(super) items: Vec<HistoryRecipientDto>,
+}
+
+impl fmt::Debug for HistoryRecipientListDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HistoryRecipientListDto")
+            .field("count", &self.items.len())
+            .finish()
+    }
+}
+
+impl HistoryRecipientListDto {
+    pub(super) fn from_views(v: Vec<HistoryRecipientView>) -> Result<Self, DtoError> {
+        Ok(Self {
+            items: v
+                .into_iter()
+                .map(HistoryRecipientDto::from_view)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar penerima layanan untuk saringan riwayat.
+    HistoryRecipientListEnvelope {
+        data: HistoryRecipientListDto
     }
 );
 

@@ -43,6 +43,7 @@ use tokio::net::TcpListener;
 
 const MEMBERS: &str = "/patient/v1/family-members";
 const REQUIREMENTS: &str = "/patient/v1/family-member-requirements";
+const HISTORY_RECIPIENTS: &str = "/patient/v1/history-recipients";
 /// Tanggal lahir dewasa dan anak (batas usia dewasa 17 tahun, `[USER]` KEPUTUSAN-2804).
 const ADULT_BIRTH: &str = "1991-02-02";
 const CHILD_BIRTH: &str = "2018-05-20";
@@ -1164,6 +1165,7 @@ async fn every_family_endpoint_rejects_missing_invalid_inactive_revoked_and_admi
     });
     let endpoints: Vec<(&'static str, String, Option<&Value>)> = vec![
         ("GET", MEMBERS.to_string(), None),
+        ("GET", HISTORY_RECIPIENTS.to_string(), None),
         ("POST", MEMBERS.to_string(), Some(&add_body)),
         (
             "GET",
@@ -1436,4 +1438,95 @@ async fn withdrawal_in_progress_wins_over_a_concurrent_family_member_change() {
     let r = f.send("GET", &member_path(member), &t, None).await;
     assert_eq!(r.json()["data"]["full_name"], "Anggota Sintetis");
     assert_eq!(audit_events("e_15", member).await.len(), events_before);
+}
+
+fn recipient_ids(r: &Resp) -> Vec<String> {
+    r.json()["data"]["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("bukan daftar: {}", r.body))
+        .iter()
+        .map(|i| i["care_recipient_id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+// trace: TD-1641 (US-310 AC3, US-109 AC3, wireframe A06 layar 5 "Tampilkan untuk"; KEPUTUSAN-2722, KEPUTUSAN-2801):
+// sumber pilihan penerima layanan riwayat = pemilik akun dan anggota keluarga aktif; anggota keluarga yang sudah
+// dihapus TANPA riwayat layanan tidak ikut (opsi B; yang punya riwayat diuji di ordering_consultation_booking.rs);
+// baris yang sudah dianonimkan tidak ikut; penerima layanan akun lain tidak pernah tampil (KU-03, ADR-012); tanpa NIK;
+// daftar anggota keluarga biasa tetap hanya yang aktif
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn history_recipients_hide_deleted_members_without_history_and_other_accounts() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let p = new_patient(f.pool()).await;
+    let q = new_patient(f.pool()).await;
+    let t = f.token(&p);
+
+    // Belum ada anggota keluarga: hanya pemilik akun.
+    let r = f.send("GET", HISTORY_RECIPIENTS, &t, None).await;
+    assert_eq!((r.status, code(&r).as_str()), (200, "0000"), "{}", r.body);
+    common::assert_sukses("GET", "/patient/v1/history-recipients");
+    assert_eq!(
+        recipient_ids(&r),
+        [p.owner_care_recipient_id.hyphenated().to_string()]
+    );
+
+    let removed = new_family_member(f.pool(), p.account_id).await;
+    let kept = f.add_ok(&p, CHILD_BIRTH, &synthetic_nik()).await;
+    let anonymized = new_family_member(f.pool(), p.account_id).await;
+    let foreign = new_family_member(f.pool(), q.account_id).await;
+    for id in [removed, anonymized] {
+        let r = f.send("DELETE", &member_path(id), &t, None).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+    sqlx::query!(
+        "UPDATE app.care_recipient SET anonymized_at = now() WHERE id = $1",
+        anonymized
+    )
+    .execute(f.pool())
+    .await
+    .unwrap();
+
+    let r = f.send("GET", HISTORY_RECIPIENTS, &t, None).await;
+    assert_eq!((r.status, code(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(
+        recipient_ids(&r),
+        [
+            p.owner_care_recipient_id.hyphenated().to_string(),
+            kept.hyphenated().to_string(),
+        ]
+    );
+    assert!(
+        !r.body.contains(&removed.to_string()),
+        "anggota terhapus tanpa riwayat tidak ikut"
+    );
+    let items = r.json()["data"]["items"].clone();
+    assert_eq!(items[0]["is_account_owner"], true);
+    assert_eq!(items[0]["relationship"], Value::Null);
+    assert_eq!(items[0]["is_deleted"], false);
+    assert_eq!(items[1]["is_account_owner"], false);
+    assert_eq!(items[1]["relationship"], "child");
+    assert_eq!(items[1]["full_name"], "Anggota Sintetis");
+    assert_eq!(items[1]["is_deleted"], false);
+    assert!(!r.body.contains(&foreign.to_string()));
+    assert!(!r.body.contains(&anonymized.to_string()));
+    assert!(!r.body.contains(&q.owner_care_recipient_id.to_string()));
+    for item in items.as_array().unwrap() {
+        assert!(item.get("nik_last4").is_none(), "tanpa NIK: {item}");
+    }
+
+    // Daftar anggota keluarga biasa (pemesanan, pengelolaan) tetap tanpa yang dihapus.
+    let r = f.send("GET", MEMBERS, &t, None).await;
+    assert_eq!(recipient_ids(&r), [kept.hyphenated().to_string()]);
+
+    // Akun lain hanya melihat penerima layanannya sendiri.
+    let r = f.send("GET", HISTORY_RECIPIENTS, &f.token(&q), None).await;
+    assert_eq!(
+        recipient_ids(&r),
+        [
+            q.owner_care_recipient_id.hyphenated().to_string(),
+            foreign.hyphenated().to_string(),
+        ]
+    );
+    assert!(!r.body.contains(&removed.to_string()));
 }

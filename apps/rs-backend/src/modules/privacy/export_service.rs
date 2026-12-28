@@ -442,10 +442,16 @@ async fn assemble(
     let orders = ordering::orders_for_data_export(ctx.pool, ctx.keyring, patient_id, order_scope)
         .await
         .map_err(ordering_error)?;
+    // Pembayaran per halaman pesanan yang sama (TD-2365): larik ID per query terbatas; hasil per pesanan digabung.
     let order_ids: Vec<Uuid> = orders.iter().map(|o| o.order_id).collect();
-    let payments = payment::patient_order_payments_for_data_export(ctx.pool, &order_ids)
-        .await
-        .map_err(|_| ExportError::Unavailable)?;
+    let mut payments = HashMap::new();
+    for page in order_ids.chunks(ordering::EXPORT_ORDER_BATCH) {
+        payments.extend(
+            payment::patient_order_payments_for_data_export(ctx.pool, page)
+                .await
+                .map_err(|_| ExportError::Unavailable)?,
+        );
+    }
     // Kotak notifikasi milik akun (pemilik akun), bukan milik anggota keluarga.
     let notifications = if subject.is_account_owner {
         notification::inbox_for_data_export(ctx.pool, principal.account_id())

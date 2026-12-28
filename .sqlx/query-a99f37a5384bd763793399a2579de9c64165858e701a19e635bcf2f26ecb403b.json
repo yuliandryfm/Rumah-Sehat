@@ -1,0 +1,71 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT cr.id, cr.is_account_owner, cr.relationship, cr.full_name,\n                  cr.deleted_at IS NOT NULL AS \"deleted!\"\n           FROM app.patient p\n           JOIN app.care_recipient cr ON cr.patient_id = p.id\n           WHERE p.account_id = $1 AND p.deleted_at IS NULL AND cr.anonymized_at IS NULL\n           ORDER BY cr.is_account_owner DESC, cr.deleted_at IS NOT NULL, cr.created_at, cr.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "is_account_owner",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "is_account_owner"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "relationship",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "relationship"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "full_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "full_name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "deleted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      null
+    ]
+  },
+  "hash": "a99f37a5384bd763793399a2579de9c64165858e701a19e635bcf2f26ecb403b"
+}

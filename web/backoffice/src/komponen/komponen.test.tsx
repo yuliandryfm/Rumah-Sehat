@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,6 +79,29 @@ describe("KerangkaBackoffice (CR-055 arah 4 hijau: pita tab di atas, tanpa navig
     expect(form?.getAttribute("method")).toBe("post");
     expect(form?.getAttribute("action")).toBe("/auth/logout");
     expect(form?.querySelector<HTMLInputElement>("input[name=csrf_token]")?.value).toBe("token-csrf-uji");
+  });
+
+  test("TD-585: Keluar dikirim → tombol berstatus memuat dan terkunci, kiriman kedua dibatalkan; bfcache memulihkan", () => {
+    render(
+      <KerangkaBackoffice profil={null} csrfToken="token-csrf-uji" daftarMenu={MENU} klienAntrean={klienUji()}>
+        <p>isi</p>
+      </KerangkaBackoffice>,
+    );
+    const form = screen.getByRole("button", { name: "Keluar" }).closest("form");
+    if (form === null) throw new Error("formulir tidak ada");
+    expect(fireEvent.submit(form)).toBe(true);
+    const tombol = screen.getByRole("button", { name: "Sedang keluar..." });
+    expect(tombol.getAttribute("aria-busy")).toBe("true");
+    expect(tombol.getAttribute("aria-disabled")).toBe("true");
+    expect(tombol.querySelector(".rs-spinner")).not.toBeNull();
+    expect(fireEvent.submit(form)).toBe(false);
+    expect(fireEvent.click(tombol)).toBe(false);
+    act(() => {
+      const e = new Event("pageshow") as PageTransitionEvent;
+      Object.defineProperty(e, "persisted", { value: true });
+      window.dispatchEvent(e);
+    });
+    expect(screen.getByRole("button", { name: "Keluar" }).getAttribute("aria-busy")).toBeNull();
   });
 
   test("CR-063: tab = Beranda aplikasi + menu aplikasi dari URL yang boleh dilihat sub-peran; halaman aktif aria-current", () => {

@@ -717,11 +717,12 @@ impl World {
     /// baris berlaku); test yang bergantung pada ketiadaannya memeriksa keadaan dulu.
     async fn payment_fee_tax(&self) -> Uuid {
         let id = new_id();
-        sqlx::query!(
+        sqlx::query(
             "INSERT INTO app.corporate_fee_tax_treatment (id, fee_kind, tax_treatment, effective_from) \
-             VALUES ($1, 'payment_fee', 'taxable', now())",
-            id,
-        )
+             VALUES ($1, 'payment_fee', 'taxable', now()) \
+             ON CONFLICT (fee_kind, effective_from) WHERE deleted_at IS NULL DO NOTHING",
+            )
+        .bind(id)
         .execute(&self.app)
         .await
         .unwrap();
