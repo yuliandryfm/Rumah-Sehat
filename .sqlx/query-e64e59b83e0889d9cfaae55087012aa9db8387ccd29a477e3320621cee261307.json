@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT patient_order_id FROM app.claim WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "patient_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "claim",
+            "name": "patient_order_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e64e59b83e0889d9cfaae55087012aa9db8387ccd29a477e3320621cee261307"
+}

@@ -6,7 +6,8 @@
 //!
 //! Skenario: hanya tenaga kesehatan siap melayani (AB-54) dengan slot di masa depan yang tampil; negatif per syarat
 //! (menunggu/ditolak verifikasi, terhapus, akun nonaktif, SIP berakhir atau belum disetujui, STR belum disetujui,
-//! klinik nonaktif atau belum terintegrasi, tanpa tarif, tarif baru berlaku nanti, hanya slot lampau/terhapus); harga
+//! klinik nonaktif atau belum terintegrasi, tanpa tarif, tarif baru berlaku nanti, hanya slot lampau/terhapus, profesi
+//! bertanda PPN `taxable` atau belum ditandai, TD-1204); harga
 //! = tarif berlaku terbaru + margin klinik; kartu tanpa data pribadi lain, tarif rekanan, dan margin; filter jenis dan
 //! nama; urutan slot terdekat lalu nama lalu ID dan halaman berkursor (termasuk cursor tenaga kesehatan
 //! yang tidak lagi tampil); hasil kosong tanpa galat; kartu dan slot dengan 404 seragam; parameter tidak valid; token
@@ -47,6 +48,25 @@ struct Fixture {
 impl Fixture {
     async fn new() -> Self {
         let pool = files::app_pool().await;
+        // Tanda PPN per profesi (KEPUTUSAN-2287; hanya `exempt` dapat dipesan dan ditawarkan, TD-1204). Nilai dokter
+        // dan psikolog sama dengan `ordering_consultation_booking.rs` (database efemeral bersama; baris yang sudah ada
+        // tidak diubah). Tenaga medis sengaja tanpa tanda (belum ditandai Keuangan).
+        for (profession, tax) in [
+            ("doctor", "exempt"),
+            ("psychologist", "taxable"),
+            ("physiotherapist", "exempt"),
+        ] {
+            sqlx::query(
+                "INSERT INTO app.consultation_tax_treatment (id, profession, tax_treatment) VALUES ($1, $2, $3) \
+                 ON CONFLICT (profession) WHERE deleted_at IS NULL DO NOTHING",
+            )
+            .bind(new_id())
+            .bind(profession)
+            .bind(tax)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
         let keys = TestKeys::generate();
         let storage = Arc::new(common::unused_file_storage());
         let state = AppState::new(
@@ -352,13 +372,13 @@ async fn search_shows_only_ready_health_workers_with_future_slots_and_priced_car
     let a_chat = slot(&f.pool, a, "chat", 5).await;
     let a_video = slot(&f.pool, a, "video", 3).await;
 
-    // B: psikolog, SIP berakhir hari ini (masih berlaku menurut tanggal WIB).
+    // B: fisioterapis, SIP berakhir hari ini (masih berlaku menurut tanggal WIB).
     let b = health_worker(
         &f.pool,
         k,
-        &format!("B Psikolog {t}"),
+        &format!("B Fisio {t}"),
         Shape {
-            profession: "psychologist",
+            profession: "physiotherapist",
             sip_days: 0,
             ..READY
         },
@@ -427,6 +447,23 @@ async fn search_shows_only_ready_health_workers_with_future_slots_and_priced_car
         ),
         ("X KlinikNonaktif", inactive_clinic, READY),
         ("X KlinikBelumTerintegrasi", unintegrated, READY),
+        // Tanda PPN profesi bukan `exempt` (KEPUTUSAN-2287, TD-1204): pemesanan `3213`, jadi tidak ditawarkan.
+        (
+            "X PsikologKenaPpn",
+            k,
+            Shape {
+                profession: "psychologist",
+                ..READY
+            },
+        ),
+        (
+            "X TenagaMedisBelumDitandai",
+            k,
+            Shape {
+                profession: "medical_staff",
+                ..READY
+            },
+        ),
     ] {
         let hw = health_worker(&f.pool, partner, &format!("{label} {t}"), shape).await;
         rate(&f.pool, hw, "chat", 50_000, 30, 0).await;
@@ -457,7 +494,7 @@ async fn search_shows_only_ready_health_workers_with_future_slots_and_priced_car
     assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
     common::assert_sukses("GET", "/patient/v1/health-workers");
     // Urut slot terdekat (KEPUTUSAN-2023): dr. A (video 3 jam lagi) sebelum B (4 jam lagi) walau namanya lebih akhir.
-    assert_eq!(names(&r), [format!("dr. A {t}"), format!("B Psikolog {t}")]);
+    assert_eq!(names(&r), [format!("dr. A {t}"), format!("B Fisio {t}")]);
     assert_eq!(r.json()["data"]["has_more"], false, "{}", r.body);
 
     let list = items(&r);
@@ -519,26 +556,26 @@ async fn search_shows_only_ready_health_workers_with_future_slots_and_priced_car
         assert!(!r.body.contains(forbidden), "{forbidden}: {}", r.body);
     }
     let card_b = &list[1];
-    assert_eq!(card_b["profession"], "psychologist");
+    assert_eq!(card_b["profession"], "physiotherapist");
     assert_eq!(card_b["modes"].as_array().unwrap().len(), 1);
     assert_eq!(card_b["modes"][0]["price_idr"], 132_000);
 
     // Filter jenis (AC1).
     let r = f
         .get(&format!(
-            "/patient/v1/health-workers?q={t}&profession=psychologist"
+            "/patient/v1/health-workers?q={t}&profession=physiotherapist"
         ))
         .await;
-    assert_eq!(names(&r), [format!("B Psikolog {t}")]);
+    assert_eq!(names(&r), [format!("B Fisio {t}")]);
     let r = f
         .get(&format!(
-            "/patient/v1/health-workers?q={t}&profession=physiotherapist"
+            "/patient/v1/health-workers?q={t}&profession=psychologist"
         ))
         .await;
     assert_eq!(
         (r.status, items(&r).len()),
         (200, 0),
-        "AC3: kosong bukan galat"
+        "AC3: kosong bukan galat (psikolog kena PPN tidak ditawarkan)"
     );
     // Pencarian nama tidak peka huruf besar/kecil, sebagai teks biasa.
     let r = f

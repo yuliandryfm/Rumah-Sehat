@@ -20,6 +20,8 @@
 //! yang belum disetujui, `3219` hapus anggota keluarga dengan sesi Terkonfirmasi/Berlangsung. TD-1642: detail pesanan
 //! akun lain `3001` identik dengan "tidak ada" + E-05 hasil gagal. TD-1640: detail pesanan anggota keluarga (juga yang
 //! sudah dihapus) dicatat E-05 hasil berhasil; detail sendiri dan akun lain tidak.
+//! US-303 AC1 (TD-1002, TD-1204): daftar slot dan kartu tenaga kesehatan hanya menawarkan slot yang akan diterima
+//! pemesanan (tidak sedang ditahan, sisa waktu bayar ≥ 5 menit menurut jam aplikasi, profesi bertanda PPN `exempt`).
 //! Tanpa variabel database, test GAGAL (tidak dilewati).
 #![allow(
     clippy::unwrap_used,
@@ -3884,4 +3886,389 @@ async fn consultation_confirmed_after_a_reminder_time_never_gets_that_reminder()
         "{items:?}"
     );
     assert_eq!(items.len(), 3, "{items:?}");
+}
+
+impl World {
+    async fn enter_room(&self, p: &Patient, order: Uuid) -> Resp {
+        let r = self
+            .post(p, &format!("{BOOK}/{order}/room-entries"), None, &json!({}))
+            .await;
+        assert_eq!(r.header("cache-control"), Some("no-store"));
+        r
+    }
+
+    /// Kejadian kehadiran sesi pesanan `order`: (peran, akun, jenis, waktu).
+    async fn attendance(&self, order: Uuid) -> Vec<(String, Uuid, String, time::OffsetDateTime)> {
+        sqlx::query_as(
+            "SELECT a.participant_role, a.account_id, a.event_type, a.created_at \
+               FROM app.consultation_attendance_event a \
+               JOIN app.consultation_session s ON s.id = a.consultation_session_id \
+              WHERE s.patient_order_id = $1 ORDER BY a.created_at, a.id",
+        )
+        .bind(order)
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Tenaga kesehatan `f` bergabung di sesi pesanan `order` pada jam `at` (bagian aplikasi tenaga kesehatan belum ada).
+    async fn health_worker_joins(&self, f: &Fixture, order: Uuid, at: time::OffsetDateTime) {
+        sqlx::query(
+            "INSERT INTO app.consultation_attendance_event \
+               (id, created_at, created_by, consultation_session_id, participant_role, account_id, event_type) \
+             SELECT $1, $2, $3, s.id, 'health_worker', $3, 'joined' \
+               FROM app.consultation_session s WHERE s.patient_order_id = $4",
+        )
+        .bind(new_id())
+        .bind(at)
+        .bind(f.account_id)
+        .bind(order)
+        .execute(&self.app)
+        .await
+        .unwrap();
+    }
+
+    fn started_events(events: &[Value]) -> usize {
+        events
+            .iter()
+            .filter(|e| e["action_name"] == "patient_order_started")
+            .count()
+    }
+}
+
+// trace: US-305 AC1, US-306 AC1 (bagian pasien; PRD §3.5, ADR-016 butir 3, ADR-038 butir 2): ruang sesi terbuka sejak
+// waktu mulai menurut jam server; waktu bergabung dicatat server; pihak pertama yang bergabung = "Terkonfirmasi →
+// Berlangsung" oleh sistem (alasan participant_joined, E-09) tepat sekali; membuka ulang tidak menambah baris, tidak
+// menggeser waktu bergabung pertama, dan tidak menulis event baru (KU-05); kehadiran tenaga kesehatan terlihat.
+// NEG: sebelum mulai = 3239 tanpa efek; sesudah akhir jadwal = 3240 tanpa efek (US-305 AC4, US-306 AC3)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn patient_opens_the_room_from_the_start_and_the_first_join_starts_the_session_once() {
+    let clock = Arc::new(ShiftClock::default());
+    let w = world_with(Some(LIMITS), Arc::clone(&clock) as Arc<dyn Clock>).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let (order, _slot) = w.confirmed(&p, &f, 120).await;
+    let confirmed_version = w.version_of(order).await;
+    let start = session_start(&w, order).await;
+
+    // Sebelum waktu mulai: 3239, tanpa kehadiran dan tanpa perubahan status.
+    clock.shift(time::Duration::minutes(100));
+    let early = w.enter_room(&p, order).await;
+    assert_eq!(
+        (early.status, rc(&early).as_str()),
+        (409, "3239"),
+        "{}",
+        early.body
+    );
+    common::assert_gagal(
+        "POST",
+        "/patient/v1/consultation-bookings/{order_id}/room-entries",
+    );
+    assert!(w.attendance(order).await.is_empty());
+    assert_eq!(w.status(order).await.0, "confirmed");
+
+    // Pihak pertama bergabung: Berlangsung, kehadiran pasien dicatat dengan jam server aplikasi.
+    clock.shift(time::Duration::minutes(121));
+    let first = w.enter_room(&p, order).await;
+    assert_eq!(
+        (first.status, rc(&first).as_str()),
+        (200, "0000"),
+        "{}",
+        first.body
+    );
+    common::assert_sukses(
+        "POST",
+        "/patient/v1/consultation-bookings/{order_id}/room-entries",
+    );
+    let data = first.json()["data"].clone();
+    assert_eq!(data["order_id"], order.hyphenated().to_string());
+    assert_eq!(data["status"], "in_progress");
+    assert_eq!(data["consultation_mode"], "chat");
+    assert_eq!(data["health_worker_joined"], false);
+    let joined_at = data["patient_joined_at"].as_str().unwrap().to_string();
+    assert_eq!(
+        w.status(order).await,
+        (
+            "in_progress".to_string(),
+            Some("participant_joined".to_string())
+        )
+    );
+    assert_eq!(w.version_of(order).await, confirmed_version + 1);
+    let actor: String = sqlx::query_scalar(
+        "SELECT actor_type FROM app.order_status_event \
+          WHERE patient_order_id = $1 AND to_status = 'in_progress'",
+    )
+    .bind(order)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(actor, "system");
+    let rows = w.attendance(order).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        (rows[0].0.as_str(), rows[0].1, rows[0].2.as_str()),
+        ("patient", p.account_id, "joined")
+    );
+    // Jam aplikasi (digeser 121 menit), bukan jam database.
+    assert!(rows[0].3 >= start, "{rows:?}");
+    let events = w.events_of(order).await;
+    let started = action_of(&events, "patient_order_started");
+    audit_support::assert_event_complete(started, "e_09");
+    assert!(started.to_string().contains("in_progress"), "{started}");
+    assert!(!started.to_string().contains(COMPLAINT));
+
+    // Membuka ulang ruang: waktu bergabung pertama tetap, tanpa baris, versi, atau event baru.
+    clock.shift(time::Duration::minutes(125));
+    let again = w.enter_room(&p, order).await;
+    assert_eq!(
+        (again.status, rc(&again).as_str()),
+        (200, "0000"),
+        "{}",
+        again.body
+    );
+    assert_eq!(
+        again.json()["data"]["patient_joined_at"],
+        joined_at.as_str()
+    );
+    assert_eq!(w.attendance(order).await.len(), 1);
+    assert_eq!(w.version_of(order).await, confirmed_version + 1);
+    assert_eq!(World::started_events(&w.events_of(order).await), 1);
+
+    // Tenaga kesehatan sudah bergabung: terlihat oleh pasien.
+    w.health_worker_joins(&f, order, start + time::Duration::minutes(3))
+        .await;
+    let both = w.enter_room(&p, order).await;
+    assert_eq!(
+        (both.status, rc(&both).as_str()),
+        (200, "0000"),
+        "{}",
+        both.body
+    );
+    assert_eq!(both.json()["data"]["health_worker_joined"], true);
+    assert_eq!(both.json()["data"]["patient_joined_at"], joined_at.as_str());
+
+    // Sesudah akhir jadwal: 3240 tanpa efek (status tetap Berlangsung sampai aturan US-307).
+    clock.shift(time::Duration::minutes(151));
+    let late = w.enter_room(&p, order).await;
+    assert_eq!(
+        (late.status, rc(&late).as_str()),
+        (409, "3240"),
+        "{}",
+        late.body
+    );
+    assert_eq!(w.attendance(order).await.len(), 2);
+    assert_eq!(w.status(order).await.0, "in_progress");
+}
+
+// trace: US-305 AC5/KU-03 (akun lain = 3001 identik dengan "tidak ada", E-05 hasil gagal, tanpa kehadiran), PRD §3.6
+// (ruang hanya untuk Terkonfirmasi/Berlangsung: belum dibayar dan Selesai = 3005 tanpa efek), ADR-038 butir 2 (sesi
+// yang sudah Berlangsung karena tenaga kesehatan bergabung lebih dulu tidak berpindah status lagi; pasien hanya dicatat
+// hadir, tanpa E-09 baru)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn room_entry_is_refused_for_other_accounts_and_sessions_that_are_not_paid_or_running() {
+    let clock = Arc::new(ShiftClock::default());
+    let w = world_with(Some(LIMITS), Arc::clone(&clock) as Arc<dyn Clock>).await;
+    let p = w.patient().await;
+    let q = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let (running, _) = w.confirmed(&p, &f, 120).await;
+    let (finished, _) = w.confirmed(&p, &f, 180).await;
+    let unpaid_slot = w.slot(f.health_worker_id, 240).await;
+    let unpaid = order_of(&w.book(&p, f.health_worker_id, unpaid_slot).await);
+    clock.shift(time::Duration::minutes(121));
+
+    // Akun lain: 3001 identik dengan pesanan yang tidak ada, E-05 hasil gagal, tanpa kehadiran dan status tetap.
+    let foreign = w.enter_room(&q, running).await;
+    let missing = w.enter_room(&q, new_id()).await;
+    assert_eq!((foreign.status, rc(&foreign).as_str()), (404, "3001"));
+    assert_eq!((missing.status, rc(&missing).as_str()), (404, "3001"));
+    let strip = |r: &Resp| {
+        let mut v = r.json();
+        v["metadata"]["correlation_id"] = Value::Null;
+        v
+    };
+    assert_eq!(strip(&foreign), strip(&missing));
+    assert!(w.attendance(running).await.is_empty());
+    assert_eq!(w.status(running).await.0, "confirmed");
+    let mut denied = Vec::new();
+    for _ in 0..100 {
+        denied = w.e05_of_object(running).await;
+        if !denied.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(denied.len(), 1, "{denied:?}");
+    assert_eq!(denied[0]["outcome"], "failure");
+    assert_eq!(
+        denied[0]["actor_account_id"],
+        q.account_id.hyphenated().to_string()
+    );
+
+    // Belum dibayar: 3005 tanpa efek (status diperiksa sebelum jendela waktu).
+    let r = w.enter_room(&p, unpaid).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+    assert!(w.attendance(unpaid).await.is_empty());
+    assert_eq!(w.status(unpaid).await.0, "awaiting_payment");
+
+    // Selesai: 3005 tanpa efek.
+    let v = w.version_of(finished).await;
+    w.advance(finished, v + 1, "confirmed", "in_progress").await;
+    w.advance(finished, v + 2, "in_progress", "completed").await;
+    let r = w.enter_room(&p, finished).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+    assert!(w.attendance(finished).await.is_empty());
+
+    // Sudah Berlangsung (tenaga kesehatan lebih dulu): pasien dicatat hadir, tanpa event status baru.
+    let v = w.version_of(running).await;
+    w.advance(running, v + 1, "confirmed", "in_progress").await;
+    let r = w.enter_room(&p, running).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.json()["data"]["status"], "in_progress");
+    assert_eq!(w.version_of(running).await, v + 1);
+    let rows = w.attendance(running).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!((rows[0].0.as_str(), rows[0].1), ("patient", p.account_id));
+    assert_eq!(World::started_events(&w.events_of(running).await), 0);
+}
+
+/// ID slot halaman pertama daftar slot pasien satu tenaga kesehatan (US-303), atau status + kode bila bukan `200`.
+async fn offered_slots(w: &World, p: &Patient, hw: Uuid) -> Result<Vec<Uuid>, (u16, String)> {
+    let r = w
+        .get(
+            p,
+            &format!("/patient/v1/health-workers/{hw}/slots?limit=100"),
+        )
+        .await;
+    if r.status != 200 {
+        return Err((r.status, rc(&r)));
+    }
+    Ok(r.json()["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap().parse().unwrap())
+        .collect())
+}
+
+/// Slot terdekat kartu tenaga kesehatan (US-303 AC2), atau status + kode bila bukan `200`.
+async fn card_next_slot(w: &World, p: &Patient, hw: Uuid) -> Result<String, (u16, String)> {
+    let r = w.get(p, &format!("/patient/v1/health-workers/{hw}")).await;
+    if r.status != 200 {
+        return Err((r.status, rc(&r)));
+    }
+    Ok(r.json()["data"]["next_slot_start_at"]
+        .as_str()
+        .unwrap()
+        .to_string())
+}
+
+async fn slot_start_text(w: &World, slot: Uuid) -> String {
+    let t: time::OffsetDateTime =
+        sqlx::query_scalar("SELECT start_at FROM app.consultation_slot WHERE id = $1")
+            .bind(slot)
+            .fetch_one(&w.app)
+            .await
+            .unwrap();
+    t.format(&time::format_description::well_known::Rfc3339)
+        .unwrap()
+}
+
+// trace: US-303 AC1 diselaraskan dengan US-304 AC1 (TD-1002: slot yang sedang ditahan tidak ditawarkan; TD-1204,
+// TD-1304, KEPUTUSAN-2282: slot tampil bila now ≤ B − M dengan jam aplikasi; KEPUTUSAN-2287: profesi tanpa tanda PPN
+// `exempt` tidak tampil) — daftar slot dan kartu sama dengan hasil pemesanan
+#[tokio::test]
+async fn patients_are_offered_only_slots_the_booking_would_accept() {
+    let clock = Arc::new(ShiftClock::default());
+    let w = world_with(Some(LIMITS), Arc::clone(&clock) as Arc<dyn Clock>).await;
+    let a = w.patient().await;
+    let b = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let hw = f.health_worker_id;
+    // Mulai menit ini (B = mulai + PB-02 15 menit, sisa ≥ 14 menit): sudah mulai tetapi masih dapat dipesan (Q2 = C).
+    let started = w.slot(hw, 0).await;
+    // Mulai 12 menit lalu: B − now < M = 5 menit, pemesanan `3208`, jadi tidak ditawarkan.
+    let closing = w.slot(hw, -12).await;
+    let held = w.slot(hw, 120).await;
+    let free = w.slot(hw, 180).await;
+
+    assert_eq!(
+        offered_slots(&w, &b, hw).await.unwrap(),
+        [started, held, free]
+    );
+    assert_eq!(
+        card_next_slot(&w, &b, hw).await.unwrap(),
+        slot_start_text(&w, started).await
+    );
+    let r = w.book(&b, hw, closing).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3208"), "{}", r.body);
+
+    // A menahan slot `held`: tidak ditawarkan ke pasien lain maupun ke A sendiri.
+    let order_a = order_of(&w.book(&a, hw, held).await);
+    assert_eq!(w.holds(order_a).await, 1);
+    assert_eq!(offered_slots(&w, &b, hw).await.unwrap(), [started, free]);
+    assert_eq!(offered_slots(&w, &a, hw).await.unwrap(), [started, free]);
+    let r = w.book(&b, hw, held).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3208"), "{}", r.body);
+
+    // Tenaga kesehatan yang satu-satunya slotnya ditahan tidak tampil (kartu dan slot `404` seragam).
+    let lone = w.health_worker("doctor", 365).await;
+    let lone_slot = w.slot(lone.health_worker_id, 60).await;
+    let order_lone = order_of(&w.book(&a, lone.health_worker_id, lone_slot).await);
+    let not_found = (404, "3001".to_string());
+    assert_eq!(
+        card_next_slot(&w, &b, lone.health_worker_id)
+            .await
+            .unwrap_err(),
+        not_found
+    );
+    assert_eq!(
+        offered_slots(&w, &b, lone.health_worker_id)
+            .await
+            .unwrap_err(),
+        not_found
+    );
+    // Penahanan habis (pesanan masih menunggu bayar): ditawarkan lagi, dan pemesanan mengambil alih.
+    w.elapse_hold(order_lone).await;
+    assert_eq!(
+        offered_slots(&w, &b, lone.health_worker_id).await.unwrap(),
+        [lone_slot]
+    );
+    let r = w.book(&b, lone.health_worker_id, lone_slot).await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+    assert_eq!(
+        offered_slots(&w, &a, lone.health_worker_id)
+            .await
+            .unwrap_err(),
+        not_found
+    );
+
+    // Jam aplikasi (bukan jam database) menentukan batas: 11 menit kemudian slot `started` tidak lagi ditawarkan.
+    clock.shift(time::Duration::minutes(11));
+    assert_eq!(offered_slots(&w, &b, hw).await.unwrap(), [free]);
+    assert_eq!(
+        card_next_slot(&w, &b, hw).await.unwrap(),
+        slot_start_text(&w, free).await
+    );
+    let r = w.book(&b, hw, started).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3208"), "{}", r.body);
+    clock.shift(time::Duration::ZERO);
+
+    // Profesi bertanda `taxable` (pemesanan `3213`) tidak ditawarkan.
+    let taxable = w.health_worker("psychologist", 365).await;
+    let taxable_slot = w.slot(taxable.health_worker_id, 60).await;
+    assert_eq!(
+        card_next_slot(&w, &b, taxable.health_worker_id)
+            .await
+            .unwrap_err(),
+        not_found
+    );
+    assert_eq!(
+        offered_slots(&w, &b, taxable.health_worker_id)
+            .await
+            .unwrap_err(),
+        not_found
+    );
+    let r = w.book(&b, taxable.health_worker_id, taxable_slot).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3213"), "{}", r.body);
 }

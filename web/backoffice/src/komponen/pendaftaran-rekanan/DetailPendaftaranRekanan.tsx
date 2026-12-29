@@ -23,6 +23,7 @@ import { Halaman } from "../Halaman.tsx";
 import { DialogAlasan } from "./DialogAlasan.tsx";
 import { SyaratTampil } from "./SyaratTampil.tsx";
 import { PesanGalat } from "../PesanGalat.tsx";
+import { perluMasukLagi, type GalatTampil } from "../../lib/sesi.ts";
 
 export interface DetailPendaftaranRekananProps {
   readonly csrfToken: string;
@@ -79,11 +80,11 @@ export function DetailPendaftaranRekanan({
   const [sibuk, setSibuk] = useState(false);
   /** Aksi pemeriksaan yang sedang berjalan (ID dokumen atau "verifikasi"), untuk status tombol. */
   const [proses, setProses] = useState<string | null>(null);
-  const [galatAksi, setGalatAksi] = useState<string | null>(null);
+  const [galatAksi, setGalatAksi] = useState<GalatTampil | null>(null);
   const [tolak, setTolak] = useState<Tolak | null>(null);
-  const [galatTolak, setGalatTolak] = useState<{ readonly umum: string | null; readonly isian: string | null }>({ umum: null, isian: null });
+  const [galatTolak, setGalatTolak] = useState<{ readonly umum: GalatTampil | null; readonly isian: string | null }>({ umum: null, isian: null });
   const [verifikasiBuka, setVerifikasiBuka] = useState(false);
-  const [galatVerifikasi, setGalatVerifikasi] = useState<string | null>(null);
+  const [galatVerifikasi, setGalatVerifikasi] = useState<GalatTampil | null>(null);
 
   const muat = useCallback(async () => {
     const h = await api.detail(partnerId);
@@ -107,6 +108,15 @@ export function DetailPendaftaranRekanan({
    */
   const pesanGagal = (h: Gagal): string =>
     h.kode === RC.dataRekananBerubah ? DATA_BERUBAH : (h.isian[0]?.message ?? h.pesan);
+  /**
+   * Galat server yang ditampilkan lewat `PesanGalat` (bo34): status dan kode ikut disimpan supaya 401 menampilkan
+   * "Masuk lagi" dan 403/500/503 tidak. Pesan isian/kode lewat `pesanGagal`; 401 memakai teks sesi dari klien.
+   */
+  const tampilGagal = (h: Gagal, pesan: string = pesanGagal(h)): GalatTampil => ({
+    status: h.status,
+    kode: h.kode,
+    pesan: perluMasukLagi(h) ? h.pesan : pesan,
+  });
 
   const setujuiDokumen = async (id: string) => {
     if (proses !== null || d === null) return;
@@ -114,7 +124,7 @@ export function DetailPendaftaranRekanan({
     setGalatAksi(null);
     const h = await api.periksaDokumen(id, "approve", null, d.data_version);
     setProses(null);
-    if (!h.ok) setGalatAksi(pesanGagal(h));
+    if (!h.ok) setGalatAksi(tampilGagal(h));
     await muat();
   };
 
@@ -135,12 +145,12 @@ export function DetailPendaftaranRekanan({
     }
     if (h.kode === RC.dataRekananBerubah) {
       // Detail dimuat ulang di belakang dialog; alasan yang sudah ditulis tetap di dialog untuk dikirim ulang.
-      setGalatTolak({ umum: DATA_BERUBAH, isian: null });
+      setGalatTolak({ umum: tampilGagal(h, DATA_BERUBAH), isian: null });
       await muat();
       return;
     }
     const isian = h.isian.find((e) => e.field === "rejection_reason" || e.field === "reason");
-    setGalatTolak(isian === undefined ? { umum: h.pesan, isian: null } : { umum: null, isian: isian.message });
+    setGalatTolak(isian === undefined ? { umum: tampilGagal(h, h.pesan), isian: null } : { umum: null, isian: isian.message });
   };
 
   const verifikasi = async () => {
@@ -155,7 +165,7 @@ export function DetailPendaftaranRekanan({
       await muat();
       return;
     }
-    setGalatVerifikasi(pesanGagal(h));
+    setGalatVerifikasi(tampilGagal(h));
     if (h.kode === RC.dataRekananBerubah) await muat();
   };
 
@@ -320,7 +330,7 @@ export function DetailPendaftaranRekanan({
         )}
         {galatAksi === null ? null : (
           <Alert variant="danger" title="Pemeriksaan tidak tersimpan">
-            {galatAksi}
+            <PesanGalat galat={galatAksi} />
           </Alert>
         )}
         {p.license_documents.length === 0 ? (
@@ -522,7 +532,7 @@ export function DetailPendaftaranRekanan({
       >
         {galatVerifikasi === null ? null : (
           <Alert variant="danger" title="Rekanan belum dapat diverifikasi">
-            {galatVerifikasi}
+            <PesanGalat galat={galatVerifikasi} />
           </Alert>
         )}
       </Dialog>

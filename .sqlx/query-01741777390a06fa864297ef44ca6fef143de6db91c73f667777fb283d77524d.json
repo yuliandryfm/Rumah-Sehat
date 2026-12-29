@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT profession FROM app.consultation_tax_treatment WHERE deleted_at IS NULL AND tax_treatment = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "profession",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consultation_tax_treatment",
+            "name": "profession"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "01741777390a06fa864297ef44ca6fef143de6db91c73f667777fb283d77524d"
+}

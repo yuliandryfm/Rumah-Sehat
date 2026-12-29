@@ -64,6 +64,7 @@ pub use super::pdf::{
     DEFAULT_PDF_INSPECT_TIMEOUT_SECONDS, PdfInspectFuture, PdfInspector, PdfVerdict, QpdfConfig,
     QpdfInspector, analyze_qpdf_json,
 };
+pub use super::workday::WorkdayEntry;
 pub use crypto::ContainerType;
 
 /// Hasil pemeriksaan: `true` bila dependensi siap.
@@ -917,6 +918,17 @@ pub async fn business_parameter_at(
     at: OffsetDateTime,
 ) -> Result<Option<ParameterValue>, ParameterError> {
     super::parameter_service::value_at(conn, key, at).await
+}
+
+/// Baris kalender hari kerja aktif dari `first` sampai `last` (inklusif), urut tanggal (DD A6.5; PB-05, PB-16, PB-20).
+/// Tanggal yang belum tercatat tidak dikembalikan: pemakai wajib menganggap batasnya belum dapat dihitung, bukan
+/// menebak hari kerja mingguan (KEPUTUSAN-58). Dibaca lewat koneksi pemanggil.
+pub async fn workday_entries_between(
+    conn: &mut PgConnection,
+    first: time::Date,
+    last: time::Date,
+) -> Result<Vec<WorkdayEntry>, ParameterError> {
+    super::workday::entries_between(conn, first, last).await
 }
 
 #[cfg(test)]

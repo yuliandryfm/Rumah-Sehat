@@ -42,6 +42,10 @@ pub enum OrderingError {
     RefundAmountChanged,
     /// Pembatalan pesanan yang sudah dibayar setelah jadwal dimulai (409 `3231`, US-805).
     ScheduleStarted,
+    /// Ruang sesi konsultasi dibuka sebelum waktu mulai (409 `3239`, US-305 AC1, US-306 AC1, PRD §3.5).
+    RoomNotOpen,
+    /// Ruang sesi konsultasi dibuka sesudah durasi sesi habis (409 `3240`, US-305 AC4, US-306 AC3).
+    SessionEnded,
     /// Harga bayar atau parameter PB-07 belum tersedia (503 `9003`, KU-08 / gagal-tertutup).
     Unavailable,
     /// Batas laju atau masa jeda pemesanan konsultasi (429 `1006`, ADR-038 butir 13).
@@ -78,6 +82,8 @@ impl fmt::Display for OrderingError {
             Self::PaymentInProgress => f.write_str("instruksi pembayaran masih berlaku"),
             Self::RefundAmountChanged => f.write_str("nominal refund berubah"),
             Self::ScheduleStarted => f.write_str("jadwal sudah dimulai"),
+            Self::RoomNotOpen => f.write_str("ruang sesi belum dibuka"),
+            Self::SessionEnded => f.write_str("sesi sudah berakhir"),
             Self::Unavailable => f.write_str("harga atau parameter belum tersedia"),
             Self::RateLimited => f.write_str("batas laju"),
             Self::ConsultationUnpaidLimit => f.write_str("batas pesanan konsultasi menunggu bayar"),
@@ -110,6 +116,8 @@ impl ApiError for OrderingError {
             Self::PaymentInProgress => codes::ORDER_PAYMENT_IN_PROGRESS,
             Self::RefundAmountChanged => codes::ORDER_REFUND_AMOUNT_CHANGED,
             Self::ScheduleStarted => codes::ORDER_SCHEDULE_STARTED,
+            Self::RoomNotOpen => codes::CONSULTATION_ROOM_NOT_OPEN,
+            Self::SessionEnded => codes::CONSULTATION_SESSION_ENDED,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::ConsultationUnpaidLimit => codes::CONSULTATION_UNPAID_LIMIT,
             Self::Unavailable | Self::Database => codes::UNAVAILABLE,
@@ -149,6 +157,9 @@ mod tests {
             // US-805: pembatalan sesudah bayar
             (OrderingError::RefundAmountChanged, "3230", 409),
             (OrderingError::ScheduleStarted, "3231", 409),
+            // US-305 AC1/AC4, US-306 AC1/AC3: ruang sesi di luar jendela waktunya
+            (OrderingError::RoomNotOpen, "3239", 409),
+            (OrderingError::SessionEnded, "3240", 409),
             // ADR-038 butir 13 (batas laju/jeda 1006, batas pesanan menunggu bayar 3226)
             (OrderingError::RateLimited, "1006", 429),
             (OrderingError::ConsultationUnpaidLimit, "3226", 409),

@@ -13,7 +13,7 @@ use super::domain::{self, TaxTreatment};
 use super::error::CatalogError;
 use super::pricing::{self, MarginColumns, MarginSource, MarginTerms};
 use foundation::Uuid;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 
 /// Harga bayar satu sesi konsultasi beserta sumbernya (internal; margin tidak pernah ke respons, AB-13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +48,20 @@ pub(super) async fn consultation_tax_treatment(
             .map(Some)
             .ok_or(CatalogError::Internal("consultation_tax_treatment")),
     }
+}
+
+/// Kode profesi dengan tanda hidup `exempt` (dapat dipesan, KEPUTUSAN-2287); profesi tanpa baris, `NULL`, atau
+/// `taxable` tidak ikut (gagal-tertutup sama dengan [`consultation_tax_treatment`]).
+pub(super) async fn bookable_consultation_professions(
+    pool: &PgPool,
+) -> Result<Vec<String>, CatalogError> {
+    Ok(sqlx::query_scalar!(
+        "SELECT profession FROM app.consultation_tax_treatment \
+          WHERE deleted_at IS NULL AND tax_treatment = $1",
+        TaxTreatment::Exempt.as_str(),
+    )
+    .fetch_all(pool)
+    .await?)
 }
 
 struct MarginRow {

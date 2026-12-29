@@ -3,6 +3,8 @@
 import { Alert, Button, Dialog } from "@rs/ui";
 import { useEffect, useId, useState } from "react";
 import { BATAS } from "../../lib/pendaftaran-rekanan/model.ts";
+import type { GalatTampil } from "../../lib/sesi.ts";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DialogAlasanProps {
   readonly open: boolean;
@@ -12,8 +14,8 @@ export interface DialogAlasanProps {
   readonly labelAksi: string;
   readonly labelSibuk: string;
   readonly sibuk: boolean;
-  /** Galat umum dari server (bukan galat isian). */
-  readonly galat: string | null;
+  /** Galat umum dari server (bukan galat isian); lewat `PesanGalat` supaya 401 menampilkan "Masuk lagi" (bo34). */
+  readonly galat: GalatTampil | null;
   /** Galat isian alasan dari server. */
   readonly galatIsian: string | null;
   readonly onBatal: () => void;
@@ -76,7 +78,7 @@ export function DialogAlasan({
     >
       {galat === null ? null : (
         <Alert variant="danger" title="Keputusan tidak tersimpan">
-          {galat}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       <div className="rs-field">

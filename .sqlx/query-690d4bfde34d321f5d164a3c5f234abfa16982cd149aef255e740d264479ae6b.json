@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT calendar_date, is_workday FROM app.workday_calendar WHERE calendar_date BETWEEN $1 AND $2 AND deleted_at IS NULL ORDER BY calendar_date",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "calendar_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "workday_calendar",
+            "name": "calendar_date"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "is_workday",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "workday_calendar",
+            "name": "is_workday"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Date",
+        "Date"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "690d4bfde34d321f5d164a3c5f234abfa16982cd149aef255e740d264479ae6b"
+}

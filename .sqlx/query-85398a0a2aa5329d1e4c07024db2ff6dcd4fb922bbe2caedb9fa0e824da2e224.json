@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM app.refund\n                           WHERE patient_order_id = $1 AND refund_case NOT IN ('rf_12', 'rf_13', 'rf_14')) AS \"e!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "e!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "85398a0a2aa5329d1e4c07024db2ff6dcd4fb922bbe2caedb9fa0e824da2e224"
+}

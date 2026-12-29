@@ -324,7 +324,11 @@ export function Beranda({ sekarang, aplikasi }: { sekarang?: () => number; aplik
     setKini((sekarang ?? Date.now)());
   }, [sekarang, data.dimuatPada]);
 
-  const t = kini ?? data.dimuatPada ?? 0;
+  const jamPeramban = kini ?? data.dimuatPada ?? 0;
+  // bo33/bo34: lama tunggu semua kartu ("Terlama" dan baris) dihitung terhadap `as_of` server (waktu angka dihitung),
+  // bukan jam peramban, supaya sejalan dengan jumlah persis dan jam "Data diperbarui"; jam peramban hanya bila tanpa
+  // `as_of` (ringkasan tidak dimuat, gagal, atau `as_of` tidak sah).
+  const t = data.asOfServer ?? jamPeramban;
   const kartu: ReactNode[] = [];
   const bagian: { label: string; nilai: number; tampil: string; kelas: string }[] = [];
   let adaLebih = false;
@@ -385,10 +389,7 @@ export function Beranda({ sekarang, aplikasi }: { sekarang?: () => number; aplik
   if (data.pemulihan !== undefined) {
     const r = data.pemulihan;
     const items = r?.items ?? [];
-    // bo33: lama tunggu kartu ini dihitung terhadap `as_of` server (waktu angka dihitung), bukan jam peramban, supaya
-    // "Terlama" dan baris sejalan dengan jumlah persis dan jam "Data diperbarui"; jam peramban hanya bila tanpa `as_of`.
-    const tp = data.asOfServer ?? t;
-    const lama = terlama(items.map((i) => ({ waktu: i.created_at })), tp, r?.tertua);
+    const lama = terlama(items.map((i) => ({ waktu: i.created_at })), t, r?.tertua);
     if (r !== null) {
       bagian.push({ label: "Pemulihan akses HR", nilai: nilaiJumlah(r), tampil: labelJumlah(r), kelas: "bo-w3" });
       adaLebih ||= r.hasMore && r.total === undefined;
@@ -417,7 +418,7 @@ export function Beranda({ sekarang, aplikasi }: { sekarang?: () => number; aplik
             )}
           </>
         }
-        baris={items.slice(0, 3).map((i) => ({ kunci: i.request_id, nama: i.corporate_legal_name, nilai: formatLama(menitSejak(i.created_at, tp)) }))}
+        baris={items.slice(0, 3).map((i) => ({ kunci: i.request_id, nama: i.corporate_legal_name, nilai: formatLama(menitSejak(i.created_at, t)) }))}
         href="/pemulihan-akses"
         utama={kartu.length === 0}
       />,

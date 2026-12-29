@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT participant_role, min(created_at) AS \"joined_at!\"\n             FROM app.consultation_attendance_event\n            WHERE consultation_session_id = $1 AND event_type = 'joined'\n            GROUP BY participant_role\n            ORDER BY participant_role",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "participant_role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consultation_attendance_event",
+            "name": "participant_role"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "joined_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "24a423110b03c7e3156106aed0ca92c0add1b24e593f4551b8da1c7a4464425c"
+}

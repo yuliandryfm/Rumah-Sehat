@@ -1,15 +1,20 @@
 //! Use case cari dan pilih tenaga kesehatan untuk aplikasi pasien (US-303 AC1-AC3; BR-010, BR-011, BR-012, BR-014).
 //! Hanya baca, tanpa aksi sensitif (PRD US-303 "Audit: tidak ada aksi sensitif"), sehingga tanpa audit trail.
 //!
-//! Tenaga kesehatan tampil hanya bila **siap melayani** (AB-54) dan punya minimal satu slot di masa depan (AC1):
+//! Tenaga kesehatan tampil hanya bila **siap melayani** (AB-54) dan punya minimal satu slot yang dapat dipesan (AC1):
 //! - akun `nakes` aktif (`identity::api::active_health_worker_accounts`; akun nonaktif US-207 tidak tampil);
 //! - terverifikasi dan izin berlaku (STR disetujui, SIP disetujui dan belum berakhir menurut tanggal WIB), di
 //!   `patient_search_repo`;
 //! - klinik penaung aktif dan tampil untuk pasien (`catalog::api::consultation_clinics`: aktif, terintegrasi, margin
 //!   berlaku; US-205 AC2);
 //! - per jenis (chat/video) dapat dipesan bila punya tarif berlaku (US-301 AC2), harga bayar dapat dihitung (tarif +
-//!   margin klinik, AB-10, US-301 AC5), dan punya slot kosong di masa depan. Jenis yang tidak memenuhi ketiganya tidak
-//!   ikut di kartu; tenaga kesehatan tanpa satu pun jenis yang dapat dipesan tidak tampil (gagal-tertutup).
+//!   margin klinik, AB-10, US-301 AC5), dan punya slot kosong yang dapat dipesan. Jenis yang tidak memenuhi ketiganya
+//!   tidak ikut di kartu; tenaga kesehatan tanpa satu pun jenis yang dapat dipesan tidak tampil (gagal-tertutup);
+//! - syarat yang sama dengan pemesanan US-304 ([`Bookability`], TD-1002/TD-1204): profesi bertanda PPN `exempt`
+//!   (KEPUTUSAN-2287; selain itu pemesanan `3213`), slot tidak sedang ditahan pesanan "Menunggu pembayaran" yang
+//!   penahanannya belum habis (pasien mana pun), dan batas konfirmasi `B = min(start + PB-02, end − PB-03)` masih
+//!   paling sedikit `M` = 5 menit lagi (KEPUTUSAN-2282; selain itu pemesanan `3208`). Jam = jam aplikasi pemanggil,
+//!   sama dengan pemesanan. PB-01/02/03/07 yang belum ada = `503` `9003` (sama dengan pemesanan).
 //!
 //! Kartu (AC2): nama, jenis tenaga kesehatan, klinik penaung (BR-014), harga bayar dan durasi per jenis, serta slot
 //! terdekat. Tidak memuat telepon, nomor STR/SIP, berkas, akun, maupun tarif rekanan dan margin (AB-13). Hasil kosong
@@ -25,10 +30,11 @@
 
 use super::domain::Profession;
 use super::patient_search_repo::{
-    self as repo, After, CandidateRow, CandidateSearch, ClinicFilter,
+    self as repo, After, CandidateRow, CandidateSearch, ClinicFilter, SlotRule,
 };
 use crate::modules::catalog::api::{self as catalog, ConsultationClinic};
 use crate::modules::identity::api as identity;
+use crate::modules::ordering::api::{self as ordering, ConsultationSlotCutoff, OrderingError};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use envelope::{ApiError, FieldError, Meta, ResponseCode, codes};
@@ -100,6 +106,16 @@ impl ApiError for PatientSearchError {
 impl From<sqlx::Error> for PatientSearchError {
     fn from(_: sqlx::Error) -> Self {
         Self::Database
+    }
+}
+
+impl From<OrderingError> for PatientSearchError {
+    fn from(e: OrderingError) -> Self {
+        match e {
+            // `Unavailable` = PB-01/02/03/07 belum ada (sama dengan pemesanan `9003`).
+            OrderingError::Database | OrderingError::Unavailable => Self::Database,
+            _ => Self::Internal("ordering_consultation_slot_rule"),
+        }
     }
 }
 
@@ -452,6 +468,51 @@ async fn active_accounts(
         .collect())
 }
 
+/// Syarat dapat dipesan pada `now` (TD-1002, TD-1204): batas waktu dan penahanan dari `ordering`, profesi bertanda PPN
+/// `exempt` dari `catalog`. Dibaca sekali per permintaan.
+struct Bookability {
+    cutoff: ConsultationSlotCutoff,
+    patient_late_us: i64,
+    practitioner_late_us: i64,
+    blocked_slots: Vec<Uuid>,
+    professions: Vec<String>,
+}
+
+impl Bookability {
+    /// `Ok(None)` = tidak ada yang dapat dipesan (tanpa profesi bertanda `exempt`, atau PB-07 < M): hasil kosong.
+    async fn at(pool: &PgPool, now: OffsetDateTime) -> Result<Option<Self>, PatientSearchError> {
+        let professions = catalog::bookable_consultation_professions(pool).await?;
+        if professions.is_empty() {
+            return Ok(None);
+        }
+        let Some(cutoff) = ordering::consultation_slot_cutoff(pool, now).await? else {
+            return Ok(None);
+        };
+        let micros = |d: time::Duration| {
+            i64::try_from(d.whole_microseconds())
+                .map_err(|_| PatientSearchError::Internal("consultation_parameter_range"))
+        };
+        Ok(Some(Self {
+            patient_late_us: micros(cutoff.patient_late)?,
+            practitioner_late_us: micros(cutoff.practitioner_late)?,
+            cutoff,
+            blocked_slots: ordering::blocked_consultation_slots(pool, now).await?,
+            professions,
+        }))
+    }
+
+    fn rule(&self) -> SlotRule<'_> {
+        SlotRule {
+            patient_late_us: self.patient_late_us,
+            practitioner_late_us: self.practitioner_late_us,
+            min_deadline: self.cutoff.min_deadline,
+            earliest_start: self.cutoff.earliest_start(),
+            blocked_slots: &self.blocked_slots,
+            professions: &self.professions,
+        }
+    }
+}
+
 /// Klinik yang tampil dalam bentuk filter SQL (ID dan tarif tertinggi yang dapat diberi harga, indeks sejajar)
 /// beserta peta ID → klinik untuk harga kartu. ID ganda dibuang (yang pertama dipakai, sama untuk filter SQL dan peta):
 /// `unnest` filter di-JOIN ke tenaga kesehatan, sehingga ID ganda akan menggandakan kartu (TD-945 butir c).
@@ -482,6 +543,7 @@ struct ClinicIndex<'a> {
 /// terdekat, lalu nama, lalu ID (KEPUTUSAN-2023); cursor = [`SearchCursor`] baris terakhir yang sudah diperiksa.
 pub(super) async fn search(
     pool: &PgPool,
+    now: OffsetDateTime,
     input: &SearchInput<'_>,
 ) -> Result<(Vec<HealthWorkerCard>, Meta), PatientSearchError> {
     let profession = profession_filter(input.profession)?;
@@ -491,7 +553,12 @@ pub(super) async fn search(
     let keep = usize::try_from(limit).map_err(|_| PatientSearchError::Internal("limit"))?;
 
     let clinics = catalog::consultation_clinics(pool).await?;
-    if clinics.is_empty() {
+    let bookability = if clinics.is_empty() {
+        None
+    } else {
+        Bookability::at(pool, now).await?
+    };
+    let Some(bookability) = bookability else {
         return Ok((
             Vec::new(),
             Meta {
@@ -499,7 +566,8 @@ pub(super) async fn search(
                 has_more: false,
             },
         ));
-    }
+    };
+    let rule = bookability.rule();
     let index = clinic_filter(&clinics);
 
     let fetch = limit.saturating_add(1);
@@ -510,6 +578,7 @@ pub(super) async fn search(
         let rows = repo::candidates(
             pool,
             &CandidateSearch {
+                rule: &rule,
                 clinics: ClinicFilter {
                     ids: &index.ids,
                     max_fee_idr: &index.max_fee_idr,
@@ -561,16 +630,31 @@ pub(super) async fn search(
 /// dipesan; tidak dibedakan, KU-03).
 pub(super) async fn detail(
     pool: &PgPool,
+    now: OffsetDateTime,
     health_worker_id: Uuid,
 ) -> Result<HealthWorkerCard, PatientSearchError> {
+    let (card, _) = detail_with_rule(pool, now, health_worker_id).await?;
+    Ok(card)
+}
+
+/// [`detail`] beserta syarat dapat dipesan yang dipakai, supaya daftar slot memakai syarat yang sama.
+async fn detail_with_rule(
+    pool: &PgPool,
+    now: OffsetDateTime,
+    health_worker_id: Uuid,
+) -> Result<(HealthWorkerCard, Bookability), PatientSearchError> {
     let clinics = catalog::consultation_clinics(pool).await?;
     if clinics.is_empty() {
         return Err(PatientSearchError::NotFound);
     }
+    let bookability = Bookability::at(pool, now)
+        .await?
+        .ok_or(PatientSearchError::NotFound)?;
     let index = clinic_filter(&clinics);
     let rows = repo::candidates(
         pool,
         &CandidateSearch {
+            rule: &bookability.rule(),
             clinics: ClinicFilter {
                 ids: &index.ids,
                 max_fee_idr: &index.max_fee_idr,
@@ -586,17 +670,18 @@ pub(super) async fn detail(
     let active = active_accounts(pool, &rows).await?;
     for r in rows {
         if let Some(c) = card(r, &index.by_id, &active)? {
-            return Ok(c);
+            return Ok((c, bookability));
         }
     }
     Err(PatientSearchError::NotFound)
 }
 
-/// Slot kosong di masa depan untuk jenis yang dapat dipesan (US-303 "melihat jadwalnya"; dasar pilih slot US-304
+/// Slot kosong yang masih dapat dipesan ([`Bookability`]) untuk jenis yang dapat dipesan (US-303 "melihat jadwalnya"; dasar pilih slot US-304
 /// AC1), urut waktu mulai lalu ID. Tenaga kesehatan yang tidak tampil = [`PatientSearchError::NotFound`]. Filter
 /// `mode` untuk jenis yang tidak dapat dipesan menghasilkan daftar kosong.
 pub(super) async fn slots(
     pool: &PgPool,
+    now: OffsetDateTime,
     health_worker_id: Uuid,
     input: &SlotInput<'_>,
 ) -> Result<(Vec<OpenSlot>, Meta), PatientSearchError> {
@@ -604,7 +689,7 @@ pub(super) async fn slots(
     let limit = page_size(input.limit)?;
     let after = cursor(input.cursor)?;
     let keep = usize::try_from(limit).map_err(|_| PatientSearchError::Internal("limit"))?;
-    let hw = detail(pool, health_worker_id).await?;
+    let (hw, bookability) = detail_with_rule(pool, now, health_worker_id).await?;
     let modes: Vec<String> = hw
         .modes
         .iter()
@@ -621,7 +706,15 @@ pub(super) async fn slots(
             },
         ));
     }
-    let mut rows = repo::open_slots(pool, hw.id, &modes, after, limit.saturating_add(1)).await?;
+    let mut rows = repo::open_slots(
+        pool,
+        hw.id,
+        &modes,
+        after,
+        limit.saturating_add(1),
+        &bookability.rule(),
+    )
+    .await?;
     let has_more = rows.len() > keep;
     rows.truncate(keep);
     let next_cursor = if has_more {

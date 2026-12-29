@@ -271,6 +271,16 @@ impl ConsultationStatus {
     }
 }
 
+impl super::repo::OrderStatusCode for ConsultationStatus {
+    fn code(self) -> &'static str {
+        self.as_str()
+    }
+
+    fn from_code(v: &str) -> Option<Self> {
+        Self::parse(v)
+    }
+}
+
 /// Pelaku pasien pada pesanan konsultasi (tabel transisi ADR-038 butir 2): membuat (versi 1 "Menunggu pembayaran") dan
 /// membatalkan sebelum bayar. Pembatalan sesudah bayar (US-805, TD-1604) memakai `cancel_paid::PatientCancelsPaid`.
 pub(super) struct PatientConsultation;
@@ -286,6 +296,64 @@ impl TransitionRules<OrderStatus> for PatientConsultation {
                 )
         )
     }
+}
+
+/// Sistem memulai sesi saat pihak pertama bergabung (ADR-038 butir 2, transisi `confirmed → in_progress` aktor `system`;
+/// US-305 AC1, US-306 AC1). Satu-satunya transisi ke "Berlangsung".
+pub(super) struct SystemStartsSession;
+
+impl TransitionRules<ConsultationStatus> for SystemStartsSession {
+    fn allows(&self, from: Option<ConsultationStatus>, to: ConsultationStatus) -> bool {
+        matches!(
+            (from, to),
+            (
+                Some(ConsultationStatus::Confirmed),
+                ConsultationStatus::InProgress
+            )
+        )
+    }
+}
+
+/// Hasil penilaian membuka ruang sesi oleh peserta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RoomEntry {
+    /// Pihak pertama bergabung: catat kehadiran dan pesanan menjadi "Berlangsung".
+    StartSession,
+    /// Sesi sudah "Berlangsung": catat kehadiran saja (bila peran ini belum pernah bergabung).
+    Join,
+}
+
+/// Penolakan membuka ruang sesi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RoomRefusal {
+    /// Status bukan "Terkonfirmasi" atau "Berlangsung" (belum dibayar, kedaluwarsa, dibatalkan, selesai, tidak hadir).
+    Status,
+    /// Waktu mulai sesi belum tiba (PRD §3.5: bergabung dicatat sesudah waktu mulai tiba).
+    NotOpenYet,
+    /// Durasi sesi sudah habis (US-305 AC4, US-306 AC3: sesi tidak diperpanjang).
+    Ended,
+}
+
+/// Apakah ruang sesi berstatus `status` dengan jadwal `[start, end)` dapat dibuka pada jam server `now`. Status diperiksa
+/// lebih dulu, lalu jendela waktu: ruang terbuka sejak tepat `start` sampai sebelum `end`.
+pub(super) fn room_entry(
+    status: ConsultationStatus,
+    now: OffsetDateTime,
+    start: OffsetDateTime,
+    end: OffsetDateTime,
+) -> Result<RoomEntry, RoomRefusal> {
+    let entry = match status {
+        ConsultationStatus::Confirmed => RoomEntry::StartSession,
+        ConsultationStatus::InProgress => RoomEntry::Join,
+        _ => return Err(RoomRefusal::Status),
+    };
+    if now < start {
+        return Err(RoomRefusal::NotOpenYet);
+    }
+    if now >= end {
+        return Err(RoomRefusal::Ended);
+    }
+    Ok(entry)
 }
 
 /// Alasan pesanan berakhir tanpa dibayar karena pasien (dihitung jeda, ADR-038 butir 13).
@@ -394,6 +462,67 @@ mod tests {
                     "{s:?}"
                 ),
             }
+        }
+    }
+
+    // trace: US-305 AC1, US-306 AC1 (ruang terbuka sejak waktu mulai, Terkonfirmasi → Berlangsung saat pihak pertama
+    // bergabung), US-305 AC4/US-306 AC3 (tidak diperpanjang). NEG: sebelum mulai, tepat di akhir, dan status lain ditolak
+    #[test]
+    fn the_room_opens_from_the_start_until_just_before_the_end_for_paid_sessions_only() {
+        let start = datetime!(2027-03-10 09:00 +07:00);
+        let end = datetime!(2027-03-10 09:30 +07:00);
+        let sec = Duration::seconds(1);
+        let c = ConsultationStatus::Confirmed;
+        let p = ConsultationStatus::InProgress;
+        assert_eq!(
+            room_entry(c, start, start, end),
+            Ok(RoomEntry::StartSession)
+        );
+        assert_eq!(
+            room_entry(c, end - sec, start, end),
+            Ok(RoomEntry::StartSession)
+        );
+        assert_eq!(room_entry(p, start, start, end), Ok(RoomEntry::Join));
+        assert_eq!(room_entry(p, end - sec, start, end), Ok(RoomEntry::Join));
+        for s in [c, p] {
+            assert_eq!(
+                room_entry(s, start - sec, start, end),
+                Err(RoomRefusal::NotOpenYet)
+            );
+            assert_eq!(room_entry(s, end, start, end), Err(RoomRefusal::Ended));
+        }
+        for s in ConsultationStatus::ALL {
+            if matches!(
+                s,
+                ConsultationStatus::Confirmed | ConsultationStatus::InProgress
+            ) {
+                continue;
+            }
+            // Status diperiksa sebelum waktu: status akhir tetap `Status` di dalam maupun di luar jendela.
+            for now in [start - sec, start, end] {
+                assert_eq!(
+                    room_entry(s, now, start, end),
+                    Err(RoomRefusal::Status),
+                    "{s:?}"
+                );
+            }
+        }
+    }
+
+    // trace: ADR-038 butir 2 (hanya sistem, hanya Terkonfirmasi → Berlangsung). NEG: asal lain dan tujuan lain ditolak
+    #[test]
+    fn only_a_confirmed_session_can_start() {
+        for from in ConsultationStatus::ALL {
+            for to in ConsultationStatus::ALL {
+                let expected =
+                    from == ConsultationStatus::Confirmed && to == ConsultationStatus::InProgress;
+                assert_eq!(
+                    SystemStartsSession.allows(Some(from), to),
+                    expected,
+                    "{from:?} -> {to:?}"
+                );
+            }
+            assert!(!SystemStartsSession.allows(None, from));
         }
     }
 

@@ -1524,6 +1524,10 @@ Waktu bergabung dan keluar dicatat server saat klien membuka ruang sesi (§3.5, 
 
 Index: `ix (consultation_session_id, participant_role, created_at)`.
 
+Implementasi bagian pasien (migrasi `20261229500000`): ditambah `ix (account_id)` (pelayan FK); hak `rs_app` S, I + trigger penolak UPDATE/DELETE/TRUNCATE (kelas T); tanpa hak pekerja privasi (tidak ada kolom isi). `created_at` ditulis aplikasi = jam server aplikasi yang sama dengan event status "Berlangsung" (TD-2520). Endpoint `POST /patient/v1/consultation-bookings/{order_id}/room-entries` hanya menulis baris `joined` pertama per peran (membuka ulang ruang tidak menambah baris) di bawah kunci `order_state FOR UPDATE` pesanan sesi; pihak pertama yang bergabung memindahkan pesanan `confirmed → in_progress` (aktor `system`, alasan `participant_joined`) di transaksi yang sama. Peran `health_worker` dan jenis `left` belum ditulis kode.
+
+Catatan review DBA p29 (KEPUTUSAN-3980): jalur bergabung tenaga kesehatan wajib mengunci baris `order_state` yang sama (`FOR UPDATE` lewat `consultation_session.patient_order_id`) sebelum mencatat bergabung pertama (TD-2859); saat event `left` dibangun (US-307), aturan "tidak ada baris `joined` sebelumnya" berubah menjadi "tulis `joined` bila event terakhir peran itu bukan `joined`" (TD-2860). Kode alasan transisi `participant_joined` dan aksi audit E-09 `patient_order_started` dipakai untuk Terkonfirmasi ke Berlangsung (KEPUTUSAN-3984).
+
 #### A9.3 `video_room` (O)
 
 Ruang video per sesi di server media (ADR-016 butir 4). Token bergabung tidak disimpan. Sumber: US-306, AB-74.
@@ -2062,18 +2066,21 @@ Klaim refund. **Satu klaim per pesanan** `[KEPUTUSAN-50]`: klaim yang ditolak ti
 | Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
 | --- | --- | --- | --- | --- | --- |
 | *STD-T* | | | | | `created_by` = pasien |
+| patient_id | uuid | tidak | FK→patient | — | Pemilik klaim `[KEPUTUSAN-3973]`: pola `complaint_ticket` (A16.1), supaya modul Pembayaran memeriksa kepemilikan dan menampilkan daftar klaim pasien tanpa membaca tabel milik modul Pemesanan. Kesamaan dengan `patient_order.patient_id` dijaga aplikasi (pesanan dibaca dengan `patient_id` pemanggil dan dikunci di transaksi pengajuan); FK komposit menunggu UQ `(id, patient_id)` di `patient_order` (TD-1042) |
 | patient_order_id | uuid | tidak | FK→patient_order, UQ | — | |
 | claim_case | text | tidak | | — | CHECK (`rf_06`, `rf_07`, `rf_10`, `rf_16`, `rf_17`) |
 | claim_subtype | text | ya | | — | CHECK (`damaged`, `not_as_described`, `missing_items`, `not_received`) untuk produk (US-705 AC2) |
 | description_enc | bytea | tidak | | PII, Spesifik, Enc | Deskripsi klaim (ADR-013 §3) |
 | data_key_id | uuid | tidak | FK→data_key, UQ | — | Wadah `claim`; FK komposit `(data_key_id, id)` → `data_key (id, container_id)` |
-| decision_due_at | timestamptz | tidak | | — | PB-05 hari kerja dari pengajuan (US-807 AC1) |
+| decision_due_at | timestamptz | tidak | | — | PB-05 hari kerja dari pengajuan (US-807 AC1): 23.59.59 WIB hari kerja ke-N setelah tanggal pengajuan menurut `workday_calendar` (A6.5). Dihitung sekali saat pengajuan dari nilai PB-05 yang berlaku dan disimpan; perubahan kalender kemudian tidak menggeser klaim yang sudah diajukan. PB-05 atau kalender belum mencakupnya = pengajuan ditolak `9003` tanpa efek `[KEPUTUSAN-3972]`. CHECK `decision_due_at > created_at` |
 
-Index: `ix (decision_due_at)` untuk eskalasi AB-33.
+Index: `ix_claim_decision_due_at (decision_due_at)` untuk eskalasi AB-33; `ix_claim_patient_id_created_at_id (patient_id, created_at DESC, id DESC)` untuk daftar klaim pasien (juga melayani FK `patient_id`).
 
 #### A14.7 `claim_status_event` (R)
 
 *STD-R* dengan `claim_id`. `to_status` CHECK (`submitted`, `approved`, `rejected`). CHECK `to_status <> 'rejected' OR (reason_code IS NOT NULL AND note_enc IS NOT NULL)` (alasan wajib, US-807 AC4; `note_enc` memakai wadah `claim`). Aktor Layanan Pelanggan atau Super Admin (klaim tereskalasi).
+
+Penyimpangan dari STD-R yang disengaja `[KEPUTUSAN-3973]`: kolom `actor_partner_id` **tidak** dibuat, karena rekanan tidak pernah mengajukan atau memutuskan klaim. `actor_type` hanya `patient` (versi 1 `submitted`) dan `rs_admin` (keputusan); CHECK bentuk riwayat `ck_claim_status_event_shape` menolak kombinasi lain.
 
 #### A14.8 `claim_state` (P)
 
@@ -2370,7 +2377,7 @@ Penerusan tiket ke rekanan (US-1104 AC2). Rekanan melihat tiket di portal hanya 
 
 Index: `UQ (complaint_ticket_id, partner_id)`; `ix (partner_id, created_at)`.
 
-**Catatan implementasi A16 (US-1103/US-1104, KEPUTUSAN-560 sampai KEPUTUSAN-566; migrasi `20261129300000_content_support_complaint_ticket.sql`):** tabel A16.1-A16.4 dan A16.6 dibuat. **`complaint_ticket.patient_order_id` dibuat** (US-1103 AC1, migrasi `20261222110000_content_support_complaint_ticket_order.sql`: kolom NULL, FK `fk_complaint_ticket_patient_order_id` tanpa index sesuai DD; kepemilikan pesanan oleh pasien yang sama diperiksa aplikasi lewat `ordering::api::patient_order_ref`, pesanan akun lain/tidak ada = 404 `3001`). Belum dibuat sampai tabel yang dirujuk ada (TD-94): FK `complaint_ticket_forward.partner_id` (kolom ada, tanpa FK) dan `actor_partner_id` di A16.2. **A16.5 dibuat** (US-1103 AC1, migrasi `20261216500000_content_support_complaint_ticket_attachment.sql`, test `db/test/tabel-app-a16.sql` dan `apps/rs-backend/tests/support_complaint_photos.rs`): kolom persis DD, alias `ct_attachment`, `uq_ct_attachment_file_id`, index `(complaint_ticket_message_id)`; hak `rs_app` S, I dengan trigger penolak UPDATE/DELETE dan TRUNCATE; `rs_privacy_worker` S (id, created_at, complaint_ticket_message_id, file_id). Berkas: `stored_file` bucket `claim_evidence`, kategori `complaint_photo`, wadah retensi `complaint_ticket` = ID tiket, pemilik = akun pasien; hanya JPG/PNG, paling banyak 3 foto per pesan pasien (angka teknis, nilai bisnis `[TIDAK DIKETAHUI]`). Tambahan atas DD: CHECK `ck_ct_message_patient_not_partner_visible` (pesan `patient` tidak pernah `visible_to_partner`, KEPUTUSAN-53); `complaint_ticket.ticket_number` ber-CHECK format KEPUTUSAN-107; waktu `created_at` dan `updated_at` diisi dari `Clock` aplikasi (KEPUTUSAN-562). Kolom `note_enc` riwayat ada tetapi belum dipakai. Konteks enkripsi `complaint_ticket_message.body_enc` (wadah `complaint_ticket`) terdaftar di `crates/crypto`.
+**Catatan implementasi A16 (US-1103/US-1104, KEPUTUSAN-560 sampai KEPUTUSAN-566; migrasi `20261129300000_content_support_complaint_ticket.sql`):** tabel A16.1-A16.4 dan A16.6 dibuat. **`complaint_ticket.patient_order_id` dibuat** (US-1103 AC1, migrasi `20261222110000_content_support_complaint_ticket_order.sql`: kolom NULL, FK `fk_complaint_ticket_patient_order_id` tanpa index sesuai DD; kepemilikan pesanan oleh pasien yang sama diperiksa aplikasi lewat `ordering::api::patient_order_ref`, pesanan akun lain/tidak ada = 404 `3001`). Sejak migrasi `20261229600000_content_support_complaint_ticket_order_owner.sql` (TD-1042, review DBA US-1103) kepemilikan itu juga ditegakkan database: FK satu kolom diganti FK komposit `fk_complaint_ticket_patient_order_id_patient_id` (patient_order_id, patient_id) → `patient_order` (id, patient_id) dengan sasaran tambahan atas DD A8.1 `uq_patient_order_id_patient_id`; tiket tanpa pesanan terkait tidak diperiksa (MATCH SIMPLE); test `db/test/tabel-app-a16.sql`. Belum dibuat sampai tabel yang dirujuk ada (TD-94): FK `complaint_ticket_forward.partner_id` (kolom ada, tanpa FK) dan `actor_partner_id` di A16.2. **A16.5 dibuat** (US-1103 AC1, migrasi `20261216500000_content_support_complaint_ticket_attachment.sql`, test `db/test/tabel-app-a16.sql` dan `apps/rs-backend/tests/support_complaint_photos.rs`): kolom persis DD, alias `ct_attachment`, `uq_ct_attachment_file_id`, index `(complaint_ticket_message_id)`; hak `rs_app` S, I dengan trigger penolak UPDATE/DELETE dan TRUNCATE; `rs_privacy_worker` S (id, created_at, complaint_ticket_message_id, file_id). Berkas: `stored_file` bucket `claim_evidence`, kategori `complaint_photo`, wadah retensi `complaint_ticket` = ID tiket, pemilik = akun pasien; hanya JPG/PNG, paling banyak 3 foto per pesan pasien (angka teknis, nilai bisnis `[TIDAK DIKETAHUI]`). Tambahan atas DD: CHECK `ck_ct_message_patient_not_partner_visible` (pesan `patient` tidak pernah `visible_to_partner`, KEPUTUSAN-53); `complaint_ticket.ticket_number` ber-CHECK format KEPUTUSAN-107; waktu `created_at` dan `updated_at` diisi dari `Clock` aplikasi (KEPUTUSAN-562). Kolom `note_enc` riwayat ada tetapi belum dipakai. Konteks enkripsi `complaint_ticket_message.body_enc` (wadah `complaint_ticket`) terdaftar di `crates/crypto`.
 
 ### A17. Hak subjek data dan retensi
 

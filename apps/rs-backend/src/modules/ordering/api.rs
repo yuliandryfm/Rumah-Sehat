@@ -17,6 +17,9 @@ pub use super::consultation_retention::{
     CursorStall, UnpaidAnchorReport, UnpaidAnchorSettings, run_consultation_unpaid_anchors,
     sweep_consultation_unpaid_anchors, warn_if_cursor_stalled,
 };
+pub use super::consultation_visibility::{
+    ConsultationSlotCutoff, blocked_consultation_slots, consultation_slot_cutoff,
+};
 pub use super::data_export::{
     EXPORT_ORDER_BATCH, ExportedConsultation, ExportedOrder, ExportedRegistration,
     ExportedStatusEvent, orders_for_data_export,
@@ -32,8 +35,9 @@ pub use super::lab_link::{
     partner_lab_registration,
 };
 pub use super::order_ref::{
-    FinanceOrderRef, PatientOrderRef, finance_order_refs, order_owner_account_in_tx,
-    owned_order_kinds, patient_order_ref,
+    ClaimTarget, FinanceOrderRef, OwnedOrderLabel, PatientOrderRef, claim_target_of_patient,
+    finance_order_refs, lock_claim_target_in_tx, order_care_recipient_for_denial,
+    order_owner_account_in_tx, owned_order_kinds, owned_order_labels, patient_order_ref,
 };
 pub use super::partner_message::{
     PatientOrderComposer, PatientRegistrationPaidData, PatientRegistrationSchedule,

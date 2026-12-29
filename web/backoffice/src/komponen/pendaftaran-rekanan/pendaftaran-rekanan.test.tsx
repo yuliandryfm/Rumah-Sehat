@@ -965,3 +965,68 @@ describe("DetailPendaftaranRekanan: tautan ubah data (TD-656)", () => {
     }
   });
 });
+
+// trace: bo34 (galat server di DetailPendaftaranRekanan disimpan sebagai objek dan tampil lewat PesanGalat; 401 = "Masuk lagi")
+describe("DetailPendaftaranRekanan: galat server lewat PesanGalat (bo34)", () => {
+  const dokumenDisetujui = detail().license_documents.map((x) => ({ ...x, review_status: "approved" as const }));
+
+  test.each([
+    [401, RC.belumLogin, true],
+    [403, RC.tidakDiizinkan, false],
+    [500, null, false],
+    [503, null, false],
+  ] as const)("setujui dokumen gagal %s: tautan Masuk lagi = %s", async (status, kode, ada) => {
+    const periksaDokumen = () => gagal(status, kode);
+    render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ periksaDokumen })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Setujui dokumen izin usaha 1" }));
+    const alert = (await screen.findByText("Pemeriksaan tidak tersimpan")).closest<HTMLElement>("[role='alert']") ?? document.body;
+    expect(within(alert).queryByRole("link", { name: "Masuk lagi" }) !== null).toBe(ada);
+    if (ada) {
+      expect(within(alert).getByRole("link", { name: "Masuk lagi" }).getAttribute("href")).toContain("/auth/login?return_to=");
+      expect(alert.textContent).toContain("Sesi Anda berakhir");
+    }
+  });
+
+  test.each([
+    [401, RC.belumLogin, true],
+    [403, RC.tidakDiizinkan, false],
+    [500, null, false],
+  ] as const)("verifikasi gagal %s: tautan Masuk lagi = %s", async (status, kode, ada) => {
+    const d = detail({ license_documents: dokumenDisetujui });
+    render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: () => ok(d), putuskan: () => gagal(status, kode) })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Verifikasi rekanan" }));
+    const dialog = screen.getByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Verifikasi rekanan" }));
+    await within(dialog).findByText("Rekanan belum dapat diverifikasi");
+    expect(within(dialog).queryByRole("link", { name: "Masuk lagi" }) !== null).toBe(ada);
+  });
+
+  test.each([
+    [401, RC.belumLogin, true],
+    [403, RC.tidakDiizinkan, false],
+    [500, null, false],
+    [503, null, false],
+  ] as const)("tolak pendaftaran gagal %s: tautan Masuk lagi = %s", async (status, kode, ada) => {
+    render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ putuskan: () => gagal(status, kode) })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Tolak pendaftaran" }));
+    const dialog = screen.getByRole("alertdialog");
+    fireEvent.change(within(dialog).getByLabelText("Alasan penolakan"), { target: { value: "Izin tidak sesuai" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Tolak pendaftaran" }));
+    await within(dialog).findByText("Keputusan tidak tersimpan");
+    expect(within(dialog).queryByRole("link", { name: "Masuk lagi" }) !== null).toBe(ada);
+  });
+
+  test("negatif: validasi isian (alasan kosong) dan 422 isian tidak memakai Alert galat maupun tautan Masuk lagi", async () => {
+    const putuskan = () => gagal(422, "1001", [{ field: "reason", message: "Alasan paling banyak 500 karakter tanpa karakter kontrol" }]);
+    render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ putuskan })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Tolak pendaftaran" }));
+    const dialog = screen.getByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Tolak pendaftaran" }));
+    expect(await within(dialog).findByText("Tulis alasan penolakan.")).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText("Alasan penolakan"), { target: { value: "x" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Tolak pendaftaran" }));
+    expect(await within(dialog).findByText(/paling banyak 500 karakter/)).toBeTruthy();
+    expect(within(dialog).queryByText("Keputusan tidak tersimpan")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Masuk lagi" })).toBeNull();
+  });
+});

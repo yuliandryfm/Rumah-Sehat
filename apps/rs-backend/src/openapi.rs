@@ -222,7 +222,8 @@ pub struct PractitionerApiDoc;
         (name = "clinic-lab-registration", description = "Pesan pendaftaran klinik atau lab: slot ditahan selama PB-07 dan pesanan menunggu pembayaran (US-402), detail dan riwayat (dasar US-403, US-406)"),
         (name = "consultation-booking", description = "Pesan sesi konsultasi online: slot ditahan sampai batas bayar dan pesanan menunggu pembayaran (US-304, ADR-038); detail pesanan tanpa isi keluhan"),
         (name = "payment", description = "Ringkasan pembayaran, bayar pesanan lewat payment gateway, dan bukti pembayaran; halaman bayar simulasi hanya di mode simulasi (US-801 AC1/AC5, US-802, US-804)"),
-        (name = "lab-result", description = "Hasil lab milik akun dan anggota keluarganya: daftar beserta versi koreksi dan URL unduh PDF berumur pendek (US-902, US-901 AC3)")
+        (name = "lab-result", description = "Hasil lab milik akun dan anggota keluarganya: daftar beserta versi koreksi dan URL unduh PDF berumur pendek (US-902, US-901 AC3)"),
+        (name = "refund-claim", description = "Klaim refund pasien: penanda kelayakan per pesanan, ajukan dalam batas pengajuan PB-15, daftar dan detail beserta batas keputusan PB-05 (US-807)")
     ),
     modifiers(&BearerAuth)
 )]

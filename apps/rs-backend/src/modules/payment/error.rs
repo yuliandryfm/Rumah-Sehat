@@ -492,3 +492,67 @@ mod tests {
         }
     }
 }
+
+/// Galat klaim refund pasien (US-807 bagian 1: pengajuan, daftar, detail, penanda kelayakan).
+#[derive(Debug)]
+pub enum ClaimError {
+    /// Badan permintaan tidak dapat dibaca (400 `1003`).
+    BadRequest,
+    /// Akun belum memiliki data pasien, pesanan atau klaim tidak ada atau milik pasien lain (404 `3001`, KU-03).
+    NotFound,
+    /// Badan permintaan terlalu besar (413 `1005`).
+    PayloadTooLarge,
+    /// Badan bukan JSON (415 `1004`).
+    UnsupportedMediaType,
+    /// Isian tidak valid (422 `1001`).
+    Validation(Vec<FieldError>),
+    /// Pesanan tidak memenuhi syarat klaim atau di luar batas pengajuan (409 `3237`, US-807 AC1).
+    NotAvailable,
+    /// Pesanan sudah punya klaim (409 `3238`, US-807 AC2 KU-05).
+    AlreadyClaimed,
+    /// Database, keyring, PB-15/PB-05 tanpa nilai berlaku, atau dependensi belum terpasang (503 `9003`).
+    Unavailable,
+    /// Galat tak terduga (500 `9001`); sumbernya hanya untuk log.
+    Internal(&'static str),
+}
+
+impl fmt::Display for ClaimError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BadRequest => f.write_str("permintaan tidak dapat dibaca"),
+            Self::NotFound => f.write_str("tidak ditemukan"),
+            Self::PayloadTooLarge => f.write_str("badan terlalu besar"),
+            Self::UnsupportedMediaType => f.write_str("jenis media tidak didukung"),
+            Self::Validation(_) => f.write_str("data tidak valid"),
+            Self::NotAvailable => f.write_str("klaim tidak tersedia untuk pesanan ini"),
+            Self::AlreadyClaimed => f.write_str("pesanan sudah punya klaim"),
+            Self::Unavailable => f.write_str("layanan tidak tersedia"),
+            Self::Internal(what) => write!(f, "galat internal: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for ClaimError {}
+
+impl ApiError for ClaimError {
+    fn response_code(&self) -> ResponseCode {
+        match self {
+            Self::BadRequest => codes::BAD_REQUEST,
+            Self::NotFound => codes::NOT_FOUND,
+            Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
+            Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
+            Self::Validation(_) => codes::INVALID,
+            Self::NotAvailable => codes::REFUND_CLAIM_NOT_AVAILABLE,
+            Self::AlreadyClaimed => codes::REFUND_CLAIM_EXISTS,
+            Self::Unavailable => codes::UNAVAILABLE,
+            Self::Internal(_) => codes::INTERNAL,
+        }
+    }
+
+    fn field_errors(&self) -> &[FieldError] {
+        match self {
+            Self::Validation(e) => e,
+            _ => &[],
+        }
+    }
+}

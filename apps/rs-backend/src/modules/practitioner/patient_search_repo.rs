@@ -9,11 +9,15 @@
 //! - klinik penaung termasuk `clinics` (klinik yang tampil, dari `catalog::api`);
 //! - per jenis (chat/video): tarif berlaku = baris `consultation_rate` terbaru dengan `effective_from <= now()` (pola
 //!   berlaku-mulai DD §0.8; jenis tanpa tarif tidak dapat dipesan, US-301 AC2), dan slot terdekat = slot kosong
-//!   (`booked_order_id IS NULL`, tidak terhapus) yang mulai setelah `now()`. Slot terdekat satu jenis hanya dibaca bila
+//!   (`booked_order_id IS NULL`, tidak terhapus) yang masih dapat dipesan menurut [`SlotRule`] (batas waktu
+//!   `min(start + PB-02, end − PB-03) >= now + M`, KEPUTUSAN-2282/TD-1204; tidak sedang ditahan pesanan lain, TD-1002).
+//!   Slot yang sudah mulai tetapi masih sebelum batas itu tetap tampil (sama dengan pemesanan, ADR-038 Q2 = C). Slot
+//!   terdekat satu jenis hanya dibaca bila
 //!   tarif berlakunya tidak melebihi tarif tertinggi yang harga bayarnya dapat dihitung di klinik itu
 //!   ([`ClinicFilter::max_fee_idr`]), supaya slot terdekat kartu (kunci urutan) sama dengan hasil pemeriksaan harga
 //!   pemanggil (KEPUTUSAN-2023);
-//! - minimal satu jenis punya tarif berlaku **dan** slot di masa depan (US-303 AC1).
+//! - profesi bertanda PPN `exempt` (KEPUTUSAN-2287; profesi lain ditolak pemesanan `3213`, jadi tidak ditawarkan);
+//! - minimal satu jenis punya tarif berlaku **dan** slot yang dapat dipesan (US-303 AC1).
 //!
 //! Status akun aktif (modul `identity`) dan harga bayar (margin modul `catalog`) diperiksa pemanggil. Kolom data
 //! pribadi tenaga kesehatan selain nama (telepon, nomor STR/SIP, berkas) tidak pernah dibaca di sini.
@@ -54,8 +58,27 @@ pub(super) struct After<'a> {
     pub(super) id: Uuid,
 }
 
+/// Syarat slot dan profesi yang dapat dipesan, dari modul pemilik aturannya (US-304; TD-1002, TD-1204): batas waktu
+/// `ordering::api::ConsultationSlotCutoff`, slot yang sedang ditahan, dan profesi bertanda PPN `exempt`.
+pub(super) struct SlotRule<'a> {
+    /// PB-02 dalam mikrodetik.
+    pub(super) patient_late_us: i64,
+    /// PB-03 dalam mikrodetik.
+    pub(super) practitioner_late_us: i64,
+    /// Slot tampil bila `min(start + PB-02, end − PB-03) >= min_deadline`.
+    pub(super) min_deadline: OffsetDateTime,
+    /// Batas bawah `start_at` untuk indeks (`min_deadline − PB-02`; tidak mengubah hasil).
+    pub(super) earliest_start: OffsetDateTime,
+    /// Slot yang penahanannya masih menghalangi pemesanan.
+    pub(super) blocked_slots: &'a [Uuid],
+    /// Kode profesi yang dapat dipesan (tanda PPN `exempt`).
+    pub(super) professions: &'a [String],
+}
+
 /// Filter yang sudah divalidasi. Pola nama `ILIKE` sudah di-escape dan dibungkus `%...%`.
 pub(super) struct CandidateSearch<'a> {
+    /// Syarat slot dan profesi yang dapat dipesan.
+    pub(super) rule: &'a SlotRule<'a>,
     /// Klinik penaung yang tampil untuk pasien.
     pub(super) clinics: ClinicFilter<'a>,
     /// Nilai kolom `profession`; `None` = semua jenis.
@@ -97,7 +120,10 @@ pub(super) async fn candidates(
            LEFT JOIN LATERAL (
                 SELECT sl.start_at FROM app.consultation_slot sl
                  WHERE sl.health_worker_id = hw.id AND sl.consultation_mode = 'chat' AND sl.deleted_at IS NULL
-                   AND sl.booked_order_id IS NULL AND sl.start_at > now()
+                   AND sl.booked_order_id IS NULL AND sl.start_at >= $13
+                   AND LEAST(sl.start_at + $10::bigint * interval '1 microsecond',
+                             sl.end_at - $11::bigint * interval '1 microsecond') >= $12
+                   AND sl.id <> ALL($14::uuid[])
                  ORDER BY sl.start_at LIMIT 1) cs ON cr.fee_idr <= pc.max_fee_idr
            LEFT JOIN LATERAL (
                 SELECT r.fee_idr, r.duration_minutes FROM app.consultation_rate r
@@ -107,9 +133,13 @@ pub(super) async fn candidates(
            LEFT JOIN LATERAL (
                 SELECT sl.start_at FROM app.consultation_slot sl
                  WHERE sl.health_worker_id = hw.id AND sl.consultation_mode = 'video' AND sl.deleted_at IS NULL
-                   AND sl.booked_order_id IS NULL AND sl.start_at > now()
+                   AND sl.booked_order_id IS NULL AND sl.start_at >= $13
+                   AND LEAST(sl.start_at + $10::bigint * interval '1 microsecond',
+                             sl.end_at - $11::bigint * interval '1 microsecond') >= $12
+                   AND sl.id <> ALL($14::uuid[])
                  ORDER BY sl.start_at LIMIT 1) vs ON vr.fee_idr <= pc.max_fee_idr
            WHERE hw.deleted_at IS NULL AND hw.verification_status = 'approved'
+             AND hw.profession = ANY($15::text[])
              AND ($3::text IS NULL OR hw.profession = $3)
              AND ($4::text IS NULL OR hw.full_name ILIKE $4 ESCAPE '\')
              AND ($5::uuid IS NULL OR hw.id = $5)
@@ -136,12 +166,18 @@ pub(super) async fn candidates(
         after_name,
         after_id,
         s.fetch,
+        s.rule.patient_late_us,
+        s.rule.practitioner_late_us,
+        s.rule.min_deadline,
+        s.rule.earliest_start,
+        s.rule.blocked_slots,
+        s.rule.professions,
     )
     .fetch_all(pool)
     .await
 }
 
-/// Satu slot kosong di masa depan.
+/// Satu slot kosong yang masih dapat dipesan.
 pub(super) struct SlotRow {
     pub(super) id: Uuid,
     pub(super) consultation_mode: String,
@@ -149,22 +185,26 @@ pub(super) struct SlotRow {
     pub(super) end_at: OffsetDateTime,
 }
 
-/// Slot kosong tenaga kesehatan `health_worker_id` yang mulai setelah `now()` untuk jenis `modes`, urut waktu mulai
-/// lalu ID. Cursor = ID slot terakhir halaman sebelumnya; cursor yang bukan slot tenaga kesehatan ini menghasilkan
-/// halaman kosong.
+/// Slot kosong tenaga kesehatan `health_worker_id` yang masih dapat dipesan menurut `rule` untuk jenis `modes`, urut
+/// waktu mulai lalu ID. Cursor = ID slot terakhir halaman sebelumnya; cursor yang bukan slot tenaga kesehatan ini
+/// menghasilkan halaman kosong.
 pub(super) async fn open_slots(
     pool: &PgPool,
     health_worker_id: Uuid,
     modes: &[String],
     after: Option<Uuid>,
     fetch: i64,
+    rule: &SlotRule<'_>,
 ) -> Result<Vec<SlotRow>, sqlx::Error> {
     sqlx::query_as!(
         SlotRow,
         r#"SELECT sl.id, sl.consultation_mode, sl.start_at, sl.end_at
            FROM app.consultation_slot sl
            WHERE sl.health_worker_id = $1 AND sl.deleted_at IS NULL AND sl.booked_order_id IS NULL
-             AND sl.start_at > now() AND sl.consultation_mode = ANY($2::text[])
+             AND sl.start_at >= $8 AND sl.consultation_mode = ANY($2::text[])
+             AND LEAST(sl.start_at + $5::bigint * interval '1 microsecond',
+                       sl.end_at - $6::bigint * interval '1 microsecond') >= $7
+             AND sl.id <> ALL($9::uuid[])
              AND ($3::uuid IS NULL
                   OR (sl.start_at, sl.id) > (SELECT c.start_at, c.id FROM app.consultation_slot c
                                               WHERE c.id = $3 AND c.health_worker_id = $1))
@@ -174,6 +214,11 @@ pub(super) async fn open_slots(
         modes,
         after,
         fetch,
+        rule.patient_late_us,
+        rule.practitioner_late_us,
+        rule.min_deadline,
+        rule.earliest_start,
+        rule.blocked_slots,
     )
     .fetch_all(pool)
     .await

@@ -1,0 +1,296 @@
+//! Query sqlx atas tabel klaim refund milik modul `payment` (DD A14.6-A14.8): `claim` (T), `claim_status_event` (R),
+//! `claim_state` (P); dan pemeriksaan dana pesanan (`payment_capture`, `refund`). Tabel T dan R hanya `INSERT` (ADR-004,
+//! ADR-008); status lewat [`ClaimStatusStore`] yang dijalankan pustaka `status-flow`. Semua waktu diisi pemanggil dari
+//! `Clock` (KEPUTUSAN-131). Pesan galat database tidak dibawa (dapat memuat isi baris, TD-03).
+
+use super::claim_domain::{Actor, ClaimStatus};
+use foundation::{CorrelationId, Uuid};
+use sqlx::{PgConnection, PgPool};
+use status_flow::{Appended, Current, StatusStore, Step};
+use time::OffsetDateTime;
+
+/// Galat repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RepoError {
+    /// Data tersimpan tidak sesuai kode yang dikenal (CHECK seharusnya mencegah).
+    Corrupt,
+    /// PostgreSQL tidak terjangkau atau kehabisan koneksi (503).
+    Unavailable,
+    /// Galat database lain (500).
+    Database,
+}
+
+pub(super) fn map_db(e: sqlx::Error) -> RepoError {
+    if matches!(
+        e,
+        sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed | sqlx::Error::Io(_)
+    ) {
+        RepoError::Unavailable
+    } else {
+        RepoError::Database
+    }
+}
+
+/// Dana pesanan `order_id` sudah diterima (ada tangkapan dana pesanan).
+pub(super) async fn order_paid(conn: &mut PgConnection, order_id: Uuid) -> Result<bool, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM app.payment_capture WHERE patient_order_id = $1) AS "e!""#,
+        order_id,
+    )
+    .fetch_one(conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Pesanan `order_id` sudah punya refund atas pembayaran pesanan (satu refund per pesanan, AB-36,
+/// `uq_refund_patient_order_id` parsial: RF-12/RF-13/RF-14 bukan refund atas pembayaran pesanan).
+pub(super) async fn order_refunded(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+) -> Result<bool, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM app.refund
+                           WHERE patient_order_id = $1 AND refund_case NOT IN ('rf_12', 'rf_13', 'rf_14')) AS "e!""#,
+        order_id,
+    )
+    .fetch_one(conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Klaim pesanan `order_id` milik pasien `patient_id` (paling banyak satu, apa pun statusnya, KEPUTUSAN-50).
+pub(super) async fn claim_of_order(
+    pool: &PgPool,
+    patient_id: Uuid,
+    order_id: Uuid,
+) -> Result<Option<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT id FROM app.claim WHERE patient_order_id = $1 AND patient_id = $2",
+        order_id,
+        patient_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
+pub(super) struct NewClaim<'a> {
+    pub(super) id: Uuid,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) created_by: Uuid,
+    pub(super) patient_id: Uuid,
+    pub(super) patient_order_id: Uuid,
+    pub(super) claim_case: &'a str,
+    pub(super) description_enc: &'a [u8],
+    pub(super) data_key_id: Uuid,
+    /// Batas keputusan PB-05, dihitung sekali saat pengajuan (KEPUTUSAN-3972).
+    pub(super) decision_due_at: OffsetDateTime,
+}
+
+/// Menyisipkan klaim. Pesanan yang sudah punya klaim tidak menggagalkan transaksi (`ON CONFLICT ... DO NOTHING` atas
+/// `uq_claim_patient_order_id`): `false` = sudah diklaim (pengajuan bersamaan, KU-05).
+pub(super) async fn insert_claim(
+    conn: &mut PgConnection,
+    c: &NewClaim<'_>,
+) -> Result<bool, RepoError> {
+    let n = sqlx::query!(
+        "INSERT INTO app.claim \
+             (id, created_at, created_by, patient_id, patient_order_id, claim_case, description_enc, data_key_id, \
+              decision_due_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+         ON CONFLICT ON CONSTRAINT uq_claim_patient_order_id DO NOTHING",
+        c.id,
+        c.created_at,
+        c.created_by,
+        c.patient_id,
+        c.patient_order_id,
+        c.claim_case,
+        c.description_enc,
+        c.data_key_id,
+        c.decision_due_at,
+    )
+    .execute(conn)
+    .await
+    .map_err(map_db)?
+    .rows_affected();
+    Ok(n == 1)
+}
+
+/// Klaim beserta status terkininya (tanpa alasan terenkripsi).
+pub(super) struct ClaimHeader {
+    pub(super) id: Uuid,
+    pub(super) patient_order_id: Uuid,
+    pub(super) claim_case: String,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) data_key_id: Uuid,
+    /// Batas keputusan PB-05 yang disimpan saat pengajuan.
+    pub(super) decision_due_at: OffsetDateTime,
+    pub(super) status: String,
+    /// Waktu masuk ke status terkini.
+    pub(super) status_since: OffsetDateTime,
+}
+
+/// Klaim milik pasien `patient_id`. ID yang tidak ada dan milik pasien lain memakai query yang sama dan menghasilkan
+/// `None` yang tidak dapat dibedakan (KU-03).
+pub(super) async fn owned_claim(
+    pool: &PgPool,
+    claim_id: Uuid,
+    patient_id: Uuid,
+) -> Result<Option<ClaimHeader>, RepoError> {
+    sqlx::query_as!(
+        ClaimHeader,
+        "SELECT c.id, c.patient_order_id, c.claim_case, c.created_at, c.data_key_id, c.decision_due_at, \
+                s.status, s.updated_at AS status_since \
+           FROM app.claim c JOIN app.claim_state s ON s.claim_id = c.id \
+          WHERE c.id = $1 AND c.patient_id = $2",
+        claim_id,
+        patient_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Klaim milik pasien, terbaru lebih dulu, setelah `after` (ID klaim terakhir halaman sebelumnya). Cursor yang bukan
+/// klaim milik pasien yang sama menghasilkan halaman kosong.
+pub(super) async fn owned_claims(
+    pool: &PgPool,
+    patient_id: Uuid,
+    after: Option<Uuid>,
+    limit: i64,
+) -> Result<Vec<ClaimHeader>, RepoError> {
+    sqlx::query_as!(
+        ClaimHeader,
+        "SELECT c.id, c.patient_order_id, c.claim_case, c.created_at, c.data_key_id, c.decision_due_at, \
+                s.status, s.updated_at AS status_since \
+           FROM app.claim c JOIN app.claim_state s ON s.claim_id = c.id \
+          WHERE c.patient_id = $1 \
+            AND ($2::uuid IS NULL OR (c.created_at, c.id) < \
+                 (SELECT p.created_at, p.id FROM app.claim p WHERE p.id = $2 AND p.patient_id = $1)) \
+          ORDER BY c.created_at DESC, c.id DESC \
+          LIMIT $3",
+        patient_id,
+        after,
+        limit,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Pesanan klaim tanpa batas kepemilikan: hanya untuk mencatat penolakan atas klaim milik pasien lain (E-05 hasil
+/// gagal, KU-03); hasilnya tidak pernah dikirim ke pemanggil.
+pub(super) async fn claim_order(pool: &PgPool, claim_id: Uuid) -> Result<Option<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT patient_order_id FROM app.claim WHERE id = $1",
+        claim_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Alasan klaim terenkripsi.
+pub(super) async fn description(pool: &PgPool, claim_id: Uuid) -> Result<Vec<u8>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT description_enc FROM app.claim WHERE id = $1",
+        claim_id,
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Keterangan satu event status yang akan ditulis.
+pub(super) struct EventDetails {
+    pub(super) event_id: Uuid,
+    pub(super) actor: Actor,
+    pub(super) actor_account_id: Uuid,
+    pub(super) correlation_id: CorrelationId,
+    /// Waktu dari `Clock` untuk `created_at` event dan `updated_at` proyeksi.
+    pub(super) at: OffsetDateTime,
+}
+
+/// [`StatusStore`] satu klaim di transaksi pemanggil (jalur tulis ADR-008 butir 2).
+pub(super) struct ClaimStatusStore<'c> {
+    pub(super) conn: &'c mut PgConnection,
+    pub(super) claim_id: Uuid,
+    pub(super) details: EventDetails,
+}
+
+impl StatusStore<ClaimStatus> for ClaimStatusStore<'_> {
+    type Error = RepoError;
+
+    async fn current(&mut self) -> Result<Option<Current<ClaimStatus>>, RepoError> {
+        let row = sqlx::query!(
+            "SELECT status, version FROM app.claim_state WHERE claim_id = $1",
+            self.claim_id,
+        )
+        .fetch_optional(&mut *self.conn)
+        .await
+        .map_err(map_db)?;
+        row.map(|r| {
+            Ok(Current {
+                status: ClaimStatus::parse(&r.status).ok_or(RepoError::Corrupt)?,
+                version: r.version,
+            })
+        })
+        .transpose()
+    }
+
+    async fn append(&mut self, step: Step<ClaimStatus>) -> Result<Appended, RepoError> {
+        // AB-36: versi yang sudah dipakai transaksi lain tidak disisipkan (tanpa galat yang membatalkan transaksi).
+        let n = sqlx::query!(
+            "INSERT INTO app.claim_status_event \
+                 (id, claim_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id, \
+                  created_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+             ON CONFLICT ON CONSTRAINT uq_claim_status_event_claim_id_version DO NOTHING",
+            self.details.event_id,
+            self.claim_id,
+            step.version,
+            step.from.map(ClaimStatus::as_str),
+            step.to.as_str(),
+            self.details.actor.actor_type(),
+            self.details.actor_account_id,
+            self.details.correlation_id.as_uuid(),
+            self.details.at,
+        )
+        .execute(&mut *self.conn)
+        .await
+        .map_err(map_db)?
+        .rows_affected();
+        Ok(if n == 1 {
+            Appended::Inserted
+        } else {
+            Appended::Lost
+        })
+    }
+
+    async fn project(&mut self, step: Step<ClaimStatus>) -> Result<bool, RepoError> {
+        let n = if step.version == 1 {
+            sqlx::query!(
+                "INSERT INTO app.claim_state (claim_id, status, version, updated_at) VALUES ($1, $2, 1, $3)",
+                self.claim_id,
+                step.to.as_str(),
+                self.details.at,
+            )
+            .execute(&mut *self.conn)
+            .await
+        } else {
+            sqlx::query!(
+                "UPDATE app.claim_state SET status = $2, version = $3, updated_at = $4 \
+                  WHERE claim_id = $1 AND version = $3 - 1",
+                self.claim_id,
+                step.to.as_str(),
+                step.version,
+                self.details.at,
+            )
+            .execute(&mut *self.conn)
+            .await
+        }
+        .map_err(map_db)?
+        .rows_affected();
+        Ok(n == 1)
+    }
+}

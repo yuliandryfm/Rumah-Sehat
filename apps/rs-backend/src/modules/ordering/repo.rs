@@ -282,10 +282,30 @@ pub(super) struct OrderStatusStore<'c> {
     pub(super) at: OffsetDateTime,
 }
 
-impl StatusStore<OrderStatus> for OrderStatusStore<'_> {
+/// Kode status pesanan yang ditulis [`OrderStatusStore`]: status bersama klinik/lab ([`OrderStatus`]) atau status
+/// pesanan konsultasi (`ConsultationStatus`, yang juga punya "Berlangsung" dan "Tenaga kesehatan tidak hadir"). Kolom dan
+/// tabel transisi sama (DD §0.9, A8.13); kode di luar jenis itu saat dibaca = data rusak.
+pub(super) trait OrderStatusCode: Copy + Send + Sync {
+    /// Kode DD §0.9.
+    fn code(self) -> &'static str;
+    /// Status untuk kode `v`; `None` bila bukan status jenis ini.
+    fn from_code(v: &str) -> Option<Self>;
+}
+
+impl OrderStatusCode for OrderStatus {
+    fn code(self) -> &'static str {
+        self.as_str()
+    }
+
+    fn from_code(v: &str) -> Option<Self> {
+        Self::parse(v)
+    }
+}
+
+impl<S: OrderStatusCode> StatusStore<S> for OrderStatusStore<'_> {
     type Error = RepoError;
 
-    async fn current(&mut self) -> Result<Option<Current<OrderStatus>>, RepoError> {
+    async fn current(&mut self) -> Result<Option<Current<S>>, RepoError> {
         let row = sqlx::query!(
             "SELECT status, version FROM app.order_state WHERE patient_order_id = $1",
             self.order_id,
@@ -295,14 +315,14 @@ impl StatusStore<OrderStatus> for OrderStatusStore<'_> {
         .map_err(map_db)?;
         row.map(|r| {
             Ok(Current {
-                status: OrderStatus::parse(&r.status).ok_or(RepoError::Corrupt)?,
+                status: S::from_code(&r.status).ok_or(RepoError::Corrupt)?,
                 version: r.version,
             })
         })
         .transpose()
     }
 
-    async fn append(&mut self, step: Step<OrderStatus>) -> Result<Appended, RepoError> {
+    async fn append(&mut self, step: Step<S>) -> Result<Appended, RepoError> {
         let n = sqlx::query!(
             "INSERT INTO app.order_status_event \
                  (id, patient_order_id, order_kind, version, from_status, to_status, reason_code, actor_type, \
@@ -316,8 +336,8 @@ impl StatusStore<OrderStatus> for OrderStatusStore<'_> {
             self.order_id,
             self.order_kind,
             step.version,
-            step.from.map(OrderStatus::as_str),
-            step.to.as_str(),
+            step.from.map(S::code),
+            step.to.code(),
             self.reason_code,
             self.actor_account_id,
             self.actor_partner_id,
@@ -335,12 +355,12 @@ impl StatusStore<OrderStatus> for OrderStatusStore<'_> {
         })
     }
 
-    async fn project(&mut self, step: Step<OrderStatus>) -> Result<bool, RepoError> {
+    async fn project(&mut self, step: Step<S>) -> Result<bool, RepoError> {
         let n = if step.version == 1 {
             sqlx::query!(
                 "INSERT INTO app.order_state (patient_order_id, status, version) VALUES ($1, $2, 1)",
                 self.order_id,
-                step.to.as_str(),
+                step.to.code(),
             )
             .execute(&mut *self.conn)
             .await
@@ -349,7 +369,7 @@ impl StatusStore<OrderStatus> for OrderStatusStore<'_> {
                 "UPDATE app.order_state SET status = $2, version = $3, updated_at = now() \
                   WHERE patient_order_id = $1 AND version = $4",
                 self.order_id,
-                step.to.as_str(),
+                step.to.code(),
                 step.version,
                 step.version.saturating_sub(1),
             )

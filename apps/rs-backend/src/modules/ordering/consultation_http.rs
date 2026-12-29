@@ -4,11 +4,13 @@
 //! tidak pernah dikembalikan (hanya `has_chief_complaint`) dan tidak digemakan di galat `1001`.
 //! Riwayat konsultasi pasien (`GET`, US-310 AC1/AC3) memakai [`history`]. Pembatalan sesudah bayar (TD-1604, US-805)
 //! memakai [`cancel_paid_svc`] dengan isian dan bentuk syarat yang sama dengan pendaftaran klinik/lab.
+//! Membuka ruang sesi (US-305 AC1, US-306 AC1, bagian pasien) memakai [`room`].
 
 use super::consultation_cancel as cancel_svc;
 use super::consultation_cancel_paid as cancel_paid_svc;
 use super::consultation_domain::{self as cdomain, ConsultationRequest, ConsultationStatus};
 use super::consultation_history::{self as history, HistoryItem, HistoryQuery};
+use super::consultation_room::{self as room, RoomView};
 use super::consultation_service::{self as svc, ConsultationCtx, ConsultationView};
 use super::domain;
 use super::dto::{
@@ -45,6 +47,7 @@ pub(super) fn patient_router() -> PolicyRouter<AppState> {
         .routes(policy::patient(), routes!(booking_cancel))
         .routes(policy::patient(), routes!(booking_cancellation_terms))
         .routes(policy::patient(), routes!(booking_cancel_paid))
+        .routes(policy::patient(), routes!(room_entry))
 }
 
 fn ctx(state: &AppState) -> ConsultationCtx<'_> {
@@ -783,6 +786,86 @@ async fn booking_cancel_paid(
         cancel_paid_svc::cancel_paid(&ctx(&state), &principal, id, req.accepted_refund_idr).await
     );
     let dto = tri!(&state, cid, ConsultationBookingDto::from_view(view));
+    no_store(ApiSuccess(Success::ok(dto).with_correlation_id(cid)).into_response())
+}
+
+/// Ruang sesi konsultasi yang dibuka pasien (US-305 AC1, US-306 AC1). Waktu bergabung dicatat server.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct ConsultationRoomDto {
+    /// ID pesanan (UUID).
+    order_id: String,
+    /// Status pesanan sesudah ruang dibuka: `in_progress` (pihak pertama yang bergabung memulai sesi).
+    status: ConsultationStatusDto,
+    /// `chat` | `video`.
+    consultation_mode: String,
+    /// Mulai sesi (ISO 8601).
+    scheduled_start_at: String,
+    /// Akhir sesi (ISO 8601); ruang tidak dapat dibuka sejak saat ini dan sesi tidak diperpanjang.
+    scheduled_end_at: String,
+    /// Waktu server saat pasien pertama kali bergabung di sesi ini (ISO 8601); membuka ulang ruang tidak mengubahnya.
+    patient_joined_at: String,
+    /// `true` bila tenaga kesehatan sesi sudah pernah bergabung.
+    health_worker_joined: bool,
+}
+
+impl ConsultationRoomDto {
+    fn from_view(v: RoomView) -> Result<Self, OrderingError> {
+        let joined = v
+            .attendance
+            .patient_joined_at
+            .ok_or(OrderingError::Internal("patient_join_missing"))?;
+        Ok(Self {
+            order_id: v.order_id.to_string(),
+            status: v.status.into(),
+            consultation_mode: v.consultation_mode,
+            scheduled_start_at: ts(v.scheduled_start_at)?,
+            scheduled_end_at: ts(v.scheduled_end_at)?,
+            patient_joined_at: ts(joined)?,
+            health_worker_joined: v.attendance.health_worker_joined_at.is_some(),
+        })
+    }
+}
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons ruang sesi konsultasi.
+    ConsultationRoomEnvelope {
+        data: ConsultationRoomDto
+    }
+);
+
+/// Membuka ruang sesi konsultasi milik pemanggil (US-305 AC1, US-306 AC1; PRD §3.5; ADR-016 butir 3). Hanya untuk pesanan
+/// "Terkonfirmasi" atau "Berlangsung", sejak waktu mulai sampai sebelum akhir jadwal (jam server). Waktu bergabung pertama
+/// pasien dicatat server; pihak pertama yang bergabung memulai sesi (`confirmed` → `in_progress`, E-09). Membuka ulang ruang
+/// aman dan tidak mengubah waktu bergabung pertama (KU-05). Belum memuat isi chat atau token ruang video (menyusul). Tanpa
+/// badan permintaan.
+#[utoipa::path(
+    post,
+    path = "/patient/v1/consultation-bookings/{order_id}/room-entries",
+    tag = "consultation-booking",
+    operation_id = "consultation_room_entry_create",
+    security(("bearer" = [])),
+    params(("order_id" = String, Path, description = "ID pesanan konsultasi (UUID).")),
+    responses(
+        (status = 200, description = "Ruang sesi terbuka; pesanan berstatus in_progress.", body = ConsultationRoomEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: pesanan tidak ada, bukan milik akun ini, atau bukan pesanan konsultasi (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: pesanan bukan Terkonfirmasi atau Berlangsung (belum dibayar, kedaluwarsa, dibatalkan, selesai, tidak hadir) atau status berubah bersamaan. 3239: waktu mulai sesi belum tiba. 3240: waktu sesi sudah berakhir.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn room_entry(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+) -> Response {
+    let id = tri!(
+        &state,
+        cid,
+        Uuid::parse_str(&raw).map_err(|_| OrderingError::NotFound)
+    );
+    let v = tri!(&state, cid, room::enter(&ctx(&state), &principal, id).await);
+    let dto = tri!(&state, cid, ConsultationRoomDto::from_view(v));
     no_store(ApiSuccess(Success::ok(dto).with_correlation_id(cid)).into_response())
 }
 

@@ -151,7 +151,7 @@ async fn window(
 }
 
 /// Nilai PB-01 (`consultation`), PB-02, PB-03, PB-07 yang berlaku `now` (ADR-038 butir 3.1).
-async fn windows_at(
+pub(super) async fn windows_at(
     conn: &mut PgConnection,
     now: OffsetDateTime,
 ) -> Result<BookingWindows, OrderingError> {

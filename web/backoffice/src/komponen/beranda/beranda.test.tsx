@@ -678,3 +678,64 @@ describe("integrasi rekanan Terganggu (US-1405 AC2: peringatan untuk admin Ruang
     expect(within(kartu).getByRole("link", { name: "Buka antrean Integrasi terganggu" }).getAttribute("href")).toBe("/integrasi-rekanan");
   });
 });
+
+describe("bo34: 'Terlama' semua kartu Beranda terhadap as_of server (bukan jam peramban)", () => {
+  // Jam peramban 07.20 UTC; as_of server 06.20 UTC (satu jam lebih awal), jadi setiap lama tunggu 1 jam lebih pendek.
+  const antre = (asOf: string) => ({
+    as_of: asOf,
+    queues: [
+      { queue: "identity_verification", waiting_count: 3, oldest_waiting_since: "2027-03-01T02:20:00Z" },
+      { queue: "corporate_verification", waiting_count: 1, oldest_waiting_since: "2027-03-01T04:20:00Z" },
+      { queue: "finance_approval", waiting_count: 2, oldest_waiting_since: "2027-03-01T03:20:00Z" },
+      { queue: "partner_integration_disrupted", waiting_count: 2, oldest_waiting_since: "2027-03-01T04:20:00Z" },
+    ],
+  });
+  const perusahaan = [{ corporate_client_id: "pc-1", legal_name: "PT Sintetis Satu", submitted_at: "2027-03-01T04:20:00Z" }] as never[];
+
+  async function kartuSemua(ringkasan: unknown) {
+    render(
+      <PenyediaAntrean csrfToken="t" subPeran={["Verifikator", "Keuangan"]} klien={klien({ ringkasanAntrean: () => ok(ringkasan as never), perusahaan: () => ok({ items: perusahaan, hasMore: false }) })}>
+        <Beranda sekarang={() => SEKARANG} />
+      </PenyediaAntrean>,
+    );
+    const nama = ["Verifikasi identitas", "Verifikasi perusahaan", "Persetujuan Keuangan", "Integrasi terganggu"];
+    const hasil: Record<string, HTMLElement> = {};
+    for (const n of nama) hasil[n] = await screen.findByRole("region", { name: n });
+    await waitFor(() => {
+      expect(hasil["Verifikasi identitas"]?.textContent).toContain("Terlama");
+    });
+    return hasil;
+  }
+
+  test("as_of sah: Terlama dan baris identitas, perusahaan, persetujuan, integrasi dihitung dari as_of server", async () => {
+    const k = await kartuSemua(antre("2027-03-01T06:20:00Z"));
+    expect(k["Verifikasi identitas"]?.textContent).toContain("Terlama 4 j 00 m"); // 06.20 - 02.20 (peramban: 5 j)
+    expect(within(k["Verifikasi identitas"] ?? document.body).getAllByRole("listitem")[0]?.textContent).toContain("0 j 00 m"); // peramban: 1 j
+    expect(k["Verifikasi perusahaan"]?.textContent).toContain("Terlama 2 j 00 m"); // peramban: 3 j
+    expect(within(k["Verifikasi perusahaan"] ?? document.body).getAllByRole("listitem")[0]?.textContent).toContain("2 j 00 m");
+    expect(k["Persetujuan Keuangan"]?.textContent).toContain("Terlama 3 j 00 m"); // peramban: 4 j
+    expect(k["Integrasi terganggu"]?.textContent).toContain("Terlama 2 j 00 m"); // peramban: 3 j
+  });
+
+  test("negatif: as_of tidak sah = kembali ke jam peramban, tanpa NaN", async () => {
+    const k = await kartuSemua(antre("bukan-waktu"));
+    expect(k["Verifikasi identitas"]?.textContent).toContain("Terlama 5 j 00 m");
+    expect(k["Verifikasi perusahaan"]?.textContent).toContain("Terlama 3 j 00 m");
+    expect(k["Persetujuan Keuangan"]?.textContent).toContain("Terlama 4 j 00 m");
+    expect(k["Integrasi terganggu"]?.textContent).toContain("Terlama 3 j 00 m");
+    expect(document.body.textContent).not.toContain("NaN");
+  });
+
+  test("negatif: ringkasan gagal = jam peramban dari butir yang dimuat", async () => {
+    render(
+      <PenyediaAntrean csrfToken="t" subPeran={["Verifikator"]} klien={klien({ ringkasanAntrean: gagal })}>
+        <Beranda sekarang={() => SEKARANG} />
+      </PenyediaAntrean>,
+    );
+    const kartu = await screen.findByRole("region", { name: "Verifikasi identitas" });
+    await waitFor(() => {
+      expect(kartu.textContent).toContain("Terlama 3 j 00 m");
+    });
+    expect(within(kartu).getAllByRole("listitem")[0]?.textContent).toContain("1 j 00 m");
+  });
+});

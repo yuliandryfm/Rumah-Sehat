@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT description_enc FROM app.claim WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "description_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "claim",
+            "name": "description_enc"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6789253729767d1097b8331e9e85a7f7aa208448dfc95f6a54a961cdb4c68ff2"
+}

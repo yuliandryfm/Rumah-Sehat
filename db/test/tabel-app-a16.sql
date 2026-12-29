@@ -77,6 +77,15 @@ SELECT pg_temp.uji_nol('A16 kolom persis: tiket tanpa data pribadi selain FK pas
                                    ',' ORDER BY attnum) AS x
                    FROM pg_attribute WHERE attrelid = v.t::regclass AND attnum > 0 AND NOT attisdropped) s
          WHERE s.x IS DISTINCT FROM v.harap));
+SELECT pg_temp.uji_nol('A16.1 pesanan terkait persis: FK komposit (patient_order_id, patient_id) ke sasaran UQ (id, patient_id) patient_order, FK satu kolom lama tidak ada (TD-1042, KU-03)',
+  ARRAY(SELECT format('%s: %s', v.c, coalesce(k.d, '<tidak ada>'))
+          FROM (VALUES ('app.complaint_ticket', 'fk_complaint_ticket_patient_order_id_patient_id',
+                        'FOREIGN KEY (patient_order_id, patient_id) REFERENCES app.patient_order(id, patient_id)'),
+                       ('app.complaint_ticket', 'fk_complaint_ticket_patient_order_id', NULL),
+                       ('app.patient_order', 'uq_patient_order_id_patient_id', 'UNIQUE (id, patient_id)')) v(t, c, harap)
+          LEFT JOIN LATERAL (SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint
+                              WHERE conrelid = v.t::regclass AND conname = v.c) k ON true
+         WHERE k.d IS DISTINCT FROM v.harap));
 SELECT pg_temp.uji_nol('A16.5 index lampiran persis: pk, UQ berkas, pelayan FK pesan (DD A16.5)',
   ARRAY(SELECT pg_temp.uji_indeks('app.complaint_ticket_attachment', ARRAY[
     'CREATE UNIQUE INDEX pk_complaint_ticket_attachment ON app.complaint_ticket_attachment USING btree (id)',
@@ -92,6 +101,21 @@ INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status
   VALUES ('00000000-0000-7000-8000-0000000a1602', 'rs_admin', 'admin', 'sub-a16-admin', 'a16-admin@contoh.invalid', 'active', now(), 'Admin Sintetis');
 INSERT INTO app.patient (id, account_id, processing_status)
   VALUES ('00000000-0000-7000-8000-0000000a1611', '00000000-0000-7000-8000-0000000a1601', 'normal');
+-- Pasien kedua dan satu pesanan per pasien (TD-1042: pesanan terkait tiket wajib milik pasien tiket).
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at)
+  VALUES ('00000000-0000-7000-8000-0000000a1603', 'patient', 'pasien', 'sub-a16-pasien-2', 'a16-pasien-2@contoh.invalid', 'active', now());
+INSERT INTO app.patient (id, account_id, processing_status)
+  VALUES ('00000000-0000-7000-8000-0000000a1612', '00000000-0000-7000-8000-0000000a1603', 'normal');
+INSERT INTO app.care_recipient (id, patient_id, is_account_owner, full_name, birth_date, sex)
+  VALUES ('00000000-0000-7000-8000-0000000a1613', '00000000-0000-7000-8000-0000000a1611', true, 'Pasien Keluhan Sintetis', DATE '1990-01-01', 'female'),
+         ('00000000-0000-7000-8000-0000000a1614', '00000000-0000-7000-8000-0000000a1612', true, 'Pasien Keluhan Lain Sintetis', DATE '1991-02-02', 'male');
+INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, city_name, time_zone, system_source, lifecycle_status, integration_status, integration_status_changed_at)
+  VALUES ('00000000-0000-7000-8000-0000000a16e1', 'PT Klinik Keluhan Sintetis', 'Klinik Keluhan', 'clinic', 'Jl. Uji 16', 'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', 'own_system', 'active', 'active', now());
+INSERT INTO app.patient_order (id, created_by, order_number, order_kind, patient_id, care_recipient_id, partner_id, client_request_id)
+  VALUES ('00000000-0000-7000-8000-0000000a1691', '00000000-0000-7000-8000-0000000a1601', 'RS-270301-A16P01', 'clinic_registration',
+          '00000000-0000-7000-8000-0000000a1611', '00000000-0000-7000-8000-0000000a1613', '00000000-0000-7000-8000-0000000a16e1', gen_random_uuid()),
+         ('00000000-0000-7000-8000-0000000a1692', '00000000-0000-7000-8000-0000000a1603', 'RS-270301-A16P02', 'clinic_registration',
+          '00000000-0000-7000-8000-0000000a1612', '00000000-0000-7000-8000-0000000a1614', '00000000-0000-7000-8000-0000000a16e1', gen_random_uuid());
 INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref)
   VALUES ('00000000-0000-7000-8000-0000000a1621', 'complaint_ticket', '00000000-0000-7000-8000-0000000a1631', '\x0102', 'openbao-transit:transit:rs-dek-kek:v1'),
          ('00000000-0000-7000-8000-0000000a1622', 'complaint_ticket', '00000000-0000-7000-8000-0000000a1632', '\x0102', 'openbao-transit:transit:rs-dek-kek:v1'),
@@ -147,7 +171,12 @@ SELECT pg_temp.uji_tolak('A16 NEG pesanan terkait yang tidak ada (FK patient_ord
   $q$INSERT INTO app.complaint_ticket (id, ticket_number, patient_id, category, data_key_id, patient_order_id)
        VALUES ('00000000-0000-7000-8000-0000000a1632', 'TK-270301-3HQ8WN', '00000000-0000-7000-8000-0000000a1611', 'service', '00000000-0000-7000-8000-0000000a1622',
                '00000000-0000-7000-8000-0000000affff')$q$,
-  '23503', 'fk_complaint_ticket_patient_order_id');
+  '23503', 'fk_complaint_ticket_patient_order_id_patient_id');
+SELECT pg_temp.uji_tolak('A16 NEG pesanan terkait milik pasien lain (FK komposit patient_order_id, patient_id; TD-1042, KU-03)', 'rs_api',
+  $q$INSERT INTO app.complaint_ticket (id, ticket_number, patient_id, category, data_key_id, patient_order_id)
+       VALUES ('00000000-0000-7000-8000-0000000a1632', 'TK-270301-3HQ8WN', '00000000-0000-7000-8000-0000000a1611', 'service', '00000000-0000-7000-8000-0000000a1622',
+               '00000000-0000-7000-8000-0000000a1692')$q$,
+  '23503', 'fk_complaint_ticket_patient_order_id_patient_id');
 SELECT pg_temp.uji_tolak('A16 NEG riwayat versi 2 tanpa status asal', 'rs_api',
   $q$INSERT INTO app.complaint_ticket_status_event (id, complaint_ticket_id, version, from_status, to_status, actor_type, correlation_id)
        VALUES ('00000000-0000-7000-8000-0000000a1642', '00000000-0000-7000-8000-0000000a1631', 2, NULL, 'closed', 'rs_admin', '00000000-0000-7000-8000-0000000a16c1')$q$,
@@ -247,6 +276,10 @@ SELECT pg_temp.uji_tolak('A16 NEG pekerja privasi membaca nomor tiket', 'rs_priv
   $q$SELECT ticket_number FROM app.complaint_ticket$q$, '42501', 'permission denied for table complaint_ticket');
 SELECT pg_temp.uji_tolak('A16 NEG relay audit membaca pesan', 'rs_audit_relay_login',
   $q$SELECT id FROM app.complaint_ticket_message$q$, '42501', 'permission denied for table complaint_ticket_message');
+SELECT pg_temp.uji_boleh('A16 rs_api membuat tiket dengan pesanan terkait milik pasien yang sama (TD-1042; di akhir agar hitungan baris di atas tetap)', 'rs_api',
+  $q$INSERT INTO app.complaint_ticket (id, ticket_number, patient_id, category, data_key_id, patient_order_id)
+       VALUES ('00000000-0000-7000-8000-0000000a1633', 'TK-270301-4HQ8WN', '00000000-0000-7000-8000-0000000a1611', 'service', '00000000-0000-7000-8000-0000000a1623',
+               '00000000-0000-7000-8000-0000000a1691')$q$, 1);
 ROLLBACK;
 
 DO $$

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.claim_state SET status = $2, version = $3, updated_at = $4 WHERE claim_id = $1 AND version = $3 - 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int4",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bb60eb9deeadd68c6b31053ad2844bedd8c72d75ed3fcc832f7d0111ea16c3b7"
+}

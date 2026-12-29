@@ -551,15 +551,15 @@ pub(super) fn transition_error(
 }
 
 #[allow(clippy::too_many_arguments)] // satu titik pembuatan event; semua argumen wajib
-pub(super) fn status_event(
+pub(super) fn status_event<S: super::repo::OrderStatusCode>(
     action: &'static str,
     context: &AuditContext,
     order_id: Uuid,
     care_recipient_id: Option<Uuid>,
     partner_id: Uuid,
     version: i32,
-    from: Option<OrderStatus>,
-    to: OrderStatus,
+    from: Option<S>,
+    to: S,
 ) -> Result<AuditEvent, SystemTransitionError> {
     let value = |s: &str| Value::code(s).map_err(|_| SystemTransitionError::Corrupt);
     let mut e = AuditEvent::new(
@@ -573,8 +573,8 @@ pub(super) fn status_event(
     .context(context)
     .change(FieldChange::new(
         "status",
-        from.map(|f| value(f.as_str())).transpose()?,
-        Some(value(to.as_str())?),
+        from.map(|f| value(f.code())).transpose()?,
+        Some(value(to.code())?),
     ));
     if let Some(cr) = care_recipient_id {
         e = e.subject(Subject::care_recipient(cr));

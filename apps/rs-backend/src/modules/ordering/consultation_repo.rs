@@ -556,3 +556,23 @@ pub(super) async fn consultation_care_recipients(
     .await
     .map_err(map_db)
 }
+
+/// ID slot konsultasi yang penahanannya masih menghalangi pemesanan pada `now` (ADR-038 butir 3.3: pesanan pemilik
+/// "Menunggu pembayaran" dan `expires_at > now`; pengambilalihan menolaknya `3208`). Penahanan yang sudah habis atau
+/// yatim tidak ikut (pemesanan berikutnya mengambil alih atau menghapusnya). Untuk daftar slot pasien (TD-1002).
+pub(super) async fn blocking_consultation_holds(
+    pool: &PgPool,
+    now: OffsetDateTime,
+) -> Result<Vec<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT h.consultation_slot_id AS "slot_id!"
+             FROM app.inventory_hold h
+             JOIN app.order_state s ON s.patient_order_id = h.patient_order_id
+            WHERE h.hold_kind = 'consultation_slot' AND h.expires_at > $1
+              AND s.status = 'awaiting_payment'"#,
+        now,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}

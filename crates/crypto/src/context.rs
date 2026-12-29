@@ -257,6 +257,12 @@ impl EncryptionContext {
         id: "partner_obligation_reversal_request.reason_enc",
         container_type: ContainerType::StatusNote,
     };
+    /// `claim.description_enc`: alasan klaim refund yang ditulis pasien (dapat memuat data kesehatan), wadah `claim` satu
+    /// klaim (`container_id` = `claim.id`, AAD = ID klaim; DD A14.6, ADR-013 §3; US-807 AC1).
+    pub const CLAIM_DESCRIPTION: Self = Self {
+        id: "claim.description_enc",
+        container_type: ContainerType::Claim,
+    };
 
     /// Seluruh registri. Kolom `_enc` baru wajib ditambahkan di sini pada task yang membuat kolomnya.
     pub const ALL: &'static [Self] = &[
@@ -280,6 +286,7 @@ impl EncryptionContext {
         Self::LAB_RESULT_VERSION_PAYLOAD,
         Self::CONSULTATION_SESSION_CHIEF_COMPLAINT,
         Self::PARTNER_OBLIGATION_REVERSAL_REQUEST_REASON,
+        Self::CLAIM_DESCRIPTION,
     ];
 
     /// Pengenal logis kolom.

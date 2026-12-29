@@ -510,3 +510,72 @@ pub async fn chat_key_open_for_confirmation(
         .ok_or(ConsultationError::Internal("data_key_missing"))?;
     Ok(state == (false, false))
 }
+
+/// Peran peserta sesi (DD A9.2 `participant_role`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Participant {
+    /// Pemilik akun pasien yang memesan sesi (juga saat penerima layanan anggota keluarga).
+    Patient,
+    /// Tenaga kesehatan sesi (bagian aplikasi tenaga kesehatan belum dibangun).
+    HealthWorker,
+}
+
+impl Participant {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Patient => "patient",
+            Self::HealthWorker => "health_worker",
+        }
+    }
+}
+
+/// Waktu bergabung pertama tiap pihak di satu sesi (PRD §3.5; jam server, bukan jam perangkat).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Attendance {
+    /// Pasien pertama kali bergabung.
+    pub patient_joined_at: Option<OffsetDateTime>,
+    /// Tenaga kesehatan pertama kali bergabung.
+    pub health_worker_joined_at: Option<OffsetDateTime>,
+}
+
+/// Kehadiran sesi `session_id` (baris `joined` paling awal per peran, DD A9.2). Peran yang tidak dikenal = data rusak.
+pub async fn attendance_of(
+    conn: &mut PgConnection,
+    session_id: Uuid,
+) -> Result<Attendance, ConsultationError> {
+    let mut a = Attendance::default();
+    for row in repo::first_joins(conn, session_id).await.map_err(db)? {
+        if row.participant_role == Participant::Patient.as_str() {
+            a.patient_joined_at = Some(row.joined_at);
+        } else if row.participant_role == Participant::HealthWorker.as_str() {
+            a.health_worker_joined_at = Some(row.joined_at);
+        } else {
+            return Err(ConsultationError::Internal("participant_role"));
+        }
+    }
+    Ok(a)
+}
+
+/// Mencatat `who` (akun `account_id`) bergabung di sesi `session_id` pada jam server `at` di transaksi pemanggil (US-305
+/// AC1, US-306 AC1; ADR-016 butir 3), hanya bila peran itu belum pernah bergabung: membuka ulang ruang sesi tidak
+/// menambah baris dan tidak menggeser waktu bergabung pertama. Pemanggil (modul `ordering`) wajib sudah mengunci pesanan
+/// sesi (`order_state FOR UPDATE`) dan memeriksa status serta jendela waktu sesi. Mengembalikan kehadiran sesudahnya.
+pub async fn record_first_join_in_tx(
+    conn: &mut PgConnection,
+    session_id: Uuid,
+    who: Participant,
+    account_id: Uuid,
+    at: OffsetDateTime,
+) -> Result<Attendance, ConsultationError> {
+    repo::insert_first_join(
+        conn,
+        foundation::new_id(),
+        session_id,
+        who.as_str(),
+        account_id,
+        at,
+    )
+    .await
+    .map_err(db)?;
+    attendance_of(conn, session_id).await
+}

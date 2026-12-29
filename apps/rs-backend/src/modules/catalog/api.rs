@@ -99,6 +99,12 @@ pub async fn consultation_tax_treatment(
     super::consultation_price::consultation_tax_treatment(conn, profession).await
 }
 
+/// Kode profesi yang tarif konsultasinya bertanda `Exempt` (satu-satunya tanda yang dapat dipesan dan dibayar,
+/// KEPUTUSAN-2287), untuk menyaring pencarian tenaga kesehatan pasien (US-303 AC1, TD-1204). Hanya baca.
+pub async fn bookable_consultation_professions(pool: &PgPool) -> Result<Vec<String>, CatalogError> {
+    super::consultation_price::bookable_consultation_professions(pool).await
+}
+
 /// Harga bayar konsultasi untuk tarif `fee_idr` di klinik penaung `clinic_id` (tarif + margin efektif klinik, AB-11a;
 /// ADR-038 butir 4). `Ok(None)` bila klinik tidak lagi tampil untuk pasien atau tanpa margin berlaku (tidak dapat
 /// dipesan atau dibayar). Hanya baca.

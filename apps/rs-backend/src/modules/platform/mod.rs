@@ -20,6 +20,7 @@ mod pdf;
 mod policy;
 mod repo;
 mod service;
+mod workday;
 
 use crate::app::AppState;
 use authz::PolicyRouter;

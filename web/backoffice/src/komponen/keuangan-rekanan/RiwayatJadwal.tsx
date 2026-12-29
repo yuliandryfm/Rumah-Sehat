@@ -205,9 +205,11 @@ function DialogBatalJadwal({
     const h = await batalkan(baris.id, a);
     setSibuk(false);
     // Galat isian (422) tetap di dialog; selain itu dialog ditutup dan riwayat dimuat ulang oleh pemanggil.
+    // Pesan isian hanya dari `isian` server; 422 tanpa isian alasan = galat server utuh lewat `PesanGalat` (bo34).
     if (!h.ok && h.status === 422) {
-      setGi(h.isian.find((e) => e.field === "reason")?.message ?? h.pesan);
-      setGalat(null);
+      const isian = h.isian.find((e) => e.field === "reason")?.message;
+      setGi(isian ?? null);
+      setGalat(isian === undefined ? h : null);
       return;
     }
     if (!h.ok && h.status !== 409 && h.status !== 404) {

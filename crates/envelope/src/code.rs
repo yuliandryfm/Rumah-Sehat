@@ -825,6 +825,31 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Kewajiban pengganti hanya dapat diterbitkan sekali, untuk kewajiban yang sudah dibalik",
     );
+    /// Pasien mengajukan klaim refund (US-807 AC1) untuk pesanan yang tidak memenuhi syarat: jenis pesanan belum
+    /// didukung, belum dibayar atau sudah punya refund, status tidak mengizinkan, jadwal belum mulai, atau batas pengajuan
+    /// (PB-15 setelah jadwal berakhir) sudah lewat ("di luar batas pengajuan, tombol klaim tidak tersedia"). Tanpa efek.
+    pub const REFUND_CLAIM_NOT_AVAILABLE: ResponseCode = ResponseCode::new(
+        "3237",
+        StatusCode::CONFLICT,
+        "Klaim tidak dapat diajukan untuk pesanan ini. Klaim hanya tersedia untuk layanan yang sudah dibayar, sampai batas pengajuan setelah jadwal berakhir",
+    );
+    /// Pesanan sudah punya klaim (aktif, disetujui, atau ditolak; US-807 AC2 KU-05, AC4, KEPUTUSAN-50). Tanpa efek.
+    pub const REFUND_CLAIM_EXISTS: ResponseCode = ResponseCode::new(
+        "3238",
+        StatusCode::CONFLICT,
+        "Pesanan ini sudah punya klaim. Satu pesanan hanya dapat diklaim satu kali",
+    );
+    /// Pasien membuka ruang sesi konsultasi yang sudah dibayar sebelum waktu mulainya (US-305 AC1, US-306 AC1; PRD §3.5:
+    /// bergabung dicatat sesudah waktu mulai tiba). Bergantung waktu, jadi 409; tanpa efek.
+    pub const CONSULTATION_ROOM_NOT_OPEN: ResponseCode = ResponseCode::new(
+        "3239",
+        StatusCode::CONFLICT,
+        "Ruang sesi belum dibuka. Silakan kembali saat jadwal sesi dimulai",
+    );
+    /// Pasien membuka ruang sesi konsultasi sesudah durasi sesinya habis (US-305 AC4, US-306 AC3: sesi tidak diperpanjang).
+    /// Tanpa efek.
+    pub const CONSULTATION_SESSION_ENDED: ResponseCode =
+        ResponseCode::new("3240", StatusCode::CONFLICT, "Waktu sesi sudah berakhir");
     /// Gerbang status pemrosesan perubahan data pasien (US-1601 AC2, TD-708): akun berstatus "Persetujuan ditarik"
     /// mengubah data diri, alamat, identitas, atau anggota keluarga; tanpa efek.
     pub const PROFILE_CHANGE_CONSENT_WITHDRAWN: ResponseCode = ResponseCode::new(
@@ -932,7 +957,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 113] = [
+    pub const MODULE: [ResponseCode; 117] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -1033,6 +1058,10 @@ pub mod codes {
         PARTNER_OBLIGATION_REVERSAL_PENDING,
         PARTNER_OBLIGATION_REVERSAL_SELF_DECISION,
         PARTNER_OBLIGATION_REISSUE_NOT_ALLOWED,
+        REFUND_CLAIM_NOT_AVAILABLE,
+        REFUND_CLAIM_EXISTS,
+        CONSULTATION_ROOM_NOT_OPEN,
+        CONSULTATION_SESSION_ENDED,
         PROFILE_CHANGE_CONSENT_WITHDRAWN,
         PROFILE_CHANGE_PROCESSING_RESTRICTED,
         CORPORATE_TAX_INVOICE_REF_ACTIVE,

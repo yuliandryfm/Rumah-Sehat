@@ -37,6 +37,9 @@ static LAB_RESULT_ACCESS: ObjectPolicy = ObjectPolicy::clinical_or_document("lab
 /// Hanya akses yang dicatat, tanpa nilai field.
 static PATIENT_ORDER_ACCESS: ObjectPolicy = ObjectPolicy::non_clinical("patient_order", &[]);
 
+/// Objek klaim refund pasien (US-807; alasan klaim adalah data pribadi spesifik, DD A14.6). Hanya akses yang dicatat.
+static REFUND_CLAIM_ACCESS: ObjectPolicy = ObjectPolicy::non_clinical("refund_claim", &[]);
+
 /// Kebijakan objek audit untuk jenis objek sensitif yang dikenal; jenis lain ditolak (permanen).
 fn object_policy(object_type: &str) -> Option<&'static ObjectPolicy> {
     match object_type {
@@ -44,6 +47,7 @@ fn object_policy(object_type: &str) -> Option<&'static ObjectPolicy> {
         "data_subject_request" => Some(&DATA_SUBJECT_REQUEST_ACCESS),
         "lab_result" => Some(&LAB_RESULT_ACCESS),
         "patient_order" => Some(&PATIENT_ORDER_ACCESS),
+        "refund_claim" => Some(&REFUND_CLAIM_ACCESS),
         _ => None,
     }
 }

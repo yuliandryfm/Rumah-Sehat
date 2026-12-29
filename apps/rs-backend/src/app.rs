@@ -130,6 +130,7 @@ pub struct AppState {
     obligation_correction_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     data_subject_request_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     lab_result_keyring: Option<Arc<dyn crypto::DataKeyring>>,
+    refund_claim_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     corporate_result_summary_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     payment_notifications: Option<Arc<PaymentNotificationServices>>,
     corporate_payments: Option<Arc<CorporatePayments>>,
@@ -200,6 +201,7 @@ impl AppState {
             obligation_correction_keyring: None,
             data_subject_request_keyring: None,
             lab_result_keyring: None,
+            refund_claim_keyring: None,
             corporate_result_summary_keyring: None,
             payment_notifications: None,
             corporate_payments: None,
@@ -364,6 +366,14 @@ impl AppState {
         self
     }
 
+    /// Memasang keyring DEK klaim refund pasien (US-807, wadah `claim`). Tanpa pemasangan, endpoint klaim dijawab `503`,
+    /// bukan menyimpan alasan klaim tanpa enkripsi.
+    #[must_use]
+    pub fn with_refund_claims(mut self, keyring: Arc<dyn crypto::DataKeyring>) -> Self {
+        self.refund_claim_keyring = Some(keyring);
+        self
+    }
+
     /// Memasang dependensi tiket keluhan (US-1103/US-1104: keyring DEK). Tanpa pemasangan, endpoint tiket
     /// menjawab `503`, bukan berjalan tanpa enkripsi.
     #[must_use]
@@ -519,6 +529,10 @@ impl AppState {
 
     pub(crate) fn lab_result_keyring(&self) -> Option<&dyn crypto::DataKeyring> {
         self.lab_result_keyring.as_deref()
+    }
+
+    pub(crate) fn refund_claim_keyring(&self) -> Option<&dyn crypto::DataKeyring> {
+        self.refund_claim_keyring.as_deref()
     }
 
     pub(crate) fn complaints(&self) -> Option<&ComplaintServices> {
@@ -1380,7 +1394,9 @@ mod tests {
         // + 2 batalkan pesanan konsultasi sesudah bayar (TD-1604: syarat pembatalan, batalkan dengan konfirmasi nominal)
         // + 1 hasil lab pemeriksaan korporat peserta (US-1915 AC1)
         // + 1 penerima layanan untuk saringan riwayat termasuk anggota keluarga terhapus (TD-1641)
-        assert_eq!(entries.len(), 91);
+        // + 4 klaim refund (US-807: penanda kelayakan per pesanan, ajukan, daftar, detail)
+        // + 1 membuka ruang sesi konsultasi (US-305 AC1, US-306 AC1)
+        assert_eq!(entries.len(), 96);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

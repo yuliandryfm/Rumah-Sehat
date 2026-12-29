@@ -1,4 +1,5 @@
-//! SQL modul `consultation` atas tabel miliknya saja (`consultation_session`, kelas T: hanya `INSERT`, ADR-004).
+//! SQL modul `consultation` atas tabel miliknya saja (`consultation_session`, `consultation_attendance_event`; kelas T:
+//! hanya `INSERT`, ADR-004).
 
 use foundation::Uuid;
 use sqlx::PgConnection;
@@ -172,6 +173,60 @@ pub(super) async fn sessions_starting_after(
         after_order,
         until,
         limit,
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// Menulis kejadian `joined` peserta `participant_role` (akun `account_id`) di sesi `session_id` pada jam `at`, hanya bila
+/// peran itu belum pernah bergabung di sesi ini (satu baris "bergabung pertama" per peran). `true` = baris baru ditulis.
+/// Pemanggil wajib sudah mengunci pesanan sesi (`order_state FOR UPDATE`) di transaksinya, sehingga pemeriksaan dan
+/// sisipan dua permintaan bersamaan tidak berselang.
+pub(super) async fn insert_first_join(
+    conn: &mut PgConnection,
+    id: Uuid,
+    session_id: Uuid,
+    participant_role: &str,
+    account_id: Uuid,
+    at: OffsetDateTime,
+) -> Result<bool, sqlx::Error> {
+    let n = sqlx::query!(
+        "INSERT INTO app.consultation_attendance_event \
+             (id, created_at, created_by, consultation_session_id, participant_role, account_id, event_type) \
+         SELECT $1, $2, $3, $4, $5, $3, 'joined' \
+          WHERE NOT EXISTS (SELECT 1 FROM app.consultation_attendance_event \
+                             WHERE consultation_session_id = $4 AND participant_role = $5 AND event_type = 'joined')",
+        id,
+        at,
+        account_id,
+        session_id,
+        participant_role,
+    )
+    .execute(conn)
+    .await?
+    .rows_affected();
+    Ok(n == 1)
+}
+
+/// Waktu bergabung pertama satu peran di satu sesi.
+pub(super) struct FirstJoinRow {
+    pub(super) participant_role: String,
+    pub(super) joined_at: OffsetDateTime,
+}
+
+/// Waktu bergabung pertama tiap peran di sesi `session_id` (DD A9.2: baris `joined` paling awal per peran).
+pub(super) async fn first_joins(
+    conn: &mut PgConnection,
+    session_id: Uuid,
+) -> Result<Vec<FirstJoinRow>, sqlx::Error> {
+    sqlx::query_as!(
+        FirstJoinRow,
+        r#"SELECT participant_role, min(created_at) AS "joined_at!"
+             FROM app.consultation_attendance_event
+            WHERE consultation_session_id = $1 AND event_type = 'joined'
+            GROUP BY participant_role
+            ORDER BY participant_role"#,
+        session_id,
     )
     .fetch_all(conn)
     .await

@@ -566,7 +566,7 @@ Niat dicatat pengambil event (`identity/jobs.rs`) di transaksi event `UPDATE_CRE
 
 **Catatan deploy.** Worker versi baru di-deploy bersamaan atau lebih dulu dari pengambil event versi baru (keduanya proses `worker`, satu rilis); job `idp_sync_wa_phone` untuk worker lama digagalkan penyapu jenis tak dikenal tanpa panggilan Keycloak, dan niatnya tetap `pending` sampai rekonsiliasi.
 
-**Risiko sisa.** (1) Akun yang mengikat nomor sebelum rilis ini tidak punya niat; profilnya terisi saat pengikatan berikutnya (pra go-live hanya data demo). (2) Bila pemulihan nomor dan salinan berjalan berselang, salinan membaca nilai Keycloak saat job berjalan, jadi hasil akhirnya nomor terbaru selama job salinan untuk akun yang sama tidak berjalan paralel di dua instans worker; urutan antar-instans menjadi TD-2846 (review DBA dan keamanan p28). (3) Salinan tetap berjalan saat pemrosesan dibatasi (KEPUTUSAN-3966).
+**Risiko sisa.** (1) Akun yang mengikat nomor sebelum rilis ini tidak punya niat; profilnya terisi saat pengikatan berikutnya (pra go-live hanya data demo). (2) Bila pemulihan nomor dan salinan berjalan berselang, salinan membaca nilai Keycloak saat job berjalan, jadi hasil akhirnya nomor terbaru selama job salinan untuk akun yang sama tidak berjalan paralel di dua instans worker; urutan antar-instans menjadi TD-2846 (review DBA dan keamanan p28). (3) Salinan tetap berjalan saat pemrosesan dibatasi (KEPUTUSAN-3968).
 
 ## Riwayat revisi
 

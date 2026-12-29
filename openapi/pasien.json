@@ -3728,6 +3728,83 @@
         ]
       }
     },
+    "/patient/v1/consultation-bookings/{order_id}/room-entries": {
+      "post": {
+        "tags": [
+          "consultation-booking"
+        ],
+        "summary": "Membuka ruang sesi konsultasi milik pemanggil (US-305 AC1, US-306 AC1; PRD §3.5; ADR-016 butir 3). Hanya untuk pesanan\n\"Terkonfirmasi\" atau \"Berlangsung\", sejak waktu mulai sampai sebelum akhir jadwal (jam server). Waktu bergabung pertama\npasien dicatat server; pihak pertama yang bergabung memulai sesi (`confirmed` → `in_progress`, E-09). Membuka ulang ruang\naman dan tidak mengubah waktu bergabung pertama (KU-05). Belum memuat isi chat atau token ruang video (menyusul). Tanpa\nbadan permintaan.",
+        "operationId": "consultation_room_entry_create",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "description": "ID pesanan konsultasi (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ruang sesi terbuka; pesanan berstatus in_progress.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsultationRoomEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: pesanan tidak ada, bukan milik akun ini, atau bukan pesanan konsultasi (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: pesanan bukan Terkonfirmasi atau Berlangsung (belum dibayar, kedaluwarsa, dibatalkan, selesai, tidak hadir) atau status berubah bersamaan. 3239: waktu mulai sesi belum tiba. 3240: waktu sesi sudah berakhir.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/contents": {
       "get": {
         "tags": [
@@ -6089,7 +6166,7 @@
         "tags": [
           "consultation"
         ],
-        "summary": "Cari tenaga kesehatan yang siap melayani (AB-54) dan punya minimal satu slot di masa depan, berdasarkan jenis\ndan/atau bagian nama (US-303 AC1). Kartu memuat nama, jenis, klinik penaung, harga dan durasi per jenis konsultasi,\nserta slot terdekat (AC2). Urut slot kosong terdekat kartu (di antara jenis yang dapat dipesan) lebih dahulu; slot\nsama cepat diurut nama, lalu ID. Slot terdekat yang terpesan, lewat, atau ditambah di antara dua halaman dapat\nmenggeser kartu, sehingga kartu yang sama dapat muncul lagi di halaman berikutnya (saring dengan `id`). Halaman\nkosong bukan galat (AC3).",
+        "summary": "Cari tenaga kesehatan yang siap melayani (AB-54) dan punya minimal satu slot yang masih dapat dipesan, berdasarkan\njenis dan/atau bagian nama (US-303 AC1). Slot tampil hanya bila pemesanan US-304 akan menerimanya: tidak sedang\nditahan pesanan lain yang menunggu pembayaran, dan sisa waktu bayarnya sebelum batas konfirmasi sesi masih cukup\n(slot yang baru saja mulai dapat masih tampil, slot yang hampir habis tidak). Profesi yang tarifnya belum dapat\ndipesan karena tanda PPN tidak tampil. Kartu memuat nama, jenis, klinik penaung, harga dan durasi per jenis konsultasi,\nserta slot terdekat (AC2). Urut slot kosong terdekat kartu (di antara jenis yang dapat dipesan) lebih dahulu; slot\nsama cepat diurut nama, lalu ID. Slot terdekat yang terpesan, lewat, atau ditambah di antara dua halaman dapat\nmenggeser kartu, sehingga kartu yang sama dapat muncul lagi di halaman berikutnya (saring dengan `id`). Halaman\nkosong bukan galat (AC3).",
         "operationId": "patient_health_worker_search",
         "parameters": [
           {
@@ -6255,7 +6332,7 @@
         "tags": [
           "consultation"
         ],
-        "summary": "Slot kosong di masa depan satu tenaga kesehatan untuk jenis yang dapat dipesan (US-303 \"melihat jadwalnya\";\ndipilih saat memesan US-304 AC1), urut waktu mulai. Tenaga kesehatan yang tidak ada atau tidak siap melayani\ndijawab 404 yang sama.",
+        "summary": "Slot kosong yang masih dapat dipesan satu tenaga kesehatan untuk jenis yang dapat dipesan (US-303 \"melihat\njadwalnya\"; dipilih saat memesan US-304 AC1), urut waktu mulai. Syarat slot sama dengan pencarian (tidak sedang\nditahan, sisa waktu bayar cukup). Tenaga kesehatan yang tidak ada atau tidak siap melayani\ndijawab 404 yang sama.",
         "operationId": "patient_health_worker_slot_list",
         "parameters": [
           {
@@ -7779,6 +7856,344 @@
         ]
       }
     },
+    "/patient/v1/refund-claim-eligibility/{order_id}": {
+      "get": {
+        "tags": [
+          "refund-claim"
+        ],
+        "summary": "Penanda klaim satu pesanan milik pemanggil (US-807 AC1): `available: false` = tombol klaim tidak ditampilkan\n(di luar batas pengajuan, belum dibayar, sudah punya refund atau klaim, atau jenis pesanan belum didukung).",
+        "operationId": "refund_claim_eligibility",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "description": "ID pesanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Penanda klaim pesanan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimEligibilityEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun belum memiliki data pasien, atau pesanan tidak ada atau milik akun lain (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia, atau PB-15 belum punya nilai berlaku.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/refund-claims": {
+      "get": {
+        "tags": [
+          "refund-claim"
+        ],
+        "summary": "Klaim milik pemanggil, terbaru lebih dulu (US-807: status dan batas keputusan).",
+        "operationId": "refund_claim_list",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (UUID).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar klaim milik pemanggil.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun belum memiliki data pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "refund-claim"
+        ],
+        "summary": "Mengajukan klaim refund (US-807 AC1, AC2). Klaim berstatus \"Diajukan\" dan batas keputusan PB-05 dikembalikan.\nSaat ini kasus RF-07 untuk pendaftaran klinik/lab yang sudah dibayar, dari jadwal mulai sampai PB-15 setelah jadwal\nberakhir. Satu klaim per pesanan.",
+        "operationId": "refund_claim_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitClaimRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Klaim diajukan; status Diajukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimCreatedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun belum memiliki data pasien, atau pesanan tidak ada atau milik akun lain (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3237: pesanan tidak memenuhi syarat klaim atau di luar batas pengajuan. 3238: pesanan sudah punya klaim.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "ID pesanan bukan UUID, kasus klaim tidak dikenal, atau alasan tidak valid (1-2000 karakter).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia, PB-15 atau PB-05 belum punya nilai berlaku, atau kalender hari kerja belum mencakup batas keputusan PB-05.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/refund-claims/{claim_id}": {
+      "get": {
+        "tags": [
+          "refund-claim"
+        ],
+        "summary": "Detail klaim milik pemanggil beserta alasannya. Klaim milik pasien lain dijawab 404.",
+        "operationId": "refund_claim_get",
+        "parameters": [
+          {
+            "name": "claim_id",
+            "in": "path",
+            "description": "ID klaim (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail klaim.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimDetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Klaim tidak ada atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/registrations": {
       "post": {
         "tags": [
@@ -8846,6 +9261,246 @@
           "account",
           "other"
         ]
+      },
+      "ClaimCase": {
+        "type": "string",
+        "description": "Kasus klaim (CHECK `ck_claim_claim_case`; PRD §3.5).",
+        "enum": [
+          "rf_06",
+          "rf_07",
+          "rf_10",
+          "rf_16",
+          "rf_17"
+        ]
+      },
+      "ClaimCreatedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pengajuan klaim.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ClaimSummaryDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ClaimDetailDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ClaimSummaryDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "description"
+            ],
+            "properties": {
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Alasan klaim; `null` bila kunci datanya sudah dimusnahkan sesuai retensi."
+              }
+            }
+          }
+        ],
+        "description": "Detail klaim milik pemanggil."
+      },
+      "ClaimDetailEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons detail klaim.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ClaimDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ClaimEligibilityDto": {
+        "type": "object",
+        "description": "Penanda klaim satu pesanan (US-807 AC1: di luar batas pengajuan, tombol klaim tidak tersedia).",
+        "required": [
+          "patient_order_id",
+          "available",
+          "claim_case",
+          "submission_deadline",
+          "existing_claim_id"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "Tombol klaim ditampilkan."
+          },
+          "claim_case": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClaimCase",
+                "description": "Kasus yang dapat diajukan bila `available`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "existing_claim_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Klaim yang sudah ada untuk pesanan ini (satu klaim per pesanan); `null` bila belum ada."
+          },
+          "patient_order_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c"
+          },
+          "submission_deadline": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Batas akhir pengajuan (inklusif) bila `available`."
+          }
+        }
+      },
+      "ClaimEligibilityEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons penanda klaim pesanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ClaimEligibilityDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ClaimListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar klaim.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ClaimListPage"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ClaimListPage": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClaimSummaryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "ClaimStatusDto": {
+        "type": "string",
+        "description": "Status klaim di kontrak (DD §3.6): Diajukan, Disetujui, Ditolak.",
+        "enum": [
+          "submitted",
+          "approved",
+          "rejected"
+        ]
+      },
+      "ClaimSummaryDto": {
+        "type": "object",
+        "description": "Ringkasan klaim (tanpa alasan).",
+        "required": [
+          "id",
+          "patient_order_id",
+          "order_number",
+          "order_kind",
+          "care_recipient_id",
+          "claim_case",
+          "status",
+          "created_at",
+          "status_since",
+          "decision_due_at"
+        ],
+        "properties": {
+          "care_recipient_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Penerima layanan pesanan (akun sendiri atau anggota keluarga)."
+          },
+          "claim_case": {
+            "$ref": "#/components/schemas/ClaimCase"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "Waktu pengajuan."
+          },
+          "decision_due_at": {
+            "type": "string",
+            "description": "Batas keputusan PB-05 hari kerja (pukul 23.59.59 WIB hari kerja ke-N setelah hari pengajuan), ditetapkan saat\npengajuan."
+          },
+          "id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "order_kind": {
+            "type": "string",
+            "description": "Jenis pesanan (`clinic_registration`, `lab_registration`)."
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Nomor pesanan untuk ditampilkan."
+          },
+          "patient_order_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ClaimStatusDto"
+          },
+          "status_since": {
+            "type": "string",
+            "description": "Waktu masuk status terkini."
+          }
+        }
       },
       "ComplaintPatientReplyRequest": {
         "type": "object",
@@ -9945,6 +10600,65 @@
             "format": "int64",
             "description": "Harga bayar sesi dalam Rupiah (tarif tenaga kesehatan + margin, AB-10), tanpa PPN dan biaya transaksi.",
             "example": 82500
+          }
+        }
+      },
+      "ConsultationRoomDto": {
+        "type": "object",
+        "description": "Ruang sesi konsultasi yang dibuka pasien (US-305 AC1, US-306 AC1). Waktu bergabung dicatat server.",
+        "required": [
+          "order_id",
+          "status",
+          "consultation_mode",
+          "scheduled_start_at",
+          "scheduled_end_at",
+          "patient_joined_at",
+          "health_worker_joined"
+        ],
+        "properties": {
+          "consultation_mode": {
+            "type": "string",
+            "description": "`chat` | `video`."
+          },
+          "health_worker_joined": {
+            "type": "boolean",
+            "description": "`true` bila tenaga kesehatan sesi sudah pernah bergabung."
+          },
+          "order_id": {
+            "type": "string",
+            "description": "ID pesanan (UUID)."
+          },
+          "patient_joined_at": {
+            "type": "string",
+            "description": "Waktu server saat pasien pertama kali bergabung di sesi ini (ISO 8601); membuka ulang ruang tidak mengubahnya."
+          },
+          "scheduled_end_at": {
+            "type": "string",
+            "description": "Akhir sesi (ISO 8601); ruang tidak dapat dibuka sejak saat ini dan sesi tidak diperpanjang."
+          },
+          "scheduled_start_at": {
+            "type": "string",
+            "description": "Mulai sesi (ISO 8601)."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ConsultationStatusDto",
+            "description": "Status pesanan sesudah ruang dibuka: `in_progress` (pihak pertama yang bergabung memulai sesi)."
+          }
+        }
+      },
+      "ConsultationRoomEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons ruang sesi konsultasi.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ConsultationRoomDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -11257,7 +11971,7 @@
             "items": {
               "$ref": "#/components/schemas/ConsultationModeOfferDto"
             },
-            "description": "Jenis yang dapat dipesan (tarif ada dan slot kosong di masa depan), urut chat lalu video; minimal satu."
+            "description": "Jenis yang dapat dipesan (tarif ada dan slot kosong yang masih dapat dipesan), urut chat lalu video; minimal\nsatu."
           },
           "next_slot_start_at": {
             "type": "string",
@@ -14531,6 +15245,33 @@
           }
         }
       },
+      "SubmitClaimRequest": {
+        "type": "object",
+        "description": "Pengajuan klaim (US-807 AC1).",
+        "required": [
+          "patient_order_id",
+          "claim_case",
+          "description"
+        ],
+        "properties": {
+          "claim_case": {
+            "$ref": "#/components/schemas/ClaimCase",
+            "description": "Kasus klaim. Saat ini hanya `rf_07` (layanan gagal karena gangguan platform Ruang Sehat) untuk pendaftaran\nklinik/lab; kasus lain dijawab `3237`."
+          },
+          "description": {
+            "type": "string",
+            "description": "Alasan klaim (1-2000 karakter setelah dipangkas).",
+            "maxLength": 2000,
+            "minLength": 1
+          },
+          "patient_order_id": {
+            "type": "string",
+            "description": "Pesanan milik pemanggil yang diklaim.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          }
+        },
+        "additionalProperties": false
+      },
       "SuccessMetadata": {
         "type": "object",
         "description": "`metadata` respons sukses.",
@@ -14975,6 +15716,10 @@
     {
       "name": "lab-result",
       "description": "Hasil lab milik akun dan anggota keluarganya: daftar beserta versi koreksi dan URL unduh PDF berumur pendek (US-902, US-901 AC3)"
+    },
+    {
+      "name": "refund-claim",
+      "description": "Klaim refund pasien: penanda kelayakan per pesanan, ajukan dalam batas pengajuan PB-15, daftar dan detail beserta batas keputusan PB-05 (US-807)"
     }
   ]
 }

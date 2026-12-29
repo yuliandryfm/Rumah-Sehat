@@ -248,6 +248,8 @@ tables = [
   "partner_obligation", "partner_obligation_status_event", "partner_obligation_state",
   # TD-2740 (keputusan owner P1 2026-12-28): pengajuan dan keputusan pembalikan kewajiban rekanan Selesai.
   "partner_obligation_reversal_request", "partner_obligation_reversal_decision",
+  # US-807 bagian 1: klaim refund pasien (DD A14.6-A14.8).
+  "claim", "claim_status_event", "claim_state",
 ]
 
 # Pemesanan (kode modul 06; US-402): pesanan pendaftaran klinik/lab, riwayat status, appointment, salinan harga
@@ -267,7 +269,8 @@ tables = [
 # Konsultasi (kode modul 07; US-304, ADR-038): detail sesi konsultasi per pesanan (DD A9.1). Pesanan, status, dan
 # penahanan tetap milik `ordering`; slot dan tarif milik `practitioner`; DEK lewat crate crypto.
 [modules.consultation]
-tables = ["consultation_session"]
+# US-305/US-306 AC1 (bagian pasien): waktu bergabung peserta sesi (DD A9.2).
+tables = ["consultation_session", "consultation_attendance_event"]
 
 # Hasil lab (kode modul 09; US-901 slice 1, US-902): hasil lab per pendaftaran lab dan versinya (DD A10.7, A10.8).
 # Pendaftaran dibaca lewat ordering::api, berkas PDF lewat platform::api, DEK lewat crate crypto. Penanda pemberitahuan
@@ -291,7 +294,8 @@ tables = ["in_app_notification", "in_app_notification_read"]
 [modules.platform]
 # integration_outbox (A19.2, US-1403): outbox integrasi keluar lewat modul platform (coding-standards §1.3); modul
 # integration_gateway memakainya lewat platform::api.
-tables = ["upload_slot", "stored_file", "reason_code", "business_parameter", "integration_outbox"]
+# workday_calendar (A6.5, US-807 PB-05 hari kerja): dibaca modul lain lewat platform::api.
+tables = ["upload_slot", "stored_file", "reason_code", "business_parameter", "integration_outbox", "workday_calendar"]
 
 # Pengecualian yang sah (coding-standards §1.3): tabel milik crate bersama, hanya ditulis lewat crate itu.
 [crates.audit]

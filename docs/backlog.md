@@ -1660,7 +1660,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-911 | Uji web korporat: isi khusus ponsel ikut terbaca `textContent` di jsdom (helper `teksLebar`); batas penerima email ubah peran Super Admin HR untuk perusahaan dengan banyak HR (sisa TD-890) | Tahap 8 Web Korporat | Terbuka |
 | TD-1000 | US-304 pemesanan sesi konsultasi tertahan sampai ADR-038 diterima dan pertanyaan pemilik Q1–Q5 ADR-038 dijawab (PPN tarif konsultasi, slot yang mulai sebentar lagi, keluhan awal pesanan tak dibayar, pembatal atas nama nakes, refund sebelum mesin refund); paket implementasi: dua migrasi, perubahan DD A4.8/A8.6/A8.9/A9.1, endpoint + `openapi/pasien.json`, test negatif T1 | Tahap 8 BE mobile | Sebagian 2026-12-22: paket 1 US-304 (pesan, bayar, terkonfirmasi, kedaluwarsa, batal sebelum bayar, batas) — review T1 DBA + keamanan LULUS (KEPUTUSAN-2380–2384); paket 2 TD-1301/1308/1309/1311/1314 berjalan; Q6 terbuka |
 | TD-1001 | Bila ADR-038 Q2 = A, pencarian US-303 menyembunyikan slot yang mulai sebelum now + PB-07 | Tahap 8 BE mobile | Diganti TD-1204 (Q2 = C) |
-| TD-1002 | Pencarian US-303 belum menyaring slot yang sedang ditahan pesanan lain (pemesanan tetap menjawab 3208; pengalaman pengguna) | Tahap 8 BE mobile | Terbuka |
+| TD-1002 | Pencarian US-303 belum menyaring slot yang sedang ditahan pesanan lain (pemesanan tetap menjawab 3208; pengalaman pengguna) | Tahap 8 BE mobile | Selesai p29 |
 | TD-1003 | Kanal notifikasi untuk tenaga kesehatan (US-1003) belum ada; dibutuhkan US-304 AC2 | Tahap 8 | Selesai 2026-12-23 (KEPUTUSAN-2540–2542) |
 | TD-960 | US-1405: kanal peringatan ke admin (email/WhatsApp) saat rekanan menjadi Terganggu [TIDAK DIKETAHUI]; saat ini hanya Beranda, lencana tab, dan log peringatan | Tahap 8 Back Office | Terbuka |
 | TD-961 | Perbarui DD A18.6 dan A5.1 (`integration_status_reason`, `failing_since`) dan `docs/05-physical-schema.md` sesuai migrasi `20261222100000` | Tahap 8 | Terbuka |
@@ -1673,7 +1673,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-1021 | `docs/05-physical-schema.md` belum memuat `corporate_order_number`, jadwal, dan kehadiran korporat | Tahap 8 | Selesai p26 (physical-schema §22) |
 | TD-1040 | Belum ada pembatalan oleh pasien (US-805) padahal US-801 AC3 sudah menampilkan batas refund; sampai ada, pembatalan ditangani manual tim RS lewat keluhan; butuh mesin refund (TD-749(c)) dan tipe pesan pembatalan ADR-014 (TD-750(c)); pertanyaan owner | Tahap 8 BE mobile | Terbuka |
 | TD-1041 | Saat TD-659 (salin PB-01 ke pesanan) dikerjakan, isi `cancellation_policy` sesudah bayar dari nilai terkunci; review: PB-01 rusak kini membuat seluruh payment-options 500 — pertimbangkan null + log | Tahap 8 BE mobile | Selesai p26 (backend) |
-| TD-1042 | Review DBA US-1103: kepemilikan pesanan tiket hanya dijaga aplikasi — usul `UNIQUE (id, patient_id)` di `patient_order` + FK komposit; index parsial `patient_order_id` bila kelak ada kueri tiket per pesanan | Tahap 8 | Terbuka |
+| TD-1042 | Review DBA US-1103: kepemilikan pesanan tiket hanya dijaga aplikasi — usul `UNIQUE (id, patient_id)` di `patient_order` + FK komposit; index parsial `patient_order_id` bila kelak ada kueri tiket per pesanan | Tahap 8 | Sebagian p29 (complaint_ticket; app.claim lewat TD-2857) |
 | TD-1043 | E2E `backoffice-keluhan.spec.ts` KL-1 basi sejak Back Office dibuka lewat pilihan aplikasi (CR-063): menu Keluhan tidak ada di beranda; diperbaiki 2026-12-22 (buka `/aplikasi/pasien`). Sapu spec Back Office lain yang belum dijalankan sejak CR-063 | Tahap 8 Back Office | Selesai 2026-12-22: sapu e2e Back Office (audit-log, akun-pasien, integrasi-rekanan, keluhan, perusahaan, ppn-layanan, cuplikan BO-1) |
 | TD-1080 | US-401/US-402: (1) slot yang sedang ditahan pesanan lain tidak disaring dari daftar jadwal (pasien mendapat 3208; sama dengan TD-1002); (2) onboarding rekanan wajib menyebut `service_external_id` = `service_offer_id` UUID huruf kecil (KEPUTUSAN-2061) — slot lama berisi id rekanan tersembunyi diam-diam, termasuk seed demo; normalisasi huruf di gateway bila perlu; (3) repo mobile membaca `bookable` dan endpoint jadwal baru (CR-019); (4) teks pesan 3213 ("Pembayaran pesanan ini belum dapat dibuat") janggal saat penolakan di tahap pesan — netralkan | Tahap 8 BE mobile | Selesai 2026-12-24: (1) daftar slot dikurangi penahanan sendiri (KEPUTUSAN-2560, `catalog_patient_offer_slots.rs`); (2) normalisasi UUID + laporan ID tak terpetakan (KEPUTUSAN-2500/2501); demo tanpa penawaran pasien = TD-1422 |
 | TD-1100 | US-901: nilai hasil lab terstruktur (`payload_enc`, skema v1): API dan tampilan; DD menjelaskan `payload_schema_version` = 1 pada versi PDF saja | Tahap 8 BE mobile | Selesai 2026-12-24: pesan hasil lab PDF dan/atau `tests[]`, nilai per versi `GET /patient/v1/lab-result-versions/{id}` (KEPUTUSAN-2760–2763); sisa TD-1680, TD-1681 |
@@ -1691,7 +1691,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-1201 | Batas ADR-038 butir 13 menjadi parameter bisnis (CR PRD §3.7, CHECK param_code, layar US-812); sampai itu konfigurasi; nilai production menunggu Q6 | Tahap 8 | Terbuka |
 | TD-1202 | Retensi DEK konsultasi (consultation_unpaid/chat/clinical) + job pemusnahan rs_privacy_worker (bersama TD-1103); satuan retention_months mungkin tidak cukup untuk "masa singkat" (PT-24/L-06) | Tahap 8 | Terbuka |
 | TD-1203 | Back Office Keuangan: tanda PPN per profesi (`consultation_tax_treatment`) + audit pola KEPUTUSAN-1140; demo memakai data contoh lokal | Tahap 8 Back Office | Terbuka |
-| TD-1204 | Pencarian US-303 menampilkan slot bila now < B − M (KEPUTUSAN-2282); `bookable` ikut PPN profesi (menggantikan TD-1001) | Tahap 8 BE mobile | Terbuka |
+| TD-1204 | Pencarian US-303 menampilkan slot bila now < B − M (KEPUTUSAN-2282); `bookable` ikut PPN profesi (menggantikan TD-1001) | Tahap 8 BE mobile | Selesai p29 |
 | TD-1205 | Antrean Keuangan manual untuk refund konsultasi RF-01/04/05/12/13/14; sakelar production `CONSULTATION_BOOKING_ENABLED` hanya menyala bila mesin refund ada (TD-749(c)) DAN nilai Q6 dikonfirmasi | Tahap 8 | Sebagian 2026-12-23: antrean Keuangan RF-12/13/14 klinik/lab (KEPUTUSAN-2480); sisa RF-01/04/05 konsultasi, pencatatan selesai (TD-1400), syarat sakelar |
 | TD-1206 | Kait nonaktif nakes/klinik, SIP berakhir, pindah klinik untuk pesanan konsultasi awaiting_payment/confirmed (US-207 AC2, US-307) | Tahap 8 | Terbuka |
 | TD-1207 | Penulis jadwal US-302 memetakan 23503 (FK sesi→slot; health_worker_id/consultation_mode beku) dan galat `tg_consultation_slot_booking_guard` ke 409 + test | Tahap 8 BE mobile | Terbuka |
@@ -1715,7 +1715,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-1301 | Job acuan consultation_unpaid untuk pesanan konsultasi kedaluwarsa sesudah scheduled_end_at + pemusnahan (ADR-038 butir 5, TD-1202) | Tahap 8 BE mobile | Selesai 2026-12-23 (US-304 paket 2, KEPUTUSAN-2460..2462) |
 | TD-1302 | Beri tahu pasien bila dana datang terlambat dan tidak dapat mengonfirmasi (late_unavailable) | Tahap 8 BE mobile | Terbuka |
 | TD-1303 | Job kehadiran/sesi saat konfirmasi konsultasi (KEPUTUSAN-2283) | Tahap 8 BE mobile | Terbuka |
-| TD-1304 | Saringan slot US-303 now < B − M (sama TD-1204) | Tahap 8 BE mobile | Terbuka |
+| TD-1304 | Saringan slot US-303 now < B − M (sama TD-1204) | Tahap 8 BE mobile | Selesai p29 |
 | TD-1305 | Kait nonaktif nakes/klinik untuk pesanan konsultasi (TD-1206) | Tahap 8 | Terbuka |
 | TD-1306 | Jalur baca US-310 (riwayat konsultasi pasien) | Tahap 8 BE mobile | Selesai 2026-12-24 (US-310 AC1/AC3) |
 | TD-1307 | Pencarian percobaan bayar menurut kunci lintas akun (global) ditinjau | Tahap 8 BE mobile | Terbuka |
@@ -1993,7 +1993,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-2835 | Doc modul openapi.rs baris 11 usang | BE mobile M1aj | Terbuka |
 | TD-2836 | location.kind di skema webhook korporat masih String bebas; jadikan enum onsite/partner_site | BE mobile M1aj | Terbuka |
 | TD-2837 | work-queue-summary memisah corporate_access_recovery_intake menjadi new dan awaiting_verification, agar kartu Beranda kembali ke jumlah dan "Terlama" persis | Back Office bo32 | Selesai p28 |
-| TD-2838 | "Terlama" kartu Beranda dihitung terhadap as_of server, bukan jam peramban | Back Office bo32 | Sebagian p28 (kartu Pemulihan akses HR; kartu lain dikerjakan bo34) |
+| TD-2838 | "Terlama" kartu Beranda dihitung terhadap as_of server, bukan jam peramban | Back Office bo32 | Selesai p29 |
 | TD-2839 | Validasi baris "-- blok-migrasi:" yang formatnya tidak sah di db-migrations-check.sh belum punya test negatif otomatis | BE mobile M1ak | Terbuka |
 | TD-2840 | Penanda pengisian-pb01 di migrasi 20261228620000 kini juga dipakai db/test tabel-app-a8-pengisian-pb01.sql; catat di physical-schema (komentar migrasi ter-commit tidak diubah) | BE mobile M1ak | Terbuka |
 | TD-2841 | uji_pengisian belum memaksa blok satu pernyataan DML (ROW_COUNT hanya pernyataan terakhir) | DBA M1ak N4 | Terbuka |
@@ -2005,8 +2005,27 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-2847 | Standar physical-schema §11.3 untuk CHECK di tabel yang terus tumbuh sesudah go-live: ADD CONSTRAINT NOT VALID lalu VALIDATE CONSTRAINT terpisah | DBA M2ae N6 | Terbuka |
 | TD-2848 | Jalur Layanan Pelanggan beraudit untuk mencabut tautan peserta korporat ke akun pasien yang salah (entri reversal corporate_invitation_response, ADR-004) atau mengoreksi kehadiran peserta terhapus | Security M1am C-M1 | Terbuka |
 | TD-2849 | Temuan keamanan High (sudah ada sebelumnya): penautan peserta korporat ke akun pasien hanya mencocokkan email snapshot isian HR, sehingga HR dapat menerima hasil lab lengkap karyawan di akun pasien miliknya; perbaikan: rilis wajib identitas akun terverifikasi cocok dengan snapshot | Security p28 P-1 | Terbuka, dikerjakan k33 |
-| TD-2850 | Galat tingkat kolom yang bercampur pesan isian belum lewat PesanGalat (DetailPendaftaranRekanan pesanGagal/galatTolak, RiwayatJadwal, BiayaPembayaran) | Back Office bo33 | Terbuka, dikerjakan bo34 |
+| TD-2850 | Galat tingkat kolom yang bercampur pesan isian belum lewat PesanGalat (DetailPendaftaranRekanan pesanGagal/galatTolak, RiwayatJadwal, BiayaPembayaran) | Back Office bo33 | Selesai p29 |
 | TD-2851 | Event hasil job idp_sync_wa_phone menandai field rs_wa_phone berubah padahal yang berubah patient.phone (E-10 sudah mencatat phone); hapus atau ganti nama field | DBA M2ae N2 | Terbuka |
+| TD-2852 | Layar atau impor kalender hari kerja untuk Super Admin dan pemantauan sisa cakupan (kurang dari 90 hari); tanpa kalender yang cukup pengajuan klaim refund menjawab 9003 (syarat go-live fitur klaim) | M1al (KEPUTUSAN-3972) | Terbuka |
+| TD-2853 | US-807 bagian 2: keputusan klaim wajib cek ulang order_refunded di bawah kunci dan menolak dengan kode jelas (bukan 500 constraint uq_refund_patient_order_id) | Review keamanan M1al | Terbuka |
+| TD-2854 | ck_claim_status_event_shape mengunci keputusan final di versi 2; koreksi keputusan (reversal ADR-004) butuh migrasi saat US-807 AC3/AC5 dirancang | Review DBA M1al | Terbuka |
+| TD-2855 | Batas laju per akun POST /patient/v1/refund-claims (satu panggilan Transit per permintaan) dan catatan ASVS V11 | Review keamanan M1al | Terbuka, dikerjakan M1ao |
+| TD-2856 | Test HTTP 9003 saat PB-05 tidak ada untuk pengajuan klaim | M1al | Terbuka, dikerjakan M1ao |
+| TD-2857 | Migrasi sesudah 20261229600000 mengganti fk_claim_patient_order_id dengan FK komposit (patient_order_id, patient_id) ke patient_order (id, patient_id) | Review DBA M2ag | Terbuka, dikerjakan M1ao |
+| TD-2858 | US-807 sisa: klaim konsultasi, bukti klaim (claim_evidence), keputusan admin AC3/AC4 dengan refund.claim_id, eskalasi AC5, retensi wadah claim, trigger rantai versi claim_status_event | M1al | Terbuka |
+| TD-2859 | Jalur bergabung tenaga kesehatan ke ruang sesi wajib mengunci order_state yang sama (token LockedOrder atau test konkuren pasien+nakes satu event in_progress); penjaga BEFORE INSERT account_id sesuai peran | Review DBA M1an | Terbuka |
+| TD-2860 | Rejoin sesudah event left: tulis joined bila event terakhir peran bukan joined (saat US-307); event left, chat EN-19, token video LiveKit | Review DBA M1an | Terbuka |
+| TD-2861 | US-307 job ketidakhadiran (PB-02/PB-03) membaca consultation_attendance_event; retensi tabel kehadiran (bukti atau ikut pembersihan, KEPUTUSAN-2027); ix account_id dijustifikasi kueri nyata | Review DBA M1an | Terbuka |
+| TD-2862 | Ruang tunggu dibuka beberapa menit sebelum jam mulai (usulan: buka 5 menit lebih awal, Berlangsung dihitung di jam mulai); penjaga persetujuan/pembatasan pemrosesan saat masuk ruang | M1an | Terbuka |
+| TD-2863 | Test ruang sesi: 3239/3240 via HTTP saat Terkonfirmasi, 3005 Dibatalkan/Kedaluwarsa, uji perlombaan nyata; salinan data pribadi US-1604 memuat kehadiran | Code review M1an | Terbuka, dikerjakan M2ah |
+| TD-2864 | Visibilitas slot: variasikan PB-02 berbeda PB-03 di test unit, test HTTP 503 9003, slot berdurasi bukan menit penuh tetap ditawarkan padahal ditolak pemesanan | Code review M2af | Terbuka, dikerjakan M2ah |
+| TD-2865 | blocked_consultation_slots memuat semua penahanan aktif global per permintaan (ganti NOT EXISTS korelasi bila skala tumbuh); tarif dan SIP di kueri pencarian masih now() database | M2af | Terbuka |
+| TD-2866 | Teks KEPUTUSAN-2282 "now < B - M" berbeda dengan implementasi inklusif >= (pemesanan dan pencarian); selaraskan teks | Code review M2af | Terbuka |
+| TD-2867 | DD A8.1 patient_order dan A16.1 complaint_ticket (bagian terkunci) cantumkan uq_patient_order_id_patient_id dan FK komposit (lewat CR) | M2ag, review DBA M2ag | Terbuka |
+| TD-2868 | Standar physical-schema §11.3 sesudah go-live: UNIQUE sasaran FK di tabel besar lewat CREATE UNIQUE INDEX CONCURRENTLY + USING INDEX, FK NOT VALID lalu VALIDATE terpisah (perluas TD-2847) | Review DBA M2ag | Terbuka |
+| TD-2869 | Register backlog/traceability tertinggal dari kode (TD-697, TD-720, TD-736a, TD-743a, US-1102, US-1103 AC2, pembatalan pesanan sudah ada); sinkronkan status | M2ag | Terbuka |
+| TD-2870 | Penampil galat Back Office yang masih menyimpan teks: cms/DialogAlasan, akun-pasien/PanelAkunPasien (dua state), admin/DialogAkunAdmin | bo34 | Terbuka, dikerjakan bo35 |
 
 _Belum ada._
 

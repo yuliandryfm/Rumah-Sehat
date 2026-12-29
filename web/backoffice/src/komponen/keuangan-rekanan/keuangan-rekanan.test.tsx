@@ -1106,3 +1106,84 @@ describe("tabel detail keuangan rekanan, biaya pembayaran, dan pajak di ponsel",
     expect(tabel.querySelector(".rs-ringkas-ponsel")?.textContent).toBe("Mendatang-");
   });
 });
+
+// trace: bo34 (galat server RiwayatJadwal dan BiayaPembayaran lewat PesanGalat; 401 = "Masuk lagi")
+describe("galat server lewat PesanGalat (bo34)", () => {
+  const pajakLengkap: DataPajak = {
+    platform_tax_profiles: [],
+    fee_treatments: [{ fee_treatment_id: REKANAN, fee_kind: "payment_fee", tax_treatment: "taxable", effective_from: LAMPAU }],
+    tax_rate: null,
+  };
+  const KASUS = [
+    [401, RC.belumLogin, true],
+    [403, RC.tidakDiizinkan, false],
+    [500, null, false],
+    [503, null, false],
+  ] as const;
+
+  test.each(KASUS)("RiwayatJadwal: pembatalan gagal %s: tautan Masuk lagi = %s", async (status, kode, ada) => {
+    const batalkanMargin = vi.fn(() => gagal(status, kode));
+    render(<DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Keuangan"]} klien={klien({ detail: () => ok(detail({ current_margin_rule: M2 })), riwayatMargin: () => halaman([M3, M2, M1]), batalkanMargin })} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Batalkan jadwal margin/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.change(within(dialog).getByLabelText("Alasan pembatalan (wajib)"), { target: { value: "salah tanggal" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Batalkan jadwal" }));
+    await within(dialog).findByText("Jadwal belum dibatalkan");
+    expect(within(dialog).queryByRole("link", { name: "Masuk lagi" }) !== null).toBe(ada);
+  });
+
+  test("RiwayatJadwal: 422 isian alasan tampil di isian; 422 tanpa isian = galat server utuh (objek), tanpa tautan", async () => {
+    const batalkanMargin = vi
+      .fn()
+      .mockImplementationOnce(() => gagal(422, RC.dataTidakValid, [{ field: "reason", message: "Alasan paling banyak 500 karakter" }]))
+      .mockImplementationOnce(() => gagal(422, RC.dataTidakValid));
+    render(<DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Keuangan"]} klien={klien({ detail: () => ok(detail({ current_margin_rule: M2 })), riwayatMargin: () => halaman([M3, M2]), batalkanMargin })} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Batalkan jadwal margin/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.change(within(dialog).getByLabelText("Alasan pembatalan (wajib)"), { target: { value: "x" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Batalkan jadwal" }));
+    expect(await within(dialog).findByText("Alasan paling banyak 500 karakter")).toBeTruthy();
+    expect(within(dialog).queryByText("Jadwal belum dibatalkan")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Batalkan jadwal" }));
+    expect(await within(dialog).findByText("Jadwal belum dibatalkan")).toBeTruthy();
+    expect(within(dialog).queryByText("Alasan paling banyak 500 karakter")).toBeNull();
+    expect(within(dialog).queryByRole("link", { name: "Masuk lagi" })).toBeNull();
+  });
+
+  test.each(KASUS)("BiayaPembayaran: simpan tarif gagal %s: tautan Masuk lagi = %s", async (status, kode, ada) => {
+    render(
+      <BiayaPembayaran
+        csrfToken="c"
+        segmenAwal="korporat"
+        klien={klien({ tarifPembayaran: () => ok([]), pengaturanPajak: () => ok(pajakLengkap), simpanTarifPembayaran: () => gagal(status, kode) })}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("radio", { name: /^QRIS/ }));
+    fireEvent.change(screen.getByLabelText("Jenis tarif"), { target: { value: "percent" } });
+    fireEvent.change(screen.getByLabelText("Persentase (%)"), { target: { value: "0,7" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan tarif" }));
+    const alert = (await screen.findByText("Tarif belum tersimpan")).closest<HTMLElement>("[role='alert']") ?? document.body;
+    expect(within(alert).queryByRole("link", { name: "Masuk lagi" }) !== null).toBe(ada);
+    if (ada) expect(alert.textContent).toContain("Sesi Anda berakhir");
+  });
+
+  test("BiayaPembayaran: pesan isian charged_to dari server tetap tampil tanpa tautan", async () => {
+    render(
+      <BiayaPembayaran
+        csrfToken="c"
+        segmenAwal="korporat"
+        klien={klien({
+          tarifPembayaran: () => ok([]),
+          pengaturanPajak: () => ok(pajakLengkap),
+          simpanTarifPembayaran: () => gagal(422, RC.dataTidakValid, [{ field: "charged_to", message: "QRIS selalu dipotong dari bagian klinik" }]),
+        })}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("radio", { name: /^QRIS/ }));
+    fireEvent.change(screen.getByLabelText("Jenis tarif"), { target: { value: "percent" } });
+    fireEvent.change(screen.getByLabelText("Persentase (%)"), { target: { value: "0,7" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan tarif" }));
+    expect(await screen.findByText("QRIS selalu dipotong dari bagian klinik")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Masuk lagi" })).toBeNull();
+  });
+});

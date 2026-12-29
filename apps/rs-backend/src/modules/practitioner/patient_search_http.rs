@@ -193,7 +193,8 @@ pub(super) struct HealthWorkerCardDto {
     full_name: String,
     profession: ProfessionDto,
     clinic: HealthWorkerClinicDto,
-    /// Jenis yang dapat dipesan (tarif ada dan slot kosong di masa depan), urut chat lalu video; minimal satu.
+    /// Jenis yang dapat dipesan (tarif ada dan slot kosong yang masih dapat dipesan), urut chat lalu video; minimal
+    /// satu.
     modes: Vec<ConsultationModeOfferDto>,
     /// Slot kosong terdekat di antara jenis yang dapat dipesan (RFC 3339, UTC).
     #[schema(example = "2027-03-01T02:00:00Z")]
@@ -273,8 +274,11 @@ envelope_schema!(
     }
 );
 
-/// Cari tenaga kesehatan yang siap melayani (AB-54) dan punya minimal satu slot di masa depan, berdasarkan jenis
-/// dan/atau bagian nama (US-303 AC1). Kartu memuat nama, jenis, klinik penaung, harga dan durasi per jenis konsultasi,
+/// Cari tenaga kesehatan yang siap melayani (AB-54) dan punya minimal satu slot yang masih dapat dipesan, berdasarkan
+/// jenis dan/atau bagian nama (US-303 AC1). Slot tampil hanya bila pemesanan US-304 akan menerimanya: tidak sedang
+/// ditahan pesanan lain yang menunggu pembayaran, dan sisa waktu bayarnya sebelum batas konfirmasi sesi masih cukup
+/// (slot yang baru saja mulai dapat masih tampil, slot yang hampir habis tidak). Profesi yang tarifnya belum dapat
+/// dipesan karena tanda PPN tidak tampil. Kartu memuat nama, jenis, klinik penaung, harga dan durasi per jenis konsultasi,
 /// serta slot terdekat (AC2). Urut slot kosong terdekat kartu (di antara jenis yang dapat dipesan) lebih dahulu; slot
 /// sama cepat diurut nama, lalu ID. Slot terdekat yang terpesan, lewat, atau ditambah di antara dua halaman dapat
 /// menggeser kartu, sehingga kartu yang sama dapat muncul lagi di halaman berikutnya (saring dengan `id`). Halaman
@@ -302,6 +306,7 @@ async fn search_health_workers(
         let Query(p) = params.map_err(|_| query_error())?;
         let (items, meta) = use_case::search(
             state.pool(),
+            state.clock().now(),
             &SearchInput {
                 profession: p.profession.map(ProfessionDto::as_str),
                 q: p.q.as_deref(),
@@ -348,7 +353,7 @@ async fn health_worker_detail(
 ) -> Response {
     let r = async {
         let id = Uuid::parse_str(&raw).map_err(|_| PatientSearchError::NotFound)?;
-        card_dto(use_case::detail(state.pool(), id).await?)
+        card_dto(use_case::detail(state.pool(), state.clock().now(), id).await?)
     }
     .await;
     match r {
@@ -357,8 +362,9 @@ async fn health_worker_detail(
     }
 }
 
-/// Slot kosong di masa depan satu tenaga kesehatan untuk jenis yang dapat dipesan (US-303 "melihat jadwalnya";
-/// dipilih saat memesan US-304 AC1), urut waktu mulai. Tenaga kesehatan yang tidak ada atau tidak siap melayani
+/// Slot kosong yang masih dapat dipesan satu tenaga kesehatan untuk jenis yang dapat dipesan (US-303 "melihat
+/// jadwalnya"; dipilih saat memesan US-304 AC1), urut waktu mulai. Syarat slot sama dengan pencarian (tidak sedang
+/// ditahan, sisa waktu bayar cukup). Tenaga kesehatan yang tidak ada atau tidak siap melayani
 /// dijawab 404 yang sama.
 #[utoipa::path(
     get,
@@ -389,6 +395,7 @@ async fn health_worker_slots(
         let Query(p) = params.map_err(|_| query_error())?;
         let (items, meta) = use_case::slots(
             state.pool(),
+            state.clock().now(),
             id,
             &SlotInput {
                 mode: p.mode.map(ConsultationModeDto::as_str),

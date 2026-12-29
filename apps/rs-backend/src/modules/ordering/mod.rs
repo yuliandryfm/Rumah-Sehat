@@ -21,6 +21,8 @@
 //! US-310 AC1/AC3: riwayat konsultasi pasien (`GET /patient/v1/consultation-bookings`, TD-1306).
 //! TD-1604: pembatalan sesi konsultasi sesudah bayar (`GET .../consultation-bookings/{order_id}/cancellation-terms`,
 //! `POST .../cancel-paid`; `consultation_cancel_paid`): slot sesi dilepas, refund RF-01/RF-02 seperti klinik/lab.
+//! US-305 AC1 / US-306 AC1 bagian pasien: membuka ruang sesi konsultasi (`POST .../consultation-bookings/{order_id}/
+//! room-entries`; `consultation_room`): waktu bergabung dicatat server, pihak pertama memulai sesi ("Berlangsung").
 //! US-1604 AC1 (TD-1420): pesanan pendaftaran dan konsultasi pasien untuk salinan data pribadi (`data_export`), dibaca
 //! modul `privacy`.
 //! Modul kritis T1 (harga dan penahanan rekanan). Submodul privat (coding-standards §1.3); hanya `api` terlihat.
@@ -39,7 +41,9 @@ mod consultation_limits;
 mod consultation_payment;
 mod consultation_repo;
 mod consultation_retention;
+mod consultation_room;
 mod consultation_service;
+mod consultation_visibility;
 mod data_export;
 mod data_export_repo;
 mod domain;

@@ -24,6 +24,7 @@ import {
 import { formatRupiah, uraiHarga } from "../../lib/katalog/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { perluMasukLagi } from "../../lib/sesi.ts";
 import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface BiayaPembayaranProps {
@@ -367,7 +368,7 @@ function FormTarif({
     >
       {galat === null ? null : (
         <Alert variant="danger" title="Tarif belum tersimpan">
-          {galat.isian.find((e) => e.field === "charged_to")?.message ?? galat.pesan}
+          <PesanGalat galat={perluMasukLagi(galat) ? galat : { ...galat, pesan: galat.isian.find((e) => e.field === "charged_to")?.message ?? galat.pesan }} />
         </Alert>
       )}
       <RadioCardGroup legend="Metode" className="bo-metode-pilih">

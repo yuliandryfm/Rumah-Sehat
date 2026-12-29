@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.consultation_attendance_event (id, created_at, created_by, consultation_session_id, participant_role, account_id, event_type) SELECT $1, $2, $3, $4, $5, $3, 'joined' WHERE NOT EXISTS (SELECT 1 FROM app.consultation_attendance_event WHERE consultation_session_id = $4 AND participant_role = $5 AND event_type = 'joined')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "79bd2a38533cbd27f6aaf1e730a5e999a63db5271f5331efb60263ac76259db9"
+}

@@ -293,7 +293,7 @@ impl From<OrderingError> for Fail {
     }
 }
 
-pub(super) fn transition_error(e: TransitionError<OrderStatus, RepoError>) -> OrderingError {
+pub(super) fn transition_error<S>(e: TransitionError<S, RepoError>) -> OrderingError {
     match e {
         TransitionError::NotAllowed { .. } | TransitionError::Contended => {
             OrderingError::StatusConflict
