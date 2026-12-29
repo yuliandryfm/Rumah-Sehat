@@ -14695,6 +14695,244 @@
         ]
       }
     },
+    "/backoffice/v1/partner-obligation-reversal-requests": {
+      "get": {
+        "tags": [
+          "payment-refund"
+        ],
+        "summary": "Pengajuan pembalikan kewajiban rekanan berstatus `status` (bawaan menunggu keputusan), paling lama dulu, beserta\nalasan pengaju, berpaginasi cursor (Keuangan dan Super Admin).",
+        "operationId": "partner_obligation_reversal_request_list",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`pending_approval` (bawaan), `approved`, atau `rejected`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 20
+            },
+            "example": "pending_approval"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Satu halaman pengajuan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerObligationReversalRequestPageEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan atau Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: parameter tidak valid (status, cursor, atau jumlah item).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan atau penyimpanan kunci tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/partner-obligation-reversal-requests/{reversal_request_id}/decision": {
+      "post": {
+        "tags": [
+          "payment-refund"
+        ],
+        "summary": "Keputusan Super Admin atas pengajuan pembalikan (keputusan owner P1): `approve` membalik kewajiban di transaksi yang\nsama (E-08 keputusan dan pembalikan), `reject` hanya mencatat keputusan (E-08). Pengaju tidak dapat memutuskan\npengajuannya sendiri.",
+        "operationId": "partner_obligation_reversal_decide",
+        "parameters": [
+          {
+            "name": "reversal_request_id",
+            "in": "path",
+            "description": "ID pengajuan pembalikan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerObligationReversalDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Keputusan tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerObligationReversalRequestResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pengajuan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3235: Anda pengajunya. 3204: pengajuan sudah diputuskan. 3005: kewajiban sudah dibalik lewat jalur lain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi batas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: keputusan bukan approve atau reject.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/partner-obligations": {
       "get": {
         "tags": [
@@ -14706,7 +14944,7 @@
           {
             "name": "status",
             "in": "query",
-            "description": "`open` (Terbuka, bawaan) atau `settled` (Selesai).",
+            "description": "`open` (Terbuka, bawaan) atau `settled` (Selesai), keduanya belum dibalik; `reversed` (Dibalik, calon kewajiban\npengganti).",
             "required": false,
             "schema": {
               "type": "string",
@@ -14780,6 +15018,377 @@
           },
           "503": {
             "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/partner-obligations/{partner_obligation_id}/reissue": {
+      "post": {
+        "tags": [
+          "payment-refund"
+        ],
+        "summary": "Menerbitkan kewajiban pengganti satu kali atas kewajiban rekanan yang sudah dibalik (keputusan owner P2); pengganti\nmerujuk kewajiban lama dan lahir \"Terbuka\"; E-08. Kiriman ulang dengan nominal sama = tanpa efek (`replayed`).",
+        "operationId": "partner_obligation_reissue",
+        "parameters": [
+          {
+            "name": "partner_obligation_id",
+            "in": "path",
+            "description": "ID kewajiban rekanan yang sudah dibalik (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerObligationReissueRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Pengganti dengan nominal sama sudah terbit sebelumnya (tanpa efek).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerObligationReissueResultEnvelope"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Kewajiban pengganti terbit Terbuka.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerObligationReissueResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Kewajiban tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3236: kewajiban belum dibalik, kewajiban itu sendiri pengganti (penerbitan ulang hanya sekali), atau sudah punya pengganti dengan nominal lain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi batas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: nominal di luar batas, atau melebihi nominal refund atau harga rekanan terkunci.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/partner-obligations/{partner_obligation_id}/reversal": {
+      "post": {
+        "tags": [
+          "payment-refund"
+        ],
+        "summary": "Membalik kewajiban rekanan \"Terbuka\" (entri pembalik, ADR-004; TD-2740); E-08. Kewajiban \"Selesai\" harus diajukan\ndan disetujui Super Admin (`3233`). Kewajiban yang sudah dibalik = jawaban sama tanpa efek (`replayed`). Tanpa badan\npermintaan.",
+        "operationId": "partner_obligation_reverse",
+        "parameters": [
+          {
+            "name": "partner_obligation_id",
+            "in": "path",
+            "description": "ID kewajiban rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Kewajiban dibalik (atau sudah dibalik sebelumnya).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerObligationReversalEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Kewajiban tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3233: kewajiban sudah Selesai, ajukan pembalikan. 3005: konflik status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/partner-obligations/{partner_obligation_id}/reversal-requests": {
+      "post": {
+        "tags": [
+          "payment-refund"
+        ],
+        "summary": "Mengajukan pembalikan kewajiban rekanan \"Selesai\" dengan alasan (keputusan owner P1); diputuskan Super Admin lain.\nE-08 tanpa isi alasan. Status kewajiban belum berubah.",
+        "operationId": "partner_obligation_reversal_request",
+        "parameters": [
+          {
+            "name": "partner_obligation_id",
+            "in": "path",
+            "description": "ID kewajiban rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerObligationReversalCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Pengajuan tersimpan, menunggu Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerObligationReversalRequestResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Kewajiban tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: kewajiban belum Selesai (balik langsung) atau sudah dibalik. 3234: masih ada pengajuan yang menunggu.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi batas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: alasan kosong atau lebih dari 1.000 karakter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan atau penyimpanan kunci tidak tersedia.",
             "content": {
               "application/json": {
                 "schema": {
@@ -29657,7 +30266,8 @@
           "status",
           "created_at",
           "status_changed_at",
-          "order"
+          "order",
+          "reversed"
         ],
         "properties": {
           "amount_idr": {
@@ -29697,6 +30307,24 @@
             "type": "string",
             "description": "Status refund kini: `processing`, `succeeded`, `failed`, atau `needs_review`.",
             "example": "succeeded"
+          },
+          "reissues_partner_obligation_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kewajiban yang digantikan bila kewajiban ini kewajiban pengganti."
+          },
+          "replacement_partner_obligation_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kewajiban pengganti yang sudah diterbitkan untuk kewajiban yang dibalik ini; kosong bila belum."
+          },
+          "reversed": {
+            "type": "boolean",
+            "description": "Kewajiban sudah dibalik (\"Dibalik\"); hanya `true` pada saringan `reversed`."
           },
           "status": {
             "type": "string",
@@ -29753,6 +30381,74 @@
           }
         }
       },
+      "PartnerObligationReissueRequest": {
+        "type": "object",
+        "description": "Penerbitan kewajiban pengganti.",
+        "required": [
+          "amount_idr"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nominal kewajiban pengganti (Rupiah); paling banyak nominal refund dan, untuk pembatalan pasien, harga rekanan\nyang terkunci.",
+            "example": 100000,
+            "maximum": 999999999999,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "PartnerObligationReissueResultDto": {
+        "type": "object",
+        "description": "Kewajiban pengganti.",
+        "required": [
+          "partner_obligation_id",
+          "reissues_partner_obligation_id",
+          "amount_idr",
+          "status",
+          "replayed"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "partner_obligation_id": {
+            "type": "string",
+            "description": "Kewajiban pengganti."
+          },
+          "reissues_partner_obligation_id": {
+            "type": "string",
+            "description": "Kewajiban yang dibalik dan digantikan."
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "`true` bila pengganti dengan nominal sama sudah diterbitkan sebelumnya (tanpa efek)."
+          },
+          "status": {
+            "type": "string",
+            "description": "`open` (Terbuka) saat terbit.",
+            "example": "open"
+          }
+        }
+      },
+      "PartnerObligationReissueResultEnvelope": {
+        "type": "object",
+        "description": "Respons kewajiban pengganti.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PartnerObligationReissueResultDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "PartnerObligationResultDto": {
         "type": "object",
         "description": "Status kewajiban sesudah penandaan.",
@@ -29791,6 +30487,247 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/PartnerObligationResultDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PartnerObligationReversalCreateRequest": {
+        "type": "object",
+        "description": "Pengajuan pembalikan kewajiban rekanan Selesai.",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Alasan pembalikan, 1-1.000 karakter. Disimpan terenkripsi; dibaca Keuangan dan Super Admin.",
+            "example": "Rekanan mengembalikan dana ke rekening yang salah",
+            "maxLength": 1000,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "PartnerObligationReversalDecisionRequest": {
+        "type": "object",
+        "description": "Keputusan Super Admin.",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "`approve` (kewajiban dibalik) atau `reject`.",
+            "example": "approve"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PartnerObligationReversalDto": {
+        "type": "object",
+        "description": "Hasil pembalikan kewajiban rekanan.",
+        "required": [
+          "partner_obligation_id",
+          "reversal_partner_obligation_id",
+          "replayed"
+        ],
+        "properties": {
+          "partner_obligation_id": {
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "`true` bila kewajiban sudah dibalik sebelumnya (tanpa efek)."
+          },
+          "reversal_partner_obligation_id": {
+            "type": "string",
+            "description": "Baris pembalik (entri koreksi, ADR-004)."
+          }
+        }
+      },
+      "PartnerObligationReversalEnvelope": {
+        "type": "object",
+        "description": "Respons pembalikan kewajiban rekanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PartnerObligationReversalDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PartnerObligationReversalRequestItemDto": {
+        "type": "object",
+        "description": "Satu pengajuan pembalikan kewajiban rekanan.",
+        "required": [
+          "reversal_request_id",
+          "status",
+          "requested_at",
+          "requested_by",
+          "requested_by_me",
+          "partner_obligation_id",
+          "refund_id",
+          "partner_id",
+          "liability_group",
+          "amount_idr",
+          "order"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nominal kewajiban yang akan dibalik (Rupiah)."
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Super Admin pemutus; kosong bila belum diputuskan."
+          },
+          "liability_group": {
+            "type": "string",
+            "description": "Kelompok penanggung (AB-34).",
+            "example": "patient_cancellation"
+          },
+          "order": {
+            "$ref": "#/components/schemas/ReversalOrderDto"
+          },
+          "partner_id": {
+            "type": "string"
+          },
+          "partner_obligation_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Alasan pengaju; kosong bila kunci datanya sudah dimusnahkan (retensi)."
+          },
+          "refund_id": {
+            "type": "string"
+          },
+          "requested_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "requested_by": {
+            "type": "string",
+            "description": "Akun Keuangan pengaju."
+          },
+          "requested_by_me": {
+            "type": "boolean",
+            "description": "Akun pengguna yang membuka daftar adalah pengaju (tidak dapat memutuskan)."
+          },
+          "reversal_request_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`pending_approval`, `approved`, atau `rejected`.",
+            "example": "pending_approval"
+          }
+        }
+      },
+      "PartnerObligationReversalRequestPageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerObligationReversalRequestItemDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "PartnerObligationReversalRequestPageEnvelope": {
+        "type": "object",
+        "description": "Respons satu halaman pengajuan pembalikan kewajiban rekanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PartnerObligationReversalRequestPageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PartnerObligationReversalRequestResultDto": {
+        "type": "object",
+        "description": "Hasil pengajuan atau keputusan.",
+        "required": [
+          "reversal_request_id",
+          "partner_obligation_id",
+          "status"
+        ],
+        "properties": {
+          "partner_obligation_id": {
+            "type": "string"
+          },
+          "reversal_partner_obligation_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Baris pembalik yang ditulis bersama persetujuan; kosong selain `approved`."
+          },
+          "reversal_request_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`pending_approval` (menunggu Super Admin), `approved`, atau `rejected`.",
+            "example": "pending_approval"
+          }
+        }
+      },
+      "PartnerObligationReversalRequestResultEnvelope": {
+        "type": "object",
+        "description": "Respons pengajuan atau keputusan pembalikan kewajiban rekanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PartnerObligationReversalRequestResultDto"
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
@@ -32985,6 +33922,29 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ReversalOrderDto": {
+        "type": "object",
+        "description": "Pesanan asal kewajiban (tanpa data pasien atau penerima layanan).",
+        "required": [
+          "order_id",
+          "order_number",
+          "partner_name"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Nomor pesanan `RS-YYMMDD-XXXXXX`.",
+            "example": "RS-270301-7K2M9Q"
+          },
+          "partner_name": {
+            "type": "string",
+            "description": "Nama tampilan rekanan pelaksana."
           }
         }
       },

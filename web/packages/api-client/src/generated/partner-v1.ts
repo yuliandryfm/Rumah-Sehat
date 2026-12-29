@@ -16,11 +16,14 @@ export interface paths {
         /**
          * Kehadiran peserta pesanan korporat yang dilaksanakan rekanan pemanggil (US-1917 AC4, US-1912; KEPUTUSAN-1788):
          *     `attended` = peserta datang dan pemeriksaan dimulai pada hari layanan, `absent` = tidak hadir. Peserta dirujuk dengan
-         *     `participant_ref` dari pesan `order_scheduled`. Hanya untuk pesanan Terjadwal atau Selesai dan mulai hari pelaksanaan
-         *     (tanggal jadwal di zona waktu jadwal). Mengirim status lain (atau konfirmasi identitas lain) untuk peserta yang sama
-         *     menggantikan catatan sebelumnya (koreksi). `identity_confirmed: true` menyatakan identitas peserta sudah dicocokkan di
-         *     lokasi (US-1915 AC4); hasil lab lengkap peserta baru terlihat di akunnya setelah itu. Rujukan yang tidak dikenal, termasuk peserta pesanan rekanan lain, menolak seluruh pesan dengan jawaban
-         *     yang sama (ADR-014 butir 3). Wajib `Idempotency-Key` (kunci disimpan 7 hari). Tanpa data kesehatan.
+         *     `participant_ref` dari webhook `order_scheduled`/`order_rescheduled`. Hanya untuk pesanan Terjadwal atau Selesai dan
+         *     mulai hari pelaksanaan (tanggal jadwal di zona waktu jadwal). Mengirim status lain (atau konfirmasi identitas lain)
+         *     untuk peserta yang sama menggantikan catatan sebelumnya (koreksi). `identity_confirmed: true` menyatakan identitas
+         *     peserta sudah dicocokkan di lokasi (US-1915 AC4); hanya boleh bersama `attended` (bersama `absent` = 422), bawaan
+         *     `false`. Hasil lab lengkap peserta (`POST /partner/v1/corporate-lab-results`) tampil di akunnya hanya selama catatan
+         *     berlaku `attended` dengan `identity_confirmed: true`; koreksi ke `absent` atau ke `identity_confirmed: false`
+         *     menyembunyikannya lagi. Rujukan yang tidak dikenal, termasuk peserta pesanan rekanan lain, menolak seluruh pesan dengan
+         *     jawaban yang sama (ADR-014 butir 3). Wajib `Idempotency-Key` (kunci disimpan 7 hari). Tanpa data kesehatan.
          */
         post: operations["partner_corporate_attendance"];
         delete?: never;
@@ -40,12 +43,13 @@ export interface paths {
         put?: never;
         /**
          * Hasil lab berupa PDF dan/atau nilai per pemeriksaan untuk satu peserta pesanan korporat yang dilaksanakan rekanan
-         *     pemanggil (US-1915 AC1; alur US-901). Peserta dirujuk dengan `participant_ref` dari pesan `order_scheduled`; rujukan
-         *     yang tidak dikenal, peserta pesanan rekanan lain, atau peserta yang sudah dihapus dijawab sama (ADR-014 butir 3).
-         *     Hasil hanya diterima bila pesanan Terjadwal atau Selesai DAN peserta sudah menautkan undangannya ke akun pasien Ruang
-         *     Sehat; selain itu `409` `3225` tanpa efek (hasil tetap di sistem klinik). Hasil tampil di akun peserta setelah
-         *     kehadiran peserta tercatat Hadir dengan identitas dicocokkan di lokasi (`identity_confirmed` di
-         *     `POST /partner/v1/corporate-attendance`). HR perusahaan tidak pernah menerima hasil lengkap. `external_result_id` yang
+         *     pemanggil (US-1915 AC1; alur US-901). Peserta dirujuk dengan `participant_ref` dari webhook
+         *     `order_scheduled`/`order_rescheduled`; rujukan yang tidak dikenal, peserta pesanan rekanan lain, atau peserta yang
+         *     sudah dihapus dijawab sama (ADR-014 butir 3). Hasil hanya diterima bila pesanan Terjadwal atau Selesai DAN peserta
+         *     sudah menautkan undangannya ke akun pasien Ruang Sehat; peserta yang belum tertaut ditolak `409` `3225` tanpa efek
+         *     (hasil tetap di sistem klinik). Hasil yang diterima disimpan, tetapi
+         *     tampil di akun peserta hanya selama kehadirannya tercatat `attended` dengan `identity_confirmed: true` di
+         *     `POST /partner/v1/corporate-attendance`. HR perusahaan tidak pernah menerima hasil lengkap. `external_result_id` yang
          *     sudah pernah dikirim untuk peserta ini = koreksi (versi baru, alasan wajib). Wajib `Idempotency-Key`.
          */
         post: operations["partner_corporate_lab_result_create"];
@@ -187,7 +191,88 @@ export interface paths {
         trace?: never;
     };
 }
-export type webhooks = Record<string, never>;
+export interface webhooks {
+    order_cancelled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pesanan korporat dihentikan
+         * @description Dikirim ke klinik pelaksana saat pesanan korporat Ditutup manual (US-1925 AC6, `reason_code` `closed_manually`): rekanan menghentikan pelaksanaan dan melepas slot. Hanya rujukan pesanan; tanpa nominal, alasan internal, atau data peserta. Dicoba ulang sampai diterima. Pembatalan pesanan pasien tidak mengirim pesan ini (pesanan pasien baru dikirim ke rekanan setelah lunas).
+         */
+        post: operations["partner_webhook_order_cancelled"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    order_paid: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pesanan terbayar
+         * @description Dikirim ke rekanan pelaksana saat pesanan lunas. Isi `data` menurut `order_kind`: pendaftaran klinik/lab pasien (`clinic_registration`/`lab_registration`, US-402 AC2) saat pesanan menjadi Terkonfirmasi, dicoba ulang sampai diterima atau sampai jadwal mulai; pesanan korporat (`corporate`, US-1911 AC4) saat invoice Lunas, dicoba ulang sampai diterima. Tanpa data pribadi.
+         */
+        post: operations["partner_webhook_order_paid"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    order_rescheduled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Jadwal pesanan korporat diubah
+         * @description Dikirim ke klinik pelaksana saat Layanan Pelanggan mengubah jadwal pesanan korporat Terjadwal (KEPUTUSAN-1791). Isi sama dengan `order_scheduled` untuk jadwal berlaku ditambah `schedule.revision` (naik per perubahan; pakai revisi terbesar bila pesan tiba tidak berurutan), sehingga satu pesan cukup walau pesan jadwal sebelumnya tidak sampai. Memuat data pribadi peserta seperti `order_scheduled`. Dicoba ulang sampai diterima atau sampai jadwal mulai.
+         */
+        post: operations["partner_webhook_order_rescheduled"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    order_scheduled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pesanan korporat terjadwal
+         * @description Dikirim ke klinik pelaksana saat pesanan korporat menjadi Terjadwal (US-1917 AC1): jadwal, lokasi, dan data peserta minimal. `participants[].participant_ref` adalah rujukan peserta untuk `POST /partner/v1/corporate-attendance` dan `POST /partner/v1/corporate-lab-results`. Memuat data pribadi (nama dan tanggal lahir peserta); himpunan data peserta minimal masih menunggu keputusan legal `[TIDAK DIKETAHUI]` (L-17). Dicoba ulang sampai diterima atau sampai jadwal mulai.
+         */
+        post: operations["partner_webhook_order_scheduled"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+}
 export interface components {
     schemas: {
         /** @description Hasil peserta yang tersimpan (kiriman ulang dengan kunci yang sama mengembalikan isi yang sama). Tanpa data pribadi. */
@@ -245,6 +330,163 @@ export interface components {
              * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
              */
             upload_slot_id?: string | null;
+        };
+        /**
+         * @description Objek `data` webhook `order_cancelled` untuk pesanan korporat yang Ditutup manual (US-1925 AC6): rekanan
+         *     menghentikan pelaksanaan dan melepas slot. Hanya rujukan pesanan dan kode alasan; tanpa nominal, alasan internal,
+         *     atau data peserta.
+         */
+        CorporateOrderCancelledData: {
+            /**
+             * @description ID pesanan korporat (UUID).
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            corporate_order_id: string;
+            /**
+             * @description Selalu `corporate`.
+             * @example corporate
+             */
+            order_kind: string;
+            /**
+             * @description Kode alasan; saat ini hanya `closed_manually`.
+             * @example closed_manually
+             */
+            reason_code: string;
+        };
+        /** @description Lokasi pelaksanaan pesanan korporat di pesan keluar. */
+        CorporateOrderLocation: {
+            /**
+             * @description Alamat on-site; `null` untuk lokasi di rekanan.
+             * @example Jl. Contoh No. 1
+             */
+            address: string | null;
+            /**
+             * @description `onsite` (di lokasi perusahaan) atau `partner_site` (di lokasi rekanan).
+             * @example onsite
+             */
+            kind: string;
+        };
+        /**
+         * @description Objek `data` webhook `order_paid` untuk pesanan korporat (US-1911 AC4; ADR-014 butir 2 catatan 2026-12-09): isi
+         *     minimal pesanan, paket, lokasi, jumlah peserta ditagih, dan status lunas. Tanpa data pribadi dan tanpa data peserta.
+         */
+        CorporateOrderPaidData: {
+            /**
+             * Format: int32
+             * @description Jumlah peserta yang ditagih.
+             * @example 25
+             */
+            billed_participants: number;
+            /**
+             * @description ID pesanan korporat (UUID); sama di semua pesan pesanan ini.
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            corporate_order_id: string;
+            /** @description Lokasi pelaksanaan. */
+            location: components["schemas"]["CorporateOrderLocation"];
+            /**
+             * @description Selalu `corporate`. (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            order_kind: "corporate";
+            /**
+             * Format: date-time
+             * @description Waktu invoice pesanan menjadi Lunas.
+             * @example 2027-01-05T02:00:00Z
+             */
+            paid_at: string;
+            /**
+             * @description Selalu `paid`.
+             * @example paid
+             */
+            payment_status: string;
+            /**
+             * @description Nama layanan/paket yang terkunci saat konfirmasi pesanan.
+             * @example Paket MCU dasar
+             */
+            service_name: string;
+        };
+        /**
+         * @description Satu peserta di pesan `order_scheduled`/`order_rescheduled`: **data pribadi** minimal agar klinik dapat mengenali
+         *     peserta di lokasi (konfirmasi identitas, US-1915 AC4). Himpunan field ini usulan teknis minimisasi sambil menunggu
+         *     keputusan legal data peserta minimal `[TIDAK DIKETAHUI]` (L-17, PT-74); email, nomor HP, nomor induk karyawan, NIK,
+         *     nama perusahaan, dan grup tidak dikirim.
+         */
+        CorporateOrderParticipant: {
+            /**
+             * Format: date
+             * @description Tanggal lahir peserta (data pribadi).
+             * @example 1990-01-31
+             */
+            birth_date: string;
+            /**
+             * @description Nama peserta (data pribadi).
+             * @example Peserta Contoh
+             */
+            full_name: string;
+            /**
+             * @description ID peserta dalam pesanan ini (bukan ID peserta perusahaan; tidak dapat ditautkan antarpesanan atau
+             *     antarrekanan). Dipakai sebagai `participant_ref` di `POST /partner/v1/corporate-attendance` dan
+             *     `POST /partner/v1/corporate-lab-results`.
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            participant_ref: string;
+        };
+        /** @description Jadwal pesanan korporat di pesan `order_scheduled` dan `order_rescheduled`. */
+        CorporateOrderSchedule: {
+            /**
+             * Format: int32
+             * @description Hanya di `order_rescheduled` (KEPUTUSAN-1791): nomor revisi jadwal berlaku, mulai 1 dan naik per perubahan.
+             *     Pesan dengan revisi lebih kecil sudah usang.
+             * @example 1
+             */
+            revision?: number | null;
+            /**
+             * Format: date-time
+             * @description Waktu mulai yang ditetapkan (UTC).
+             * @example 2027-03-01T01:00:00Z
+             */
+            starts_at: string;
+            /**
+             * @description Zona waktu lokasi rekanan saat dijadwalkan (IANA, AB-40).
+             * @example Asia/Jakarta
+             */
+            time_zone: string;
+        };
+        /**
+         * @description Objek `data` webhook `order_scheduled` (US-1917 AC1) dan `order_rescheduled` (KEPUTUSAN-1791) untuk pesanan
+         *     korporat: pesanan, paket, jadwal, lokasi, dan data peserta minimal. `order_rescheduled` membawa isi lengkap untuk
+         *     jadwal berlaku ditambah `schedule.revision`, sehingga satu pesan cukup walau pesan sebelumnya tidak sampai. Isi
+         *     disusun saat dikirim: peserta yang dihapus atau dianonimkan setelah penjadwalan tidak ikut terkirim.
+         */
+        CorporateOrderScheduledData: {
+            /**
+             * Format: int32
+             * @description Jumlah peserta yang ditagih.
+             * @example 25
+             */
+            billed_participants: number;
+            /**
+             * @description ID pesanan korporat (UUID), sama dengan pesan `order_paid`.
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            corporate_order_id: string;
+            /** @description Lokasi pelaksanaan. */
+            location: components["schemas"]["CorporateOrderLocation"];
+            /**
+             * @description Selalu `corporate`.
+             * @example corporate
+             */
+            order_kind: string;
+            /** @description Peserta pesanan, urut nama. */
+            participants: components["schemas"]["CorporateOrderParticipant"][];
+            /** @description Jadwal berlaku. */
+            schedule: components["schemas"]["CorporateOrderSchedule"];
+            /**
+             * @description Nama layanan/paket yang terkunci saat konfirmasi pesanan.
+             * @example Paket MCU dasar
+             */
+            service_name: string;
         };
         /** @description Objek kosong: `data` pada respons galat. */
         EmptyData: Record<string, never>;
@@ -402,7 +644,8 @@ export interface components {
              */
             identity_confirmed?: boolean;
             /**
-             * @description `participants[].participant_ref` dari pesan `order_scheduled` (ID peserta dalam pesanan itu).
+             * @description `participants[].participant_ref` dari webhook `order_scheduled`/`order_rescheduled` (ID peserta dalam pesanan
+             *     itu).
              * @example 01890a5d-ac96-774b-bcce-b302099a8057
              */
             participant_ref: string;
@@ -557,6 +800,32 @@ export interface components {
             metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
+         * @description Badan setiap webhook partner-v1 (bagian `webhooks` `openapi/partner-v1.json`, TD-1321). Hanya untuk dokumentasi
+         *     skema: badan yang dikirim dibangun [`WebhookBody`]; test `webhook_envelope_schema_matches_the_sent_body` menjaga
+         *     field keduanya sama.
+         */
+        PartnerWebhookEnvelope: {
+            /** @description Isi per jenis pesan (lihat setiap webhook). */
+            data: Record<string, never>;
+            /**
+             * @description ID pesan (UUID). Sama di setiap percobaan ulang dan sama dengan header `idempotency-key`; penerima tidak
+             *     memproses ulang `event_id` yang sudah diterima.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            event_id: string;
+            /**
+             * @description Jenis pesan: `order_paid`, `order_scheduled`, `order_rescheduled`, atau `order_cancelled`.
+             * @example order_paid
+             */
+            message_type: string;
+            /**
+             * Format: date-time
+             * @description Waktu pesan dibuat di Ruang Sehat (RFC 3339); sama di setiap percobaan ulang.
+             * @example 2027-02-27T03:00:00Z
+             */
+            occurred_at: string;
+        };
+        /**
          * @description Objek `data` webhook `order_paid` untuk pendaftaran klinik/lab pasien (US-402 AC2; ADR-014 butir 2). Badan webhook:
          *     `{"event_id": UUID, "message_type": "order_paid", "occurred_at": RFC 3339, "data": <objek ini>}`, ditandatangani
          *     HMAC-SHA256 atas `<x-rs-timestamp>.<badan>` di header `x-rs-signature` (`v1=<hex>`); header `idempotency-key` =
@@ -570,10 +839,10 @@ export interface components {
              */
             hold_id: string | null;
             /**
-             * @description Jenis pendaftaran.
-             * @example clinic_registration
+             * @description Jenis pendaftaran. (enum property replaced by openapi-typescript)
+             * @enum {string}
              */
-            order_kind: string;
+            order_kind: "clinic_registration" | "lab_registration";
             /**
              * @description Nomor pesanan Ruang Sehat (dipakai juga di hasil lab dan jawaban status check-in).
              * @example RS-270301-7KQ2MX
@@ -1703,6 +1972,178 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
+            };
+        };
+    };
+    partner_webhook_order_cancelled: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Sama dengan `event_id`; sama di setiap percobaan ulang. Jangan memproses ulang nilai yang sudah diterima; jawaban selain 2xx membuat pesan dicoba ulang. */
+                "idempotency-key": string;
+                /** @description Waktu penandatanganan, detik Unix (dibuat ulang setiap percobaan). Tolak bila selisihnya dengan jam penerima lebih dari 5 menit. */
+                "x-rs-timestamp": string;
+                /** @description `v1=` + HMAC-SHA256 heksadesimal huruf kecil atas `<x-rs-timestamp>.<badan mentah>` dengan rahasia tanda tangan per rekanan. Bandingkan dengan perbandingan waktu-konstan; tolak bila tidak cocok. */
+                "x-rs-signature": string;
+                /** @description ID korelasi untuk penelusuran dukungan; tidak bermakna bisnis. */
+                "x-correlation-id": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description `application/json`. Isi `data` disusun dari data terkini saat dikirim, jadi kiriman ulang dengan `event_id` yang sama dapat memuat data yang lebih baru (mis. peserta yang dihapus tidak ikut). */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartnerWebhookEnvelope"] & {
+                    data?: components["schemas"]["CorporateOrderCancelledData"];
+                    /** @enum {string} */
+                    message_type?: "order_cancelled";
+                };
+            };
+        };
+        responses: {
+            /** @description Pesan diterima; tidak dikirim lagi. Isi jawaban tidak dipakai. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Status lain (termasuk 3xx: pengalihan tidak diikuti), koneksi gagal, atau tanpa jawaban dalam 5 detik = gagal: pesan dicoba ulang dengan `event_id` yang sama, jeda 1, 2, 4, ... menit maksimal 30 menit, sampai diterima atau batas pesan (lihat deskripsi webhook); setelah batas, pesan dihentikan. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    partner_webhook_order_paid: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Sama dengan `event_id`; sama di setiap percobaan ulang. Jangan memproses ulang nilai yang sudah diterima; jawaban selain 2xx membuat pesan dicoba ulang. */
+                "idempotency-key": string;
+                /** @description Waktu penandatanganan, detik Unix (dibuat ulang setiap percobaan). Tolak bila selisihnya dengan jam penerima lebih dari 5 menit. */
+                "x-rs-timestamp": string;
+                /** @description `v1=` + HMAC-SHA256 heksadesimal huruf kecil atas `<x-rs-timestamp>.<badan mentah>` dengan rahasia tanda tangan per rekanan. Bandingkan dengan perbandingan waktu-konstan; tolak bila tidak cocok. */
+                "x-rs-signature": string;
+                /** @description ID korelasi untuk penelusuran dukungan; tidak bermakna bisnis. */
+                "x-correlation-id": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description `application/json`. Isi `data` disusun dari data terkini saat dikirim, jadi kiriman ulang dengan `event_id` yang sama dapat memuat data yang lebih baru (mis. peserta yang dihapus tidak ikut). */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartnerWebhookEnvelope"] & {
+                    data?: components["schemas"]["PatientRegistrationPaidData"] | components["schemas"]["CorporateOrderPaidData"];
+                    /** @enum {string} */
+                    message_type?: "order_paid";
+                };
+            };
+        };
+        responses: {
+            /** @description Pesan diterima; tidak dikirim lagi. Isi jawaban tidak dipakai. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Status lain (termasuk 3xx: pengalihan tidak diikuti), koneksi gagal, atau tanpa jawaban dalam 5 detik = gagal: pesan dicoba ulang dengan `event_id` yang sama, jeda 1, 2, 4, ... menit maksimal 30 menit, sampai diterima atau batas pesan (lihat deskripsi webhook); setelah batas, pesan dihentikan. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    partner_webhook_order_rescheduled: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Sama dengan `event_id`; sama di setiap percobaan ulang. Jangan memproses ulang nilai yang sudah diterima; jawaban selain 2xx membuat pesan dicoba ulang. */
+                "idempotency-key": string;
+                /** @description Waktu penandatanganan, detik Unix (dibuat ulang setiap percobaan). Tolak bila selisihnya dengan jam penerima lebih dari 5 menit. */
+                "x-rs-timestamp": string;
+                /** @description `v1=` + HMAC-SHA256 heksadesimal huruf kecil atas `<x-rs-timestamp>.<badan mentah>` dengan rahasia tanda tangan per rekanan. Bandingkan dengan perbandingan waktu-konstan; tolak bila tidak cocok. */
+                "x-rs-signature": string;
+                /** @description ID korelasi untuk penelusuran dukungan; tidak bermakna bisnis. */
+                "x-correlation-id": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description `application/json`. Isi `data` disusun dari data terkini saat dikirim, jadi kiriman ulang dengan `event_id` yang sama dapat memuat data yang lebih baru (mis. peserta yang dihapus tidak ikut). */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartnerWebhookEnvelope"] & {
+                    data?: components["schemas"]["CorporateOrderScheduledData"];
+                    /** @enum {string} */
+                    message_type?: "order_rescheduled";
+                };
+            };
+        };
+        responses: {
+            /** @description Pesan diterima; tidak dikirim lagi. Isi jawaban tidak dipakai. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Status lain (termasuk 3xx: pengalihan tidak diikuti), koneksi gagal, atau tanpa jawaban dalam 5 detik = gagal: pesan dicoba ulang dengan `event_id` yang sama, jeda 1, 2, 4, ... menit maksimal 30 menit, sampai diterima atau batas pesan (lihat deskripsi webhook); setelah batas, pesan dihentikan. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    partner_webhook_order_scheduled: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Sama dengan `event_id`; sama di setiap percobaan ulang. Jangan memproses ulang nilai yang sudah diterima; jawaban selain 2xx membuat pesan dicoba ulang. */
+                "idempotency-key": string;
+                /** @description Waktu penandatanganan, detik Unix (dibuat ulang setiap percobaan). Tolak bila selisihnya dengan jam penerima lebih dari 5 menit. */
+                "x-rs-timestamp": string;
+                /** @description `v1=` + HMAC-SHA256 heksadesimal huruf kecil atas `<x-rs-timestamp>.<badan mentah>` dengan rahasia tanda tangan per rekanan. Bandingkan dengan perbandingan waktu-konstan; tolak bila tidak cocok. */
+                "x-rs-signature": string;
+                /** @description ID korelasi untuk penelusuran dukungan; tidak bermakna bisnis. */
+                "x-correlation-id": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description `application/json`. Isi `data` disusun dari data terkini saat dikirim, jadi kiriman ulang dengan `event_id` yang sama dapat memuat data yang lebih baru (mis. peserta yang dihapus tidak ikut). */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartnerWebhookEnvelope"] & {
+                    data?: components["schemas"]["CorporateOrderScheduledData"];
+                    /** @enum {string} */
+                    message_type?: "order_scheduled";
+                };
+            };
+        };
+        responses: {
+            /** @description Pesan diterima; tidak dikirim lagi. Isi jawaban tidak dipakai. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Status lain (termasuk 3xx: pengalihan tidak diikuti), koneksi gagal, atau tanpa jawaban dalam 5 detik = gagal: pesan dicoba ulang dengan `event_id` yang sama, jeda 1, 2, 4, ... menit maksimal 30 menit, sampai diterima atau batas pesan (lihat deskripsi webhook); setelah batas, pesan dihentikan. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

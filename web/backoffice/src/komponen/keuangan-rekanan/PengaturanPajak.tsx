@@ -116,7 +116,12 @@ export function PengaturanPajak({ csrfToken, klien }: PengaturanPajakProps) {
                 })}
               </ul>
             )}
-            <FormProfilPajak simpan={(pkp, npwp, b) => api.profilPajakRuangSehat(pkp, npwp, b)} onSelesai={selesai} />
+            <FormProfilPajak
+              key={profilKini?.tax_profile_id ?? "belum-ada"}
+              berlaku={profilKini}
+              simpan={(pkp, npwp, b) => api.profilPajakRuangSehat(pkp, npwp, b)}
+              onSelesai={selesai}
+            />
           </section>
           <section className="bo-bagian" aria-labelledby="judul-biaya">
             <h2 id="judul-biaya">Perlakuan PPN jenis biaya</h2>

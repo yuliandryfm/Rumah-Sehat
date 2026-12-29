@@ -31,7 +31,7 @@ SELECT pg_temp.uji_nol('A9 US-304: komentar kelas, hak persis, trigger persis, t
         UNION ALL
         SELECT format('trigger %s: %s', v.t, coalesce(s.x, '<kosong>'))
           FROM (VALUES ('app.consultation_session', 'tg_consultation_session_container_guard,tg_consultation_session_reject_truncate,tg_consultation_session_reject_ud'),
-                       ('app.order_parameter_snapshot', 'tg_order_parameter_snapshot_reject_truncate,tg_order_parameter_snapshot_reject_ud'),
+                       ('app.order_parameter_snapshot', 'tg_order_parameter_snapshot_pb01_scope,tg_order_parameter_snapshot_reject_truncate,tg_order_parameter_snapshot_reject_ud'),
                        ('app.consultation_slot', 'tg_consultation_slot_booking_guard'),
                        ('app.consultation_tax_treatment', NULL)) v(t, harap),
                LATERAL (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS x FROM pg_trigger

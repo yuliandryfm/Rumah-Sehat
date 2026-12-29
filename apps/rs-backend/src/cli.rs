@@ -1665,6 +1665,8 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
     // US-1925: catatan penyelesaian kasus khusus dan penutupan manual memakai keyring DEK yang sama (wadah
     // `manual_settlement_note`, `order_manual_closure`).
     let state = state.with_manual_settlement(Arc::clone(&dek_keyring));
+    // TD-2740: alasan pengajuan pembalikan kewajiban rekanan Selesai memakai keyring DEK yang sama (wadah `status_note`).
+    let state = state.with_obligation_correction(Arc::clone(&dek_keyring));
     // US-1914: ringkasan hasil peserta korporat memakai keyring DEK yang sama (wadah `corporate_result_summary`).
     let state = state.with_corporate_result_summary(Arc::clone(&dek_keyring));
     // US-1602: permintaan hak subjek data memakai keyring DEK yang sama (wadah `data_subject_request`).

@@ -82,7 +82,11 @@ function KartuAntrean({ judul, ikon, nada, angka, satuan, keterangan, baris, hre
   );
 }
 
-/** Batang sebaran "N pekerjaan menunggu Anda" (dekoratif: setiap angka tertulis di legenda). */
+/**
+ * Batang sebaran "N pekerjaan menunggu di K antrean Anda" (dekoratif: setiap angka tertulis di legenda). Angka besar
+ * adalah jumlah beberapa antrean yang berbeda jenis, dan sebagian (mis. catatan Persetujuan Keuangan milik sendiri)
+ * diputuskan staf lain, jadi judulnya menyebut banyak antrean, bukan "menunggu Anda" (TD-596).
+ */
 function Sebaran({ bagian, total, adaLebih }: { bagian: readonly { label: string; nilai: number; tampil: string; kelas: string }[]; total: number; adaLebih: boolean }) {
   const isi = bagian.filter((b) => b.nilai > 0);
   const celah = 0.8;
@@ -95,7 +99,7 @@ function Sebaran({ bagian, total, adaLebih }: { bagian: readonly { label: string
           {total}
           {adaLebih ? "+" : ""}
         </b>
-        <span>pekerjaan menunggu Anda</span>
+        <span>{bagian.length > 1 ? `pekerjaan menunggu di ${String(bagian.length)} antrean Anda` : "pekerjaan menunggu di antrean Anda"}</span>
       </p>
       <svg className="bo-sebaran__batang" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true" focusable="false">
         {isi.map((b) => {
@@ -274,7 +278,7 @@ function terlama(items: readonly { readonly waktu: string }[], kini: number, ter
 
 /**
  * Beranda staf (CR-055, opsi B KEPUTUSAN-1577/1584): kepala dengan salam, email, sub-peran, dan batang sebaran "N
- * pekerjaan menunggu Anda"; kartu per antrean yang berlaku untuk sub-peran (jumlah persis dan tertua menunggu dari
+ * pekerjaan menunggu di K antrean Anda"; kartu per antrean yang berlaku untuk sub-peran (jumlah persis dan tertua menunggu dari
  * `work-queue-summary`; "N+" hanya bila ringkasan gagal); kartu Keuangan, "Invoice lewat jatuh tempo", dan "Keputusan
  * Anda, 7 hari". Semua angka lewat kerangka (PenyediaAntrean); galat satu kartu tidak menjatuhkan Beranda.
  */
@@ -402,6 +406,12 @@ export function Beranda({ sekarang, aplikasi }: { sekarang?: () => number; aplik
               </>
             )}
             tab {data.pemulihanTab ?? ""}
+            {data.pemulihanDiambil === undefined || data.pemulihanDiambil === 0 ? null : (
+              <>
+                {" "}
+                · <b>{data.pemulihanDiambil}</b> lagi di tab Menunggu verifikasi
+              </>
+            )}
           </>
         }
         baris={items.slice(0, 3).map((i) => ({ kunci: i.request_id, nama: i.corporate_legal_name, nilai: formatLama(menitSejak(i.created_at, t)) }))}
@@ -511,9 +521,9 @@ export function Beranda({ sekarang, aplikasi }: { sekarang?: () => number; aplik
                 </span>
               </>
             )}
-            <DataDiperbarui jam={jamWib(new Date(data.dimuatPada))} />
+            <DataDiperbarui jam={jamWib(new Date(data.waktuData ?? data.dimuatPada))} />
             <span aria-hidden="true">·</span>
-            <span>{tanggalPanjangWib(new Date(data.dimuatPada))}</span>
+            <span>{tanggalPanjangWib(new Date(data.waktuData ?? data.dimuatPada))}</span>
           </>
         )
       }

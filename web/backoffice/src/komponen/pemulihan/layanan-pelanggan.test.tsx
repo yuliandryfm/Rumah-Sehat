@@ -3,6 +3,8 @@ import { RC } from "@rs/api-client";
 import { amplopGalat } from "@rs/api-client/testing";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import type { KlienPemulihan } from "../../lib/pemulihan/klien.ts";
+import { PenyediaAntrean, type KlienBeranda } from "../PenyediaAntrean.tsx";
 import { AntreanPemulihan } from "./AntreanPemulihan.tsx";
 import { ID, NOMOR_KANTOR, PEER_OK, PEER_TOLAK, SEKARANG, detail, gagal, isianTerlarang, klienUji, ok, pelanggaranA11y } from "./testing/data.ts";
 
@@ -62,6 +64,37 @@ describe("aksi Layanan Pelanggan (P8b)", () => {
     expect(detailFn).toHaveBeenCalledTimes(1);
     expect(antrean).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("region", { name: "Detail permintaan" })).toBeNull();
+  });
+
+  test("TD-596: aksi berhasil memuat ulang hitungan Beranda dan angka tab; negatif: aksi gagal tidak memuat ulang", async () => {
+    const ringkasanAntrean = vi.fn(() => Promise.resolve({ ok: true as const, data: { as_of: "2027-03-01T03:00:00Z", queues: [] } }));
+    const kosong = () => Promise.resolve({ ok: true as const, data: { items: [], hasMore: false } });
+    const beranda = { identitas: kosong, perusahaan: kosong, pemulihan: kosong, ringkasanAntrean } as unknown as KlienBeranda;
+    const tampilDengan = (ambil: KlienPemulihan["ambil"]) =>
+      render(
+        <PenyediaAntrean csrfToken="csrf" subPeran={LP} klien={beranda}>
+          <AntreanPemulihan csrfToken="csrf" subPeran={LP} klien={klienUji({ ambil, detail: () => ok(detail()) })} jam={() => SEKARANG} />
+        </PenyediaAntrean>,
+      );
+    tampilDengan(() => gagal(409, amplopGalat(RC.konflikStatus, undefined, "Status berubah")));
+    fireEvent.click(await screen.findByRole("button", { name: /Buka permintaan/ }));
+    let panel = await screen.findByRole("region", { name: "Detail permintaan" });
+    await waitFor(() => {
+      expect(ringkasanAntrean).toHaveBeenCalledTimes(1); // pemuatan awal kerangka
+    });
+    fireEvent.click(await within(panel).findByRole("button", { name: "Ambil" }));
+    expect(await within(panel).findByText("Tindakan gagal")).toBeTruthy();
+    expect(ringkasanAntrean).toHaveBeenCalledTimes(1);
+    cleanup();
+    ringkasanAntrean.mockClear();
+    tampilDengan(() => ok(null));
+    fireEvent.click(await screen.findByRole("button", { name: /Buka permintaan/ }));
+    panel = await screen.findByRole("region", { name: "Detail permintaan" });
+    fireEvent.click(await within(panel).findByRole("button", { name: "Ambil" }));
+    expect(await screen.findByText("Permintaan menunggu verifikasi.")).toBeTruthy();
+    await waitFor(() => {
+      expect(ringkasanAntrean).toHaveBeenCalledTimes(2);
+    });
   });
 
   test("Verifikator saja tidak ditawari Ambil atau Catat verifikasi", async () => {

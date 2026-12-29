@@ -12,6 +12,9 @@
 -- `actor_type` `payment_gateway`. Migrasi 20261225800000 (TD-1942): rujukan bukti transfer manual Keuangan di
 -- `refund_status_event.evidence_reference` dan penjaganya. Migrasi 20261227300000 (TD-131): UQ sasaran FK komposit
 -- rujukan jurnal dan perilaku FK `journal_entry` -> refund/tangkapan/kewajiban milik pesanan atau refund yang sama.
+-- Migrasi 20261228910000 (TD-2740, keputusan owner P1/P2 2026-12-28): pengajuan dan keputusan pembalikan kewajiban
+-- Selesai (empat mata, pengaju Keuangan, pemutus Super Admin), pembalik Selesai hanya dengan pengajuan disetujui, satu
+-- kewajiban pengganti per kewajiban yang dibalik, UQ parsial terbitan pertama.
 -- Migrasi 20261228410000 (TD-1800): alur koreksi kewajiban rekanan (pembalik hanya atas kewajiban Terbuka, tanpa
 -- riwayat status; tanpa penerbitan ulang sesudah dibalik).
 
@@ -56,14 +59,17 @@ SELECT pg_temp.uji_nol('A14 trigger persis per tabel (penolak T/R, penjaga refun
             ('refund_execution_attempt', 'tg_refund_execution_attempt_guard,tg_refund_execution_attempt_reject_truncate,tg_refund_execution_attempt_reject_ud'),
             ('partner_obligation', 'tg_partner_obligation_guard,tg_partner_obligation_reject_truncate,tg_partner_obligation_reject_ud'),
             ('partner_obligation_status_event', 'tg_partner_obligation_status_event_chain,tg_partner_obligation_status_event_reject_truncate,tg_partner_obligation_status_event_reject_ud'),
-            ('partner_obligation_state', 'tg_partner_obligation_state_forward_only')) v(t, harap)
+            ('partner_obligation_state', 'tg_partner_obligation_state_forward_only'),
+            ('partner_obligation_reversal_request', 'tg_po_rev_req_guard,tg_po_rev_req_reject_truncate,tg_po_rev_req_reject_ud'),
+            ('partner_obligation_reversal_decision', 'tg_po_rev_dec_guard,tg_po_rev_dec_reject_truncate,tg_po_rev_dec_reject_ud')) v(t, harap)
           LEFT JOIN LATERAL (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS k FROM pg_trigger
                               WHERE tgrelid = to_regclass('app.' || v.t) AND NOT tgisinternal) g ON true
          WHERE g.k IS DISTINCT FROM v.harap));
 SELECT pg_temp.uji_nol('A14 fungsi penjaga: plpgsql, SECURITY INVOKER, search_path tetap, milik rs_migration, EXECUTE hanya pemilik',
   ARRAY(SELECT f FROM unnest(ARRAY['app.fn_refund_guard()', 'app.fn_refund_status_chain()',
                                    'app.fn_refund_execution_attempt_guard()', 'app.fn_partner_obligation_guard()',
-                                   'app.fn_partner_obligation_status_chain()']) f
+                                   'app.fn_partner_obligation_status_chain()', 'app.fn_po_rev_req_guard()',
+                                   'app.fn_po_rev_dec_guard()']) f
          WHERE NOT EXISTS (
            SELECT 1 FROM pg_proc p
             WHERE p.oid = to_regprocedure(f)
@@ -81,6 +87,13 @@ SELECT pg_temp.uji_nol('A14 CHECK kunci (DD A14.1, A14.2, A14.4, A14.11, A14.12)
       ('app.refund_execution_attempt', 'ck_refund_execution_attempt_dispatch_blank', 'CHECK (((phase = ''result''::text) OR ((outcome = ''unknown''::text) AND (gateway_refund_ref IS NULL) AND (error_code IS NULL))))'),
       ('app.partner_obligation', 'ck_partner_obligation_amount_idr', 'CHECK (((amount_idr >= 1) AND (amount_idr <= ''999999999999''::bigint)))'),
       ('app.partner_obligation', 'ck_partner_obligation_not_self_reversal', 'CHECK ((reverses_partner_obligation_id IS DISTINCT FROM id))'),
+      ('app.partner_obligation', 'ck_partner_obligation_reversal_request_on_reversal', 'CHECK (((partner_obligation_reversal_request_id IS NULL) OR (reverses_partner_obligation_id IS NOT NULL)))'),
+      ('app.partner_obligation', 'ck_partner_obligation_reissue_not_reversal', 'CHECK (((reissues_partner_obligation_id IS NULL) OR (reverses_partner_obligation_id IS NULL)))'),
+      ('app.partner_obligation', 'ck_partner_obligation_not_self_reissue', 'CHECK ((reissues_partner_obligation_id IS DISTINCT FROM id))'),
+      ('app.partner_obligation_reversal_request', 'ck_po_rev_req_from_status', 'CHECK ((from_status = ''settled''::text))'),
+      ('app.partner_obligation_reversal_request', 'ck_po_rev_req_from_version', 'CHECK ((from_version >= 2))'),
+      ('app.partner_obligation_reversal_decision', 'ck_po_rev_dec_decision', 'CHECK ((decision = ANY (ARRAY[''approved''::text, ''rejected''::text])))'),
+      ('app.partner_obligation_reversal_decision', 'ck_po_rev_dec_four_eyes', 'CHECK ((decided_by <> requested_by))'),
       ('app.refund_execution_attempt', 'ck_refund_execution_attempt_round_version', 'CHECK ((round_version >= 1))'),
       ('app.refund_status_event', 'ck_refund_status_event_actor_type', 'CHECK ((actor_type = ANY (ARRAY[''patient''::text, ''rs_admin''::text, ''payment_gateway''::text, ''system''::text])))'),
       ('app.partner_obligation_status_event', 'ck_partner_obligation_status_event_evidence', 'CHECK (((to_status <> ''settled''::text) OR (evidence_reference IS NOT NULL)))'),
@@ -106,12 +119,15 @@ SELECT pg_temp.uji_nol('A14 index persis catatan eksekusi (TD-1610: satu dispatc
           'CREATE UNIQUE INDEX uq_refund_execution_attempt_refund_id_attempt_no ON app.refund_execution_attempt USING btree (refund_id, attempt_no)',
           'CREATE UNIQUE INDEX uqp_refund_execution_attempt_dispatch_round ON app.refund_execution_attempt USING btree (refund_id, round_version) WHERE (phase = ''dispatch''::text)',
           'CREATE UNIQUE INDEX uqp_refund_execution_attempt_result_round ON app.refund_execution_attempt USING btree (refund_id, round_version) WHERE (phase = ''result''::text)'])));
-SELECT pg_temp.uji_nol('A14 index persis kewajiban rekanan (TD-1612: UQ asal parsial, satu pembalik per kewajiban; TD-1611 tanpa jurnal)',
+SELECT pg_temp.uji_nol('A14 index persis kewajiban rekanan (TD-1612 satu pembalik per kewajiban; TD-2780 butir 2 UQ terbitan pertama, satu pengganti, satu pembalik per pengajuan; review DBA N1 ix refund dan rekanan; TD-1611 tanpa jurnal)',
   ARRAY(SELECT * FROM pg_temp.uji_indeks('app.partner_obligation'::regclass, ARRAY[
           'CREATE UNIQUE INDEX pk_partner_obligation ON app.partner_obligation USING btree (id)',
           'CREATE UNIQUE INDEX uq_partner_obligation_id_refund_id ON app.partner_obligation USING btree (id, refund_id)',
-          'CREATE UNIQUE INDEX uqp_partner_obligation_refund_id_partner_id ON app.partner_obligation USING btree (refund_id, partner_id) WHERE (reverses_partner_obligation_id IS NULL)',
+          'CREATE UNIQUE INDEX uqp_partner_obligation_refund_id_partner_id ON app.partner_obligation USING btree (refund_id, partner_id) WHERE ((reverses_partner_obligation_id IS NULL) AND (reissues_partner_obligation_id IS NULL))',
           'CREATE UNIQUE INDEX uqp_partner_obligation_reverses_partner_obligation_id ON app.partner_obligation USING btree (reverses_partner_obligation_id) WHERE (reverses_partner_obligation_id IS NOT NULL)',
+          'CREATE UNIQUE INDEX uqp_partner_obligation_reissues_partner_obligation_id ON app.partner_obligation USING btree (reissues_partner_obligation_id) WHERE (reissues_partner_obligation_id IS NOT NULL)',
+          'CREATE UNIQUE INDEX uqp_partner_obligation_reversal_request_id ON app.partner_obligation USING btree (partner_obligation_reversal_request_id) WHERE (partner_obligation_reversal_request_id IS NOT NULL)',
+          'CREATE INDEX ix_partner_obligation_refund_id_partner_id ON app.partner_obligation USING btree (refund_id, partner_id)',
           'CREATE INDEX ix_partner_obligation_partner_id_created_at ON app.partner_obligation USING btree (partner_id, created_at)',
           'CREATE INDEX ix_partner_obligation_created_by ON app.partner_obligation USING btree (created_by) WHERE (created_by IS NOT NULL)'])));
 SELECT pg_temp.uji_nol('A14 FK putaran dan pembalik ada; partner_obligation.journal_entry_id tidak ada (TD-1610, TD-1611, TD-1612)',
@@ -124,6 +140,32 @@ SELECT pg_temp.uji_nol('A14 FK putaran dan pembalik ada; partner_obligation.jour
        'journal_entry_id: tidak ada'),
       ('round_version NOT NULL: ' || coalesce((SELECT attnotnull::text FROM pg_attribute WHERE attrelid = 'app.refund_execution_attempt'::regclass AND attname = 'round_version' AND NOT attisdropped), '<tidak ada>'),
        'round_version NOT NULL: true')) v(x, harap)
+   WHERE x IS DISTINCT FROM harap));
+
+SELECT pg_temp.uji_nol('A14 pengajuan dan keputusan pembalikan (TD-2740): kelas T modul pembayaran, hak persis, FK empat mata dan riwayat',
+  ARRAY(SELECT x FROM (VALUES
+      (format('komentar pengajuan: %s', coalesce(obj_description('app.partner_obligation_reversal_request'::regclass, 'pg_class'), '<tidak ada>')),
+       'komentar pengajuan: class:T module:pembayaran alias:po_rev_req'),
+      (format('komentar keputusan: %s', coalesce(obj_description('app.partner_obligation_reversal_decision'::regclass, 'pg_class'), '<tidak ada>')),
+       'komentar keputusan: class:T module:pembayaran alias:po_rev_dec'),
+      (format('hak pengajuan: %s', (SELECT string_agg(pg_get_userbyid(x.grantee) || ':' || x.privilege_type, ',' ORDER BY x.privilege_type)
+                                FROM pg_class c, aclexplode(c.relacl) x
+                               WHERE c.oid = 'app.partner_obligation_reversal_request'::regclass AND x.grantee <> c.relowner)),
+       'hak pengajuan: rs_app:INSERT,rs_app:SELECT'),
+      (format('hak keputusan: %s', (SELECT string_agg(pg_get_userbyid(x.grantee) || ':' || x.privilege_type, ',' ORDER BY x.privilege_type)
+                                FROM pg_class c, aclexplode(c.relacl) x
+                               WHERE c.oid = 'app.partner_obligation_reversal_decision'::regclass AND x.grantee <> c.relowner)),
+       'hak keputusan: rs_app:INSERT,rs_app:SELECT'),
+      (format('hak kolom pengajuan: %s', (SELECT string_agg(a.attname || ':' || pg_get_userbyid(x.grantee) || ':' || x.privilege_type, ',' ORDER BY a.attnum)
+                                     FROM pg_attribute a, aclexplode(a.attacl) x
+                                    WHERE a.attrelid = 'app.partner_obligation_reversal_request'::regclass AND a.attnum > 0)),
+       'hak kolom pengajuan: id:rs_privacy_worker:SELECT,data_key_id:rs_privacy_worker:SELECT'),
+      (format('fk pembalik-pengajuan: %s', coalesce((SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'fk_partner_obligation_reversal_request' AND conrelid = 'app.partner_obligation'::regclass), '<tidak ada>')),
+       'fk pembalik-pengajuan: FOREIGN KEY (partner_obligation_reversal_request_id, reverses_partner_obligation_id) REFERENCES app.partner_obligation_reversal_request(id, partner_obligation_id)'),
+      (format('fk keputusan-pengaju: %s', coalesce((SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'fk_po_rev_dec_request_requested_by' AND conrelid = 'app.partner_obligation_reversal_decision'::regclass), '<tidak ada>')),
+       'fk keputusan-pengaju: FOREIGN KEY (partner_obligation_reversal_request_id, requested_by) REFERENCES app.partner_obligation_reversal_request(id, requested_by)'),
+      (format('fk pengajuan-riwayat: %s', coalesce((SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'fk_po_rev_req_obligation_version_status' AND conrelid = 'app.partner_obligation_reversal_request'::regclass), '<tidak ada>')),
+       'fk pengajuan-riwayat: FOREIGN KEY (partner_obligation_id, from_version, from_status) REFERENCES app.partner_obligation_status_event(partner_obligation_id, version, to_status)')) v(x, harap)
    WHERE x IS DISTINCT FROM harap));
 
 -- 2. Perilaku. Semua di-ROLLBACK.
@@ -411,10 +453,10 @@ SELECT pg_temp.uji_tolak('A14 NEG pembalik atas dirinya sendiri ditolak', 'rs_ap
   $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, reverses_partner_obligation_id)
        VALUES ('00000000-0000-7000-8000-0000000a1443', '00000000-0000-7000-8000-0000000a1431', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 100000, '00000000-0000-7000-8000-0000000a1443')$q$,
   '23514', 'ck_partner_obligation_(reversal_matches|not_self_reversal)');
-SELECT pg_temp.uji_tolak('A14 NEG pembalik atas kewajiban yang sudah Selesai ditolak (TD-1800)', 'rs_api',
+SELECT pg_temp.uji_tolak('A14 NEG pembalik atas kewajiban Selesai tanpa pengajuan disetujui ditolak (TD-2740)', 'rs_api',
   $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, reverses_partner_obligation_id)
        VALUES ('00000000-0000-7000-8000-0000000a1443', '00000000-0000-7000-8000-0000000a1431', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 100000, '00000000-0000-7000-8000-0000000a1441')$q$,
-  '23514', '^ck_partner_obligation_reversal_open:');
+  '23514', '^ck_partner_obligation_reversal_approved:');
 
 -- Kewajiban Terbuka kedua: pesanan B dibatalkan pasien, refund RF-01 dan kewajiban rekanan 100.000 Terbuka.
 SELECT pg_temp.uji_boleh('A14 pesanan B dibatalkan pasien dengan refund RF-01 dan kewajiban rekanan Terbuka', 'rs_api',
@@ -459,6 +501,193 @@ SELECT pg_temp.uji_tolak('A14 NEG kewajiban kedua atas refund yang belum dibalik
        VALUES ('00000000-0000-7000-8000-0000000a1446', '00000000-0000-7000-8000-0000000a1431', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 100000)$q$,
   '23505', 'uqp_partner_obligation_refund_id_partner_id');
 
+-- Pengajuan, keputusan, dan pembalik kewajiban Selesai (TD-2740, keputusan owner P1): kewajiban 1441 Selesai versi 2.
+-- Akun 1409 Keuangan sekaligus Super Admin, 15a1 Super Admin, 15a2 tanpa sub-peran.
+SELECT pg_temp.uji_boleh('A14 sub-peran admin dan kunci data pengajuan (pemilik skema)', 'rs_migration',
+  $q$INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name) VALUES
+       ('00000000-0000-7000-8000-0000000a15a1', 'rs_admin', 'admin', 'uji-a14-super', 'uji-a14-super@example.com', 'active', now(), 'Super Uji A14'),
+       ('00000000-0000-7000-8000-0000000a15a2', 'rs_admin', 'admin', 'uji-a14-lain', 'uji-a14-lain@example.com', 'active', now(), 'Lain Uji A14');
+     INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES
+       ('00000000-0000-7000-8000-0000000a15b1', '00000000-0000-7000-8000-0000000a1409', 'finance'),
+       ('00000000-0000-7000-8000-0000000a15b2', '00000000-0000-7000-8000-0000000a1409', 'super_admin'),
+       ('00000000-0000-7000-8000-0000000a15b3', '00000000-0000-7000-8000-0000000a15a1', 'super_admin');
+     INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref) VALUES
+       ('00000000-0000-7000-8000-0000000a15c1', 'status_note', '00000000-0000-7000-8000-0000000a15d1', '\x0102', 'uji-kek:v1'),
+       ('00000000-0000-7000-8000-0000000a15c2', 'status_note', '00000000-0000-7000-8000-0000000a15d2', '\x0102', 'uji-kek:v1')$q$);
+SELECT pg_temp.uji_tolak('A14 NEG pengajuan oleh akun tanpa sub-peran Keuangan ditolak', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_request (id, requested_by, partner_obligation_id, from_status, from_version, reason_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a15d1', '00000000-0000-7000-8000-0000000a15a1', '00000000-0000-7000-8000-0000000a1441', 'settled', 2, decode('01' || repeat('00', 28), 'hex'), '00000000-0000-7000-8000-0000000a15c1')$q$,
+  '23514', '^ck_po_rev_req_requester_finance:');
+SELECT pg_temp.uji_tolak('A14 NEG pengajuan atas kewajiban yang tidak Selesai (Terbuka lalu dibalik) ditolak', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_request (id, requested_by, partner_obligation_id, from_status, from_version, reason_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a15d1', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a1445', 'settled', 2, decode('01' || repeat('00', 28), 'hex'), '00000000-0000-7000-8000-0000000a15c1')$q$,
+  '23514', '^ck_po_rev_req_current_settled:');
+SELECT pg_temp.uji_tolak('A14 NEG pengajuan dengan versi bukan versi terkini ditolak', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_request (id, requested_by, partner_obligation_id, from_status, from_version, reason_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a15d1', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a1441', 'settled', 3, decode('01' || repeat('00', 28), 'hex'), '00000000-0000-7000-8000-0000000a15c1')$q$,
+  '23514', '^ck_po_rev_req_current_settled:');
+SELECT pg_temp.uji_boleh('A14 pengajuan pembalikan kewajiban Selesai oleh Keuangan diterima', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_request (id, requested_by, partner_obligation_id, from_status, from_version, reason_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a15d1', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a1441', 'settled', 2, decode('01' || repeat('00', 28), 'hex'), '00000000-0000-7000-8000-0000000a15c1')$q$, 1);
+SELECT pg_temp.uji_tolak('A14 NEG pengajuan kedua selagi yang pertama menunggu ditolak', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_request (id, requested_by, partner_obligation_id, from_status, from_version, reason_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a15d2', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a1441', 'settled', 2, decode('01' || repeat('00', 28), 'hex'), '00000000-0000-7000-8000-0000000a15c2')$q$,
+  '23514', '^ck_po_rev_req_one_pending:');
+SELECT pg_temp.uji_tolak('A14 NEG pembalik Selesai yang merujuk pengajuan belum diputuskan ditolak', 'rs_api',
+  $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, reverses_partner_obligation_id, partner_obligation_reversal_request_id)
+       VALUES ('00000000-0000-7000-8000-0000000a15e1', '00000000-0000-7000-8000-0000000a1431', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 100000, '00000000-0000-7000-8000-0000000a1441', '00000000-0000-7000-8000-0000000a15d1')$q$,
+  '23514', '^ck_partner_obligation_reversal_approved:');
+SELECT pg_temp.uji_tolak('A14 NEG pengganti atas kewajiban yang belum dibalik ditolak (owner P2)', 'rs_api',
+  $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, reissues_partner_obligation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a15e2', '00000000-0000-7000-8000-0000000a1431', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 90000, '00000000-0000-7000-8000-0000000a1441')$q$,
+  '23514', '^ck_partner_obligation_reissue_reversed:');
+SELECT pg_temp.uji_tolak('A14 NEG keputusan oleh akun tanpa sub-peran Super Admin ditolak', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_decision (id, partner_obligation_reversal_request_id, decision, requested_by, decided_by)
+       VALUES ('00000000-0000-7000-8000-0000000a15f1', '00000000-0000-7000-8000-0000000a15d1', 'approved', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a15a2')$q$,
+  '23514', '^ck_po_rev_dec_decider_super_admin:');
+SELECT pg_temp.uji_tolak('A14 NEG keputusan oleh pengaju (Keuangan sekaligus Super Admin) ditolak empat mata', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_decision (id, partner_obligation_reversal_request_id, decision, requested_by, decided_by)
+       VALUES ('00000000-0000-7000-8000-0000000a15f1', '00000000-0000-7000-8000-0000000a15d1', 'approved', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a1409')$q$,
+  '23514', 'ck_po_rev_dec_four_eyes');
+SELECT pg_temp.uji_tolak('A14 NEG keputusan dengan pengaju palsu ditolak FK komposit', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_decision (id, partner_obligation_reversal_request_id, decision, requested_by, decided_by)
+       VALUES ('00000000-0000-7000-8000-0000000a15f1', '00000000-0000-7000-8000-0000000a15d1', 'approved', '00000000-0000-7000-8000-0000000a15a2', '00000000-0000-7000-8000-0000000a15a1')$q$,
+  '23503', 'fk_po_rev_dec_request_requested_by');
+SELECT pg_temp.uji_boleh('A14 Super Admin lain menyetujui lalu pembalik yang merujuk pengajuan diterima', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_decision (id, partner_obligation_reversal_request_id, decision, requested_by, decided_by)
+       VALUES ('00000000-0000-7000-8000-0000000a15f1', '00000000-0000-7000-8000-0000000a15d1', 'approved', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a15a1');
+     INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, reverses_partner_obligation_id, partner_obligation_reversal_request_id)
+       VALUES ('00000000-0000-7000-8000-0000000a15e1', '00000000-0000-7000-8000-0000000a1431', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 100000, '00000000-0000-7000-8000-0000000a1441', '00000000-0000-7000-8000-0000000a15d1')$q$);
+SELECT pg_temp.uji_tolak('A14 NEG keputusan kedua atas pengajuan yang sama ditolak', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_decision (id, partner_obligation_reversal_request_id, decision, requested_by, decided_by)
+       VALUES ('00000000-0000-7000-8000-0000000a15f2', '00000000-0000-7000-8000-0000000a15d1', 'rejected', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a15a1')$q$,
+  '23505', 'uq_po_rev_dec_request_id');
+SELECT pg_temp.uji_tolak('A14 NEG pengajuan atas kewajiban yang sudah dibalik ditolak', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_request (id, requested_by, partner_obligation_id, from_status, from_version, reason_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a15d2', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a1441', 'settled', 2, decode('01' || repeat('00', 28), 'hex'), '00000000-0000-7000-8000-0000000a15c2')$q$,
+  '23514', '^ck_po_rev_req_current_settled:');
+SELECT pg_temp.uji_tolak('A14 NEG ubah keputusan oleh aplikasi tanpa hak UPDATE', 'rs_api',
+  $q$UPDATE app.partner_obligation_reversal_decision SET decision = 'rejected' WHERE id = '00000000-0000-7000-8000-0000000a15f1'$q$, '42501', 'permission denied');
+SELECT pg_temp.uji_tolak('A14 NEG hapus pengajuan ditolak trigger penolak (pemilik skema)', 'rs_migration',
+  $q$DELETE FROM app.partner_obligation_reversal_request WHERE id = '00000000-0000-7000-8000-0000000a15d1'$q$, '42501', '^immutable_violation:');
+
+-- Kewajiban pengganti (owner P2): kewajiban 1445 (Terbuka, sudah dibalik di atas) diganti satu kali.
+SELECT pg_temp.uji_tolak('A14 NEG pengganti yang sekaligus pembalik ditolak', 'rs_api',
+  $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, reverses_partner_obligation_id, reissues_partner_obligation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a15e3', '00000000-0000-7000-8000-0000000a1433', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 100000, '00000000-0000-7000-8000-0000000a1445', '00000000-0000-7000-8000-0000000a1445')$q$,
+  '23514', 'ck_partner_obligation_reissue_not_reversal');
+SELECT pg_temp.uji_tolak('A14 NEG pengganti untuk rekanan lain ditolak', 'rs_api',
+  $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, reissues_partner_obligation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a15e3', '00000000-0000-7000-8000-0000000a1433', '00000000-0000-7000-8000-0000000a140b', 'patient_cancellation', 90000, '00000000-0000-7000-8000-0000000a1445')$q$,
+  '23514', '^ck_partner_obligation_reissue_reversed:');
+SELECT pg_temp.uji_tolak('A14 NEG pengganti melebihi harga rekanan terkunci ditolak', 'rs_api',
+  $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, reissues_partner_obligation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a15e3', '00000000-0000-7000-8000-0000000a1433', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 100001, '00000000-0000-7000-8000-0000000a1445')$q$,
+  '23514', '^ck_partner_obligation_(partner_price|matches_refund):');
+SELECT pg_temp.uji_boleh('A14 pengganti 90.000 atas kewajiban yang dibalik diterima, lahir Terbuka', 'rs_api',
+  $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, reissues_partner_obligation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a15e3', '00000000-0000-7000-8000-0000000a1433', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 90000, '00000000-0000-7000-8000-0000000a1445');
+     INSERT INTO app.partner_obligation_status_event (id, partner_obligation_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a15e5', '00000000-0000-7000-8000-0000000a15e3', 1, NULL, 'open', 'rs_admin', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a15e6');
+     INSERT INTO app.partner_obligation_state (partner_obligation_id, status, version) VALUES ('00000000-0000-7000-8000-0000000a15e3', 'open', 1)$q$);
+SELECT pg_temp.uji_tolak('A14 NEG pengganti kedua atas kewajiban yang sama ditolak UQ parsial', 'rs_api',
+  $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, reissues_partner_obligation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a15e4', '00000000-0000-7000-8000-0000000a1433', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 80000, '00000000-0000-7000-8000-0000000a1445')$q$,
+  '23505', 'uqp_partner_obligation_reissues_partner_obligation_id');
+SELECT pg_temp.uji_tolak('A14 NEG pengganti atas pengganti yang belum dibalik ditolak', 'rs_api',
+  $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, reissues_partner_obligation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a15e4', '00000000-0000-7000-8000-0000000a1433', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 80000, '00000000-0000-7000-8000-0000000a15e3')$q$,
+  '23514', '^ck_partner_obligation_reissue_reversed:');
+SELECT pg_temp.uji_tolak('A14 NEG kewajiban tanpa rujukan pengganti sesudah ada pengganti tetap ditolak', 'rs_api',
+  $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr)
+       VALUES ('00000000-0000-7000-8000-0000000a15e4', '00000000-0000-7000-8000-0000000a1433', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 80000)$q$,
+  '23514', '^ck_partner_obligation_reissue_after_reversal:');
+
+-- Review DBA N3, N4, N6: penerbitan ulang tepat satu kali per refund dan rekanan (keputusan owner 2026-12-28), rujukan
+-- pengajuan hanya pada baris pembalik milik kewajiban yang sama, pengajuan/keputusan oleh sub-peran yang dihapus lunak,
+-- satu pengajuan disetujui per kewajiban, dan persetujuan hanya atas kewajiban Selesai yang belum dibalik.
+-- R2 (1701) = pengganti kewajiban Selesai 1441 yang sudah dibalik; akun 17a1 punya sub-peran Keuangan dan Super Admin
+-- yang sudah dihapus lunak.
+SELECT pg_temp.uji_tolak('A14 NEG rujukan pengajuan pada baris bukan pembalik (pengganti) ditolak (N6)', 'rs_api',
+  $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, reissues_partner_obligation_id, partner_obligation_reversal_request_id)
+       VALUES ('00000000-0000-7000-8000-0000000a1701', '00000000-0000-7000-8000-0000000a1431', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 90000, '00000000-0000-7000-8000-0000000a1441', '00000000-0000-7000-8000-0000000a15d1')$q$,
+  '23514', 'ck_partner_obligation_reversal_request_on_reversal');
+SELECT pg_temp.uji_boleh('A14 penerbitan ulang pertama atas kewajiban Selesai yang dibalik diterima lalu dilunasi (N4 positif)', 'rs_api',
+  $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, reissues_partner_obligation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a1701', '00000000-0000-7000-8000-0000000a1431', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 90000, '00000000-0000-7000-8000-0000000a1441');
+     INSERT INTO app.partner_obligation_status_event (id, partner_obligation_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a1711', '00000000-0000-7000-8000-0000000a1701', 1, NULL, 'open', 'rs_admin', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a1712');
+     INSERT INTO app.partner_obligation_state (partner_obligation_id, status, version) VALUES ('00000000-0000-7000-8000-0000000a1701', 'open', 1);
+     INSERT INTO app.partner_obligation_status_event (id, partner_obligation_id, version, from_status, to_status, evidence_reference, actor_type, actor_account_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a1713', '00000000-0000-7000-8000-0000000a1701', 2, 'open', 'settled', 'BUKTI-TRF-R2', 'rs_admin', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a1714');
+     UPDATE app.partner_obligation_state SET status = 'settled', version = 2, updated_at = now() WHERE partner_obligation_id = '00000000-0000-7000-8000-0000000a1701'$q$);
+SELECT pg_temp.uji_boleh('A14 akun dengan sub-peran Keuangan dan Super Admin terhapus lunak, kunci data pengajuan (pemilik skema)', 'rs_migration',
+  $q$INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name) VALUES
+       ('00000000-0000-7000-8000-0000000a17a1', 'rs_admin', 'admin', 'uji-a14-bekas', 'uji-a14-bekas@example.com', 'active', now(), 'Bekas Uji A14');
+     INSERT INTO app.rs_admin_role (id, account_id, sub_role, deleted_at, deleted_by, delete_reason) VALUES
+       ('00000000-0000-7000-8000-0000000a17b1', '00000000-0000-7000-8000-0000000a17a1', 'finance', now(), '00000000-0000-7000-8000-0000000a15a1', 'uji dicabut'),
+       ('00000000-0000-7000-8000-0000000a17b2', '00000000-0000-7000-8000-0000000a17a1', 'super_admin', now(), '00000000-0000-7000-8000-0000000a15a1', 'uji dicabut');
+     INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref) VALUES
+       ('00000000-0000-7000-8000-0000000a17c1', 'status_note', '00000000-0000-7000-8000-0000000a17d1', '\x0102', 'uji-kek:v1'),
+       ('00000000-0000-7000-8000-0000000a17c2', 'status_note', '00000000-0000-7000-8000-0000000a17d2', '\x0102', 'uji-kek:v1'),
+       ('00000000-0000-7000-8000-0000000a17c3', 'status_note', '00000000-0000-7000-8000-0000000a17d3', '\x0102', 'uji-kek:v1'),
+       ('00000000-0000-7000-8000-0000000a17c4', 'status_note', '00000000-0000-7000-8000-0000000a17d4', '\x0102', 'uji-kek:v1')$q$);
+SELECT pg_temp.uji_tolak('A14 NEG pengajuan oleh akun yang sub-peran Keuangannya dihapus lunak ditolak (N6)', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_request (id, requested_by, partner_obligation_id, from_status, from_version, reason_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a17d1', '00000000-0000-7000-8000-0000000a17a1', '00000000-0000-7000-8000-0000000a1701', 'settled', 2, decode('01' || repeat('00', 28), 'hex'), '00000000-0000-7000-8000-0000000a17c1')$q$,
+  '23514', '^ck_po_rev_req_requester_finance:');
+SELECT pg_temp.uji_boleh('A14 pengajuan pembalikan atas pengganti yang Selesai diterima (N6 positif)', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_request (id, requested_by, partner_obligation_id, from_status, from_version, reason_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a17d1', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a1701', 'settled', 2, decode('01' || repeat('00', 28), 'hex'), '00000000-0000-7000-8000-0000000a17c1')$q$, 1);
+SELECT pg_temp.uji_tolak('A14 NEG keputusan oleh akun yang sub-peran Super Admin-nya dihapus lunak ditolak (N6)', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_decision (id, partner_obligation_reversal_request_id, decision, requested_by, decided_by)
+       VALUES ('00000000-0000-7000-8000-0000000a17f1', '00000000-0000-7000-8000-0000000a17d1', 'approved', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a17a1')$q$,
+  '23514', '^ck_po_rev_dec_decider_super_admin:');
+SELECT pg_temp.uji_boleh('A14 Super Admin lain menolak pengajuan atas pengganti', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_decision (id, partner_obligation_reversal_request_id, decision, requested_by, decided_by)
+       VALUES ('00000000-0000-7000-8000-0000000a17f1', '00000000-0000-7000-8000-0000000a17d1', 'rejected', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a15a1')$q$, 1);
+SELECT pg_temp.uji_tolak('A14 NEG pembalik kewajiban Selesai yang merujuk pengajuan yang ditolak ditolak (N6)', 'rs_api',
+  $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, reverses_partner_obligation_id, partner_obligation_reversal_request_id)
+       VALUES ('00000000-0000-7000-8000-0000000a17e1', '00000000-0000-7000-8000-0000000a1431', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 90000, '00000000-0000-7000-8000-0000000a1701', '00000000-0000-7000-8000-0000000a17d1')$q$,
+  '23514', '^ck_partner_obligation_reversal_approved:');
+SELECT pg_temp.uji_boleh('A14 pengajuan kedua atas pengganti disetujui tanpa baris pembalik (keputusan saja)', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_request (id, requested_by, partner_obligation_id, from_status, from_version, reason_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a17d2', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a1701', 'settled', 2, decode('01' || repeat('00', 28), 'hex'), '00000000-0000-7000-8000-0000000a17c2');
+     INSERT INTO app.partner_obligation_reversal_decision (id, partner_obligation_reversal_request_id, decision, requested_by, decided_by)
+       VALUES ('00000000-0000-7000-8000-0000000a17f2', '00000000-0000-7000-8000-0000000a17d2', 'approved', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a15a1')$q$);
+SELECT pg_temp.uji_tolak('A14 NEG pengajuan baru selagi ada pengajuan disetujui ditolak (N3)', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_request (id, requested_by, partner_obligation_id, from_status, from_version, reason_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a17d3', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a1701', 'settled', 2, decode('01' || repeat('00', 28), 'hex'), '00000000-0000-7000-8000-0000000a17c3')$q$,
+  '23514', '^ck_po_rev_req_none_approved:');
+SELECT pg_temp.uji_tolak('A14 NEG pembalik yang merujuk pengajuan milik kewajiban lain ditolak FK komposit (N6)', 'rs_api',
+  $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, reverses_partner_obligation_id, partner_obligation_reversal_request_id)
+       VALUES ('00000000-0000-7000-8000-0000000a17e1', '00000000-0000-7000-8000-0000000a1433', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 90000, '00000000-0000-7000-8000-0000000a15e3', '00000000-0000-7000-8000-0000000a17d2')$q$,
+  '23503', 'fk_partner_obligation_reversal_request');
+SELECT pg_temp.uji_boleh('A14 pembalik pengganti Selesai yang merujuk pengajuan disetujui diterima', 'rs_api',
+  $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, reverses_partner_obligation_id, partner_obligation_reversal_request_id)
+       VALUES ('00000000-0000-7000-8000-0000000a17e1', '00000000-0000-7000-8000-0000000a1431', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 90000, '00000000-0000-7000-8000-0000000a1701', '00000000-0000-7000-8000-0000000a17d2')$q$, 1);
+SELECT pg_temp.uji_tolak('A14 NEG pengganti atas pengganti yang sudah dibalik ditolak: penerbitan ulang hanya sekali (N4)', 'rs_api',
+  $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, reissues_partner_obligation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a1702', '00000000-0000-7000-8000-0000000a1431', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 80000, '00000000-0000-7000-8000-0000000a1701')$q$,
+  '23514', '^ck_partner_obligation_reissue_once:');
+SELECT pg_temp.uji_tolak('A14 NEG kewajiban tanpa rujukan pengganti sesudah pengganti dibalik tetap ditolak', 'rs_api',
+  $q$INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr)
+       VALUES ('00000000-0000-7000-8000-0000000a1702', '00000000-0000-7000-8000-0000000a1431', '00000000-0000-7000-8000-0000000a1403', 'patient_cancellation', 80000)$q$,
+  '23514', '^ck_partner_obligation_reissue_after_reversal:');
+-- Persetujuan atas kewajiban yang sudah dibalik (N3): pengajuan basi dipasang melewati penjaganya (superuser,
+-- session_replication_role = replica), lalu keputusan "approved" wajib ditolak penjaga keputusan.
+SET LOCAL session_replication_role = replica;
+INSERT INTO app.partner_obligation_reversal_request (id, requested_by, partner_obligation_id, from_status, from_version, reason_enc, data_key_id)
+  VALUES ('00000000-0000-7000-8000-0000000a17d4', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a1701', 'settled', 2, decode('01' || repeat('00', 28), 'hex'), '00000000-0000-7000-8000-0000000a17c4');
+SET LOCAL session_replication_role = origin;
+SELECT pg_temp.uji_tolak('A14 NEG persetujuan pengajuan atas kewajiban yang sudah dibalik ditolak (N3)', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_decision (id, partner_obligation_reversal_request_id, decision, requested_by, decided_by)
+       VALUES ('00000000-0000-7000-8000-0000000a17f4', '00000000-0000-7000-8000-0000000a17d4', 'approved', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a15a1')$q$,
+  '23514', '^ck_po_rev_dec_obligation_settled:');
+SELECT pg_temp.uji_boleh('A14 penolakan pengajuan basi atas kewajiban yang sudah dibalik tetap diterima', 'rs_api',
+  $q$INSERT INTO app.partner_obligation_reversal_decision (id, partner_obligation_reversal_request_id, decision, requested_by, decided_by)
+       VALUES ('00000000-0000-7000-8000-0000000a17f4', '00000000-0000-7000-8000-0000000a17d4', 'rejected', '00000000-0000-7000-8000-0000000a1409', '00000000-0000-7000-8000-0000000a15a1')$q$, 1);
+
 -- Rujukan jurnal (TD-131, migrasi 20261227300000): jurnal hanya dapat merujuk refund, tangkapan, dan kewajiban milik
 -- pesanan/refund yang sama (FK komposit, USULAN review DBA). Hanya kepala jurnal; keseimbangan (constraint trigger yang
 -- ditunda) tidak diperiksa karena transaksi ini di-ROLLBACK, dan sudah diuji di tabel-app-a13.sql.
@@ -500,7 +729,9 @@ BEGIN
   IF EXISTS (SELECT 1 FROM app.refund) OR EXISTS (SELECT 1 FROM app.refund_status_event)
      OR EXISTS (SELECT 1 FROM app.refund_state) OR EXISTS (SELECT 1 FROM app.refund_execution_attempt)
      OR EXISTS (SELECT 1 FROM app.partner_obligation) OR EXISTS (SELECT 1 FROM app.partner_obligation_status_event)
-     OR EXISTS (SELECT 1 FROM app.partner_obligation_state) THEN
+     OR EXISTS (SELECT 1 FROM app.partner_obligation_state)
+     OR EXISTS (SELECT 1 FROM app.partner_obligation_reversal_request)
+     OR EXISTS (SELECT 1 FROM app.partner_obligation_reversal_decision) THEN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a14-refund: data uji tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a14-refund: tidak ada data uji tersisa (ROLLBACK)';

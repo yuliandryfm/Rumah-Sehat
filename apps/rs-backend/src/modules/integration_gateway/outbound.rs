@@ -709,6 +709,26 @@ pub(super) struct WebhookBody<'a> {
     pub(super) data: &'a Value,
 }
 
+/// Badan setiap webhook partner-v1 (bagian `webhooks` `openapi/partner-v1.json`, TD-1321). Hanya untuk dokumentasi
+/// skema: badan yang dikirim dibangun [`WebhookBody`]; test `webhook_envelope_schema_matches_the_sent_body` menjaga
+/// field keduanya sama.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PartnerWebhookEnvelope {
+    /// ID pesan (UUID). Sama di setiap percobaan ulang dan sama dengan header `idempotency-key`; penerima tidak
+    /// memproses ulang `event_id` yang sudah diterima.
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")]
+    pub event_id: String,
+    /// Jenis pesan: `order_paid`, `order_scheduled`, `order_rescheduled`, atau `order_cancelled`.
+    #[schema(example = "order_paid")]
+    pub message_type: String,
+    /// Waktu pesan dibuat di Ruang Sehat (RFC 3339); sama di setiap percobaan ulang.
+    #[schema(format = DateTime, example = "2027-02-27T03:00:00Z")]
+    pub occurred_at: String,
+    /// Isi per jenis pesan (lihat setiap webhook).
+    #[schema(value_type = Object)]
+    pub data: Value,
+}
+
 /// Bukti rekanan menerima webhook (2xx).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeliveryReceipt {
@@ -751,6 +771,27 @@ mod tests {
         let mut k = [0u8; 32];
         crypto::fill_random(&mut k).unwrap();
         HmacSha256Key::new(&k).unwrap()
+    }
+
+    // trace: TD-1321 (skema badan webhook di partner-v1 = badan yang dikirim)
+    #[test]
+    fn webhook_envelope_schema_matches_the_sent_body() {
+        let data = serde_json::json!({});
+        let sent = serde_json::to_value(WebhookBody {
+            event_id: "e".into(),
+            message_type: OutboundMessageType::OrderPaid.as_str(),
+            occurred_at: "t".into(),
+            data: &data,
+        })
+        .unwrap();
+        let documented = serde_json::to_value(PartnerWebhookEnvelope {
+            event_id: "e".into(),
+            message_type: OutboundMessageType::OrderPaid.as_str().into(),
+            occurred_at: "t".into(),
+            data: data.clone(),
+        })
+        .unwrap();
+        assert_eq!(sent, documented);
     }
 
     #[test]

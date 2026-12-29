@@ -65,7 +65,12 @@ pub use super::order::participant_result::{
     ReleasedParticipant, lock_partner_result_target, participant_result_access,
     participant_result_access_in_tx, partner_result_target, released_participants_of_account,
 };
-pub use super::order::partner_message::{CORPORATE_ORDER_ENTITY, CorporateOrderComposer};
+/// Penyusun pesan keluar pesanan korporat dan skema isi `data`-nya (kontrak webhook partner-v1, TD-1321).
+pub use super::order::partner_message::{
+    CORPORATE_ORDER_ENTITY, CorporateOrderCancelledData, CorporateOrderComposer,
+    CorporateOrderLocation, CorporateOrderPaidData, CorporateOrderParticipant,
+    CorporateOrderSchedule, CorporateOrderScheduledData,
+};
 pub use super::order::repo::OrderActor;
 /// Isi email penetapan jadwal pertama pesanan korporat, dibaca pekerja email saat kirim (US-1911 AC1, KEPUTUSAN-1809).
 pub use super::order::schedule_notice::{

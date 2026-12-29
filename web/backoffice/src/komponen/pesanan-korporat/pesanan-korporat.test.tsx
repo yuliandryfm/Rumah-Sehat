@@ -670,8 +670,8 @@ describe("kehadiran peserta (US-1912, KEPUTUSAN-1788)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Simpan kehadiran (2)" }));
     await waitFor(() => {
       expect(catatKehadiran).toHaveBeenCalledWith(ID, [
-        { participant_ref: REF_A, status: "absent" },
-        { participant_ref: REF_B, status: "attended" },
+        { participant_ref: REF_A, status: "absent", identity_confirmed: false },
+        { participant_ref: REF_B, status: "attended", identity_confirmed: false },
       ]);
     });
     expect(await screen.findByText(/Kehadiran 2 peserta tersimpan/)).toBeTruthy();
@@ -736,12 +736,12 @@ describe("kehadiran peserta (US-1912, KEPUTUSAN-1788)", () => {
   test("klien memanggil rute kehadiran backoffice dengan badan records", async () => {
     const f = vi.fn<(r: Request) => Promise<Response>>(() => json(200, amplop({ recorded_count: 1, unchanged_count: 0 })));
     const api = buatKlienPesananKorporat("csrf", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
-    const h = await api.catatKehadiran(ID, [{ participant_ref: REF_A, status: "attended" }]);
+    const h = await api.catatKehadiran(ID, [{ participant_ref: REF_A, status: "attended", identity_confirmed: true }]);
     expect(h.ok).toBe(true);
     const req = f.mock.calls[0]?.[0];
     expect(req?.method).toBe("POST");
     expect(new URL(req?.url ?? "").pathname).toBe(`/bff/backoffice/v1/corporate-orders/${ID}/attendance`);
-    expect(await req?.json()).toEqual({ records: [{ participant_ref: REF_A, status: "attended" }] });
+    expect(await req?.json()).toEqual({ records: [{ participant_ref: REF_A, status: "attended", identity_confirmed: true }] });
   });
 });
 

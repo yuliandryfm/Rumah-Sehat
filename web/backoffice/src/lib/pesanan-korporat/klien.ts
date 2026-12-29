@@ -17,6 +17,15 @@ export type HasilCatatRingkasan = S["ResultSummaryRecordedDto"];
 export type KesimpulanHasil = "fit" | "fit_with_notes" | "temporarily_unfit";
 /** Kode galat per catatan ringkasan untuk peserta yang tidak tercatat Hadir (KEPUTUSAN-2813). */
 export const KODE_ISIAN_TIDAK_HADIR = "not_attended";
+/** Kode galat `records[i].identity_confirmed` untuk konfirmasi identitas peserta yang tidak Hadir (US-1915 AC4). */
+export const KODE_ISIAN_IDENTITAS_TANPA_HADIR = "requires_attended";
+/** Satu catatan kehadiran yang dikirim; `identity_confirmed` selalu eksplisit (bawaan tidak dicentang, PT-66). */
+export interface CatatanKehadiran {
+  readonly participant_ref: string;
+  readonly status: StatusCatatKehadiran;
+  /** Laporan klinik menyatakan identitas peserta sudah dicocokkan di lokasi; hanya `true` untuk Hadir. */
+  readonly identity_confirmed: boolean;
+}
 
 export interface Gagal {
   readonly ok: false;
@@ -90,10 +99,7 @@ export interface KlienPesananKorporat {
   /** Peserta pesanan dengan kehadiran berlaku (US-1912, KEPUTUSAN-1788); server mencatat pembukaan (E-05). */
   kehadiran(id: string, cursor?: string): Promise<Hasil<DaftarKehadiran>>;
   /** Mencatat kehadiran dari laporan klinik tanpa integrasi; satu catatan salah menolak semuanya. */
-  catatKehadiran(
-    id: string,
-    catatan: readonly { readonly participant_ref: string; readonly status: StatusCatatKehadiran }[],
-  ): Promise<Hasil<HasilCatatKehadiran>>;
+  catatKehadiran(id: string, catatan: readonly CatatanKehadiran[]): Promise<Hasil<HasilCatatKehadiran>>;
   /**
    * Mencatat ringkasan hasil (kesimpulan kelaikan) dari laporan klinik tanpa integrasi (US-1914, KEPUTUSAN-2600). Hanya
    * menulis: respons tanpa kesimpulan (AC4). Satu catatan salah menolak seluruh permintaan.
@@ -164,7 +170,9 @@ export function buatKlienPesananKorporat(csrfToken: string, opsi: OpsiKlien = {}
       kerjakan(
         c.POST("/backoffice/v1/corporate-orders/{corporate_order_id}/attendance", {
           params: { path: { corporate_order_id: id } },
-          body: { records: catatan.map((x) => ({ participant_ref: x.participant_ref, status: x.status })) },
+          body: {
+            records: catatan.map((x) => ({ participant_ref: x.participant_ref, status: x.status, identity_confirmed: x.identity_confirmed })),
+          },
         }),
         (r) => bacaData(r.data) as HasilCatatKehadiran,
       ),

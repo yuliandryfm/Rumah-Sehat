@@ -438,16 +438,29 @@ async fn insert_row(
     .execute(conn)
     .await
     .map(|_| ())
-    .map_err(|e| {
-        // Rantai bercabang (pencatat lain menang lebih dulu) atau penjaga database: transaksi batal, coba lagi.
-        if e.as_database_error()
-            .is_some_and(|d| d.is_unique_violation() || d.is_check_violation())
-        {
-            CorporateError::StatusConflict
-        } else {
-            CorporateError::Database
+    .map_err(|e| insert_error(e.as_database_error().map(|d| (d.kind(), d.constraint()))))
+}
+
+/// Galat sisipan kehadiran. Penjaga database `tg_co_attendance_guard` membaca status dan jadwal berlaku dengan snapshot
+/// pernyataan INSERT, jadi ia dapat menolak walau gerbang aplikasi lolos: perubahan status atau jadwal yang di-commit
+/// selama pencatat menunggu kunci proyeksi pesanan tidak terlihat oleh snapshot gerbang (TD-2781). Penolakan itu
+/// dijawab dengan kode yang sama dengan gerbang aplikasi (`409` `3290`/`3291`), bukan "coba lagi": mengulang permintaan
+/// akan ditolak gerbang dengan sebab yang sama. Rantai bercabang (UQ, pencatat lain menang lebih dulu) dan CHECK lain
+/// tetap `409` `3005` (transaksi batal, coba lagi).
+fn insert_error(db: Option<(sqlx::error::ErrorKind, Option<&str>)>) -> CorporateError {
+    use sqlx::error::ErrorKind;
+    match db {
+        Some((ErrorKind::CheckViolation, Some("ck_co_attendance_service_day"))) => {
+            CorporateError::AttendanceBeforeServiceDay
         }
-    })
+        Some((ErrorKind::CheckViolation, Some("ck_co_attendance_order_status"))) => {
+            CorporateError::AttendanceUnavailable
+        }
+        Some((ErrorKind::UniqueViolation | ErrorKind::CheckViolation, _)) => {
+            CorporateError::StatusConflict
+        }
+        _ => CorporateError::Database,
+    }
 }
 
 /// Hasil pencatatan satu permintaan.
@@ -1436,6 +1449,50 @@ mod tests {
             check_recordable(&gate("scheduled", None)).unwrap_err(),
             CorporateError::AttendanceBeforeServiceDay
         ));
+    }
+
+    // trace: TD-2781 (penjaga database menolak sesudah gerbang aplikasi basi = kode gerbang yang sama, bukan 3005)
+    #[test]
+    fn guard_rejections_keep_the_gate_codes_and_other_conflicts_stay_retryable() {
+        use sqlx::error::ErrorKind;
+        let cases = [
+            (
+                Some((
+                    ErrorKind::CheckViolation,
+                    Some("ck_co_attendance_service_day"),
+                )),
+                "3291",
+            ),
+            (
+                Some((
+                    ErrorKind::CheckViolation,
+                    Some("ck_co_attendance_order_status"),
+                )),
+                "3290",
+            ),
+            (
+                Some((
+                    ErrorKind::CheckViolation,
+                    Some("ck_co_attendance_executing_partner"),
+                )),
+                "3005",
+            ),
+            (
+                Some((
+                    ErrorKind::UniqueViolation,
+                    Some("ck_co_attendance_service_day"),
+                )),
+                "3005",
+            ),
+            (Some((ErrorKind::UniqueViolation, None)), "3005"),
+            (Some((ErrorKind::ForeignKeyViolation, None)), "9003"),
+            (None, "9003"),
+        ];
+        for (db, want) in cases {
+            let label = format!("{db:?}");
+            let got = envelope::ApiError::response_code(&insert_error(db)).as_str();
+            assert_eq!(got, want, "{label}");
+        }
     }
 
     // trace: US-1912 AC1 (hadir, tidak hadir, belum dicatat)

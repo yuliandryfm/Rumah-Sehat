@@ -613,12 +613,13 @@ async fn lab_result(
 }
 
 /// Hasil lab berupa PDF dan/atau nilai per pemeriksaan untuk satu peserta pesanan korporat yang dilaksanakan rekanan
-/// pemanggil (US-1915 AC1; alur US-901). Peserta dirujuk dengan `participant_ref` dari pesan `order_scheduled`; rujukan
-/// yang tidak dikenal, peserta pesanan rekanan lain, atau peserta yang sudah dihapus dijawab sama (ADR-014 butir 3).
-/// Hasil hanya diterima bila pesanan Terjadwal atau Selesai DAN peserta sudah menautkan undangannya ke akun pasien Ruang
-/// Sehat; selain itu `409` `3225` tanpa efek (hasil tetap di sistem klinik). Hasil tampil di akun peserta setelah
-/// kehadiran peserta tercatat Hadir dengan identitas dicocokkan di lokasi (`identity_confirmed` di
-/// `POST /partner/v1/corporate-attendance`). HR perusahaan tidak pernah menerima hasil lengkap. `external_result_id` yang
+/// pemanggil (US-1915 AC1; alur US-901). Peserta dirujuk dengan `participant_ref` dari webhook
+/// `order_scheduled`/`order_rescheduled`; rujukan yang tidak dikenal, peserta pesanan rekanan lain, atau peserta yang
+/// sudah dihapus dijawab sama (ADR-014 butir 3). Hasil hanya diterima bila pesanan Terjadwal atau Selesai DAN peserta
+/// sudah menautkan undangannya ke akun pasien Ruang Sehat; peserta yang belum tertaut ditolak `409` `3225` tanpa efek
+/// (hasil tetap di sistem klinik). Hasil yang diterima disimpan, tetapi
+/// tampil di akun peserta hanya selama kehadirannya tercatat `attended` dengan `identity_confirmed: true` di
+/// `POST /partner/v1/corporate-attendance`. HR perusahaan tidak pernah menerima hasil lengkap. `external_result_id` yang
 /// sudah pernah dikirim untuk peserta ini = koreksi (versi baru, alasan wajib). Wajib `Idempotency-Key`.
 #[utoipa::path(
     post,

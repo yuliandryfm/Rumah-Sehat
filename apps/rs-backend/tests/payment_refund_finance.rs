@@ -15,9 +15,13 @@
 //! ke payment gateway `3232` (juga ditolak penjaga DB), nominal berbeda, rujukan kosong/berspasi/menyerupai nomor
 //! rekening `422`, rujukan lain sesudah dicatat `3005`; kewajiban tanpa rujukan `422`, rujukan lain sesudah Selesai
 //! `3005`; ID tidak ada atau bukan UUID `404`; parameter tidak dikenal `422`.
-//! TD-1800: pembalik hanya atas kewajiban Terbuka, tanpa riwayat status; kewajiban yang sudah dibalik tidak dapat
-//! ditandai Selesai (`3005` dan penjaga DB); penerbitan ulang sesudah dibalik ditolak; kedua arah berurutan di bawah
-//! kunci proyeksi.
+//! TD-1800: pembalik tanpa riwayat status; kewajiban yang sudah dibalik tidak dapat ditandai Selesai (`3005` dan
+//! penjaga DB); penerbitan tanpa rujukan pengganti sesudah dibalik ditolak; kedua arah berurutan di bawah kunci proyeksi.
+//! TD-2740 (keputusan owner P1/P2 2026-12-28): Keuangan membalik langsung kewajiban Terbuka; kewajiban Selesai hanya
+//! lewat pengajuan Keuangan beralasan (terenkripsi, tanpa isi di audit) yang disetujui Super Admin lain (pemisahan tugas
+//! di aplikasi `3235` dan DB); satu kewajiban pengganti per kewajiban yang dibalik (`3236` dan UQ parsial) dan penerbitan
+//! ulang hanya sekali per refund dan rekanan: pengganti yang dibalik (Terbuka langsung, Selesai lewat persetujuan) tidak
+//! dapat diganti lagi (`3236` dan `ck_partner_obligation_reissue_once`); semua langkah E-08; pelunasan dan pembalikan lewat API berurutan di kunci proyeksi (TD-2780 butir 1 dan 3).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -31,7 +35,11 @@ mod common;
 use common::{
     ADMIN_AUD, ADMIN_ISS, KORPORAT_AUD, KORPORAT_ISS, PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token,
 };
-use foundation::{Clock, FixedClock, SystemClock, Uuid, new_id};
+use crypto::{
+    CryptoError, GeneratedDek, KeyEncryptionKey, Keyring, KeyringConfig, SecretBytes, System,
+    secret_bytes,
+};
+use foundation::{Clock, FixedClock, Sensitive, SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::payment::api::{
@@ -118,6 +126,37 @@ struct World {
     relay: PgPool,
 }
 
+/// KEK uji (bentuk produksi = OpenBao Transit, diuji di `crates/crypto/tests`).
+struct TestKek;
+
+impl KeyEncryptionKey for TestKek {
+    async fn generate_dek(&self) -> Result<GeneratedDek, CryptoError> {
+        let mut dek = vec![0u8; crypto::DEK_LEN];
+        crypto::fill_random(&mut dek)?;
+        let hex: String = dek.iter().map(|b| format!("{b:02x}")).collect();
+        Ok(GeneratedDek {
+            plaintext: secret_bytes(dek),
+            wrapped: Sensitive::new(format!("uji:{hex}")),
+            kek_ref: "uji-kek:v1".to_string(),
+        })
+    }
+
+    async fn unwrap_dek(&self, wrapped: &str, kek_ref: &str) -> Result<SecretBytes, CryptoError> {
+        if kek_ref != "uji-kek:v1" {
+            return Err(CryptoError::KekMismatch);
+        }
+        let hex = wrapped
+            .strip_prefix("uji:")
+            .ok_or(CryptoError::MalformedWrappedKey)?;
+        let bytes = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| CryptoError::MalformedWrappedKey)?;
+        Ok(secret_bytes(bytes))
+    }
+}
+
 async fn world() -> World {
     let app = pool("RS_TEST_DB_APP_URL").await;
     let owner = pool("RS_TEST_DB_OWNER_URL").await;
@@ -137,7 +176,19 @@ async fn world() -> World {
             consent_text_limit: common::roomy_limiter(),
             corporate_hr: common::corporate_hr(app.clone()),
         },
-    );
+    )
+    .with_obligation_correction(Arc::new(
+        Keyring::new(
+            TestKek,
+            KeyringConfig {
+                system: System::RuangSehat,
+                cache_ttl: time::Duration::minutes(5),
+                cache_capacity: 64,
+            },
+            Arc::new(SystemClock) as Arc<dyn Clock>,
+        )
+        .unwrap(),
+    ));
     let auth = common::auth_state(&keys, Arc::new(SystemClock));
     let directory = common::account_directory(app.clone());
     let addr = common::spawn_app(state, auth, directory.clone(), directory).await;
@@ -588,6 +639,11 @@ impl World {
 
     /// Admin Ruang Sehat aktif dengan sub-peran `roles` dan akses semua aplikasi; mengembalikan header otorisasi.
     async fn admin(&self, roles: &[&str]) -> String {
+        self.admin_with_id(roles).await.0
+    }
+
+    /// Seperti [`World::admin`], beserta ID akunnya.
+    async fn admin_with_id(&self, roles: &[&str]) -> (String, Uuid) {
         let id = new_id();
         let sub = format!("uji-refund-keuangan-{}", id.simple());
         sqlx::query(
@@ -618,9 +674,12 @@ impl World {
             .await
             .unwrap();
         }
-        format!(
-            "Authorization: Bearer {}",
-            token(&self.keys.admin, ADMIN_ISS, ADMIN_AUD, &sub)
+        (
+            format!(
+                "Authorization: Bearer {}",
+                token(&self.keys.admin, ADMIN_ISS, ADMIN_AUD, &sub)
+            ),
+            id,
         )
     }
 
@@ -1278,9 +1337,9 @@ async fn settle_row(
     .await
 }
 
-// trace: TD-1800 (alur koreksi kewajiban rekanan: pembalik hanya atas kewajiban Terbuka, pembalik tanpa riwayat
-// status, kewajiban yang sudah dibalik tidak dapat ditandai Selesai, penerbitan ulang sesudah dibalik ditolak; kedua
-// arah berurutan di bawah kunci proyeksi), ADR-004, ADR-015 butir 6, DD A14.11-A14.13
+// trace: TD-1800 (alur koreksi kewajiban rekanan: pembalik langsung hanya atas kewajiban Terbuka, pembalik tanpa
+// riwayat status, kewajiban yang sudah dibalik tidak dapat ditandai Selesai, penerbitan tanpa rujukan pengganti sesudah
+// dibalik ditolak; kedua arah berurutan di bawah kunci proyeksi), ADR-004, ADR-015 butir 6, DD A14.11-A14.13
 #[tokio::test]
 async fn reversed_obligations_stay_closed_and_settled_obligations_cannot_be_reversed() {
     let _serial = SERIAL.lock().await;
@@ -1385,10 +1444,10 @@ async fn reversed_obligations_stay_closed_and_settled_obligations_cannot_be_reve
     assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
     assert_eq!(
         refused_by(
-            "pembalik atas kewajiban Selesai",
+            "pembalik atas kewajiban Selesai tanpa pengajuan disetujui",
             reverse_obligation(&mut conn, settled).await
         ),
-        "ck_partner_obligation_reversal_open"
+        "ck_partner_obligation_reversal_approved"
     );
     drop(conn);
 
@@ -1431,7 +1490,7 @@ async fn reversed_obligations_stay_closed_and_settled_obligations_cannot_be_reve
             "pembalik sesudah pelunasan di-commit",
             waiting.await.unwrap()
         ),
-        "ck_partner_obligation_reversal_open"
+        "ck_partner_obligation_reversal_approved"
     );
 }
 
@@ -1537,4 +1596,858 @@ async fn only_finance_may_use_refund_follow_up_and_patients_cannot_call_it() {
         .post(Some(&finance), &format!("{REFUNDS}/{refund}/requeue"), None)
         .await;
     assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+}
+
+// ------------------------------------------------------------------------------------------------ TD-2740
+
+const REVERSAL_REQUESTS: &str = "/backoffice/v1/partner-obligation-reversal-requests";
+const REASON: &str = "Rekanan mentransfer ke rekening yang salah, menurut Ibu Sintetis";
+
+impl World {
+    /// Kewajiban rekanan refund baru yang ditandai Selesai oleh Keuangan `finance`.
+    async fn settled_obligation(&self, finance: &str) -> (Order, Uuid, Uuid) {
+        let (o, refund) = self.cancelled_with_refund().await;
+        let (obligation, _) = self.obligation(refund).await;
+        let r = self
+            .post(
+                Some(finance),
+                &format!("{OBLIGATIONS}/{obligation}/settlement"),
+                Some(&json!({ "evidence_reference": format!("PLN-{}", random_code(6)) })),
+            )
+            .await;
+        assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+        (o, refund, obligation)
+    }
+
+    /// Mengajukan pembalikan kewajiban `obligation` dengan alasan [`REASON`]; mengembalikan ID pengajuan.
+    async fn request_reversal(&self, finance: &str, obligation: Uuid) -> Uuid {
+        let r = self
+            .post(
+                Some(finance),
+                &format!("{OBLIGATIONS}/{obligation}/reversal-requests"),
+                Some(&json!({ "reason": REASON })),
+            )
+            .await;
+        assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+        Uuid::parse_str(r.json()["data"]["reversal_request_id"].as_str().unwrap()).unwrap()
+    }
+
+    async fn reversal_of(&self, obligation: Uuid) -> Option<(Uuid, Option<Uuid>, Option<Uuid>)> {
+        sqlx::query_as(
+            "SELECT id, partner_obligation_reversal_request_id, created_by FROM app.partner_obligation \
+              WHERE reverses_partner_obligation_id = $1",
+        )
+        .bind(obligation)
+        .fetch_optional(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn find_request(&self, auth: &str, query: &str, id: Uuid) -> Option<Value> {
+        self.find_in(auth, REVERSAL_REQUESTS, query, "reversal_request_id", id)
+            .await
+    }
+}
+
+/// Keputusan langsung ke tabel (melewati aplikasi) untuk menguji penjaga DB.
+async fn decision_row(
+    conn: &mut sqlx::PgConnection,
+    request: Uuid,
+    requested_by: Uuid,
+    decided_by: Uuid,
+) -> Result<sqlx::postgres::PgQueryResult, sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO app.partner_obligation_reversal_decision \
+             (id, partner_obligation_reversal_request_id, decision, requested_by, decided_by) \
+         VALUES ($1, $2, 'approved', $3, $4)",
+    )
+    .bind(new_id())
+    .bind(request)
+    .bind(requested_by)
+    .bind(decided_by)
+    .execute(conn)
+    .await
+}
+
+/// Kewajiban pengganti langsung ke tabel (melewati aplikasi) untuk menguji penjaga DB.
+async fn replacement_row(
+    conn: &mut sqlx::PgConnection,
+    obligation: Uuid,
+    amount: i64,
+) -> Result<sqlx::postgres::PgQueryResult, sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, \
+                                             reissues_partner_obligation_id) \
+         SELECT $1, o.refund_id, o.partner_id, o.liability_group, $3, o.id \
+           FROM app.partner_obligation o WHERE o.id = $2",
+    )
+    .bind(new_id())
+    .bind(obligation)
+    .bind(amount)
+    .execute(conn)
+    .await
+}
+
+// trace: TD-2740 (pembalikan langsung kewajiban Terbuka oleh Keuangan, E-08, kiriman ulang tanpa efek), keputusan owner
+// P2 2026-12-28 (pengganti satu kali, merujuk kewajiban lama; kedua kalinya ditolak 3236 dan UQ parsial; pengganti atas
+// kewajiban yang belum dibalik ditolak 3236 dan penjaga DB), TD-2780 butir 2 (UQ parsial terbitan pertama), ADR-004
+#[tokio::test]
+async fn finance_reverses_an_open_obligation_and_reissues_one_replacement() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let (finance, finance_id) = w.admin_with_id(&["finance"]).await;
+    let (o, refund) = w.cancelled_with_refund().await;
+    let (obligation, _) = w.obligation(refund).await;
+    let (_, other_refund) = w.cancelled_with_refund().await;
+    let (still_open, _) = w.obligation(other_refund).await;
+    let mut conn = w.app.acquire().await.unwrap();
+
+    // NEG: pengganti atas kewajiban yang belum dibalik = 3236 (aplikasi) dan penjaga DB.
+    let r = w
+        .post(
+            Some(&finance),
+            &format!("{OBLIGATIONS}/{still_open}/reissue"),
+            Some(&json!({ "amount_idr": 90_000 })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3236"), "{}", r.body);
+    assert_eq!(
+        refused_by(
+            "pengganti atas kewajiban yang belum dibalik",
+            replacement_row(&mut conn, still_open, 90_000).await
+        ),
+        "ck_partner_obligation_reissue_reversed"
+    );
+
+    // Pembalikan langsung kewajiban Terbuka.
+    let path = format!("{OBLIGATIONS}/{obligation}/reversal");
+    let r = w.post(Some(&finance), &path, None).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/partner-obligations/{partner_obligation_id}/reversal",
+    );
+    let d = r.json()["data"].clone();
+    assert_eq!(d["replayed"], false, "{d}");
+    let (reversal, request, created_by) = w.reversal_of(obligation).await.expect("baris pembalik");
+    assert_eq!(
+        d["reversal_partner_obligation_id"],
+        reversal.hyphenated().to_string()
+    );
+    assert_eq!((request, created_by), (None, Some(finance_id)));
+    let events = w.events_of(obligation).await;
+    let e = action_of(&events, "partner_obligation_reversed");
+    audit_support::assert_event_complete(e, "e_08");
+    assert_eq!(e["tenant_id"], o.partner.hyphenated().to_string());
+    // Kiriman ulang: tanpa efek, pembalik sama, tanpa event baru.
+    let again = w.post(Some(&finance), &path, None).await;
+    assert_eq!((again.status, rc(&again).as_str()), (200, "0000"));
+    assert_eq!(again.json()["data"]["replayed"], true);
+    assert_eq!(
+        again.json()["data"]["reversal_partner_obligation_id"],
+        reversal.hyphenated().to_string()
+    );
+    assert_eq!(
+        action_count(
+            &w.events_of(obligation).await,
+            "partner_obligation_reversed"
+        ),
+        1
+    );
+    // Daftar: hilang dari Terbuka, tampil di Dibalik tanpa pengganti.
+    assert!(w.find_obligation(&finance, "", obligation).await.is_none());
+    let item = w
+        .find_obligation(&finance, "&status=reversed", obligation)
+        .await
+        .expect("kewajiban Dibalik");
+    assert_eq!(
+        (
+            &item["reversed"],
+            &item["replacement_partner_obligation_id"]
+        ),
+        (&json!(true), &Value::Null)
+    );
+
+    // NEG: nominal di luar batas atau melebihi harga rekanan terkunci = 422 tanpa efek.
+    let reissue = format!("{OBLIGATIONS}/{obligation}/reissue");
+    for (amount, code) in [(0, "out_of_range"), (PARTNER_IDR + 1, "exceeds_limit")] {
+        let r = w
+            .post(
+                Some(&finance),
+                &reissue,
+                Some(&json!({ "amount_idr": amount })),
+            )
+            .await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (422, "1001"),
+            "{amount}: {}",
+            r.body
+        );
+        assert_eq!(r.json()["metadata"]["errors"][0]["field"], "amount_idr");
+        assert_eq!(r.json()["metadata"]["errors"][0]["code"], code);
+    }
+
+    // Pengganti 90.000 lahir Terbuka dan merujuk kewajiban lama.
+    let r = w
+        .post(
+            Some(&finance),
+            &reissue,
+            Some(&json!({ "amount_idr": 90_000 })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/partner-obligations/{partner_obligation_id}/reissue",
+    );
+    let d = r.json()["data"].clone();
+    let replacement = Uuid::parse_str(d["partner_obligation_id"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        (&d["status"], &d["amount_idr"], &d["replayed"]),
+        (&json!("open"), &json!(90_000), &json!(false)),
+        "{d}"
+    );
+    let (reissues, actor, account): (Option<Uuid>, String, Option<Uuid>) = sqlx::query_as(
+        "SELECT o.reissues_partner_obligation_id, e.actor_type, e.actor_account_id \
+           FROM app.partner_obligation o \
+           JOIN app.partner_obligation_status_event e ON e.partner_obligation_id = o.id AND e.version = 1 \
+          WHERE o.id = $1",
+    )
+    .bind(replacement)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        (reissues, actor.as_str(), account),
+        (Some(obligation), "rs_admin", Some(finance_id))
+    );
+    let events = w.events_of(replacement).await;
+    let e = action_of(&events, "partner_obligation_reissued");
+    audit_support::assert_event_complete(e, "e_08");
+    assert_eq!(e["tenant_id"], o.partner.hyphenated().to_string());
+    let item = w
+        .find_obligation(&finance, "", replacement)
+        .await
+        .expect("pengganti Terbuka");
+    assert_eq!(
+        item["reissues_partner_obligation_id"],
+        obligation.hyphenated().to_string()
+    );
+    let item = w
+        .find_obligation(&finance, "&status=reversed", obligation)
+        .await
+        .unwrap();
+    assert_eq!(
+        item["replacement_partner_obligation_id"],
+        replacement.hyphenated().to_string()
+    );
+
+    // Kiriman ulang dengan nominal sama = 200 tanpa efek; NEG nominal lain = 3236; NEG DB pengganti kedua = UQ parsial.
+    let again = w
+        .post(
+            Some(&finance),
+            &reissue,
+            Some(&json!({ "amount_idr": 90_000 })),
+        )
+        .await;
+    assert_eq!((again.status, rc(&again).as_str()), (200, "0000"));
+    assert_eq!(again.json()["data"]["replayed"], true);
+    assert_eq!(
+        again.json()["data"]["partner_obligation_id"],
+        replacement.hyphenated().to_string()
+    );
+    let other = w
+        .post(
+            Some(&finance),
+            &reissue,
+            Some(&json!({ "amount_idr": 80_000 })),
+        )
+        .await;
+    assert_eq!(
+        (other.status, rc(&other).as_str()),
+        (409, "3236"),
+        "{}",
+        other.body
+    );
+    assert_eq!(
+        refused_by(
+            "pengganti kedua",
+            replacement_row(&mut conn, obligation, 80_000).await
+        ),
+        "uqp_partner_obligation_reissues_partner_obligation_id"
+    );
+    // NEG: kewajiban baru tanpa rujukan pengganti sesudah dibalik tetap ditolak.
+    assert_eq!(
+        refused_by(
+            "kewajiban baru tanpa rujukan pengganti",
+            sqlx::query(
+                "INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr) \
+                 SELECT $1, o.refund_id, o.partner_id, o.liability_group, 1 FROM app.partner_obligation o \
+                  WHERE o.id = $2",
+            )
+            .bind(new_id())
+            .bind(obligation)
+            .execute(&mut *conn)
+            .await,
+        ),
+        "ck_partner_obligation_reissue_after_reversal"
+    );
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.partner_obligation \
+          WHERE refund_id = $1 AND reissues_partner_obligation_id IS NOT NULL",
+    )
+    .bind(refund)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(rows, 1);
+    drop(conn);
+
+    // Refund dengan kewajiban pengganti: antrean Keuangan menampilkan pengganti (tanpa baris ganda) dan transfer manual
+    // tetap berjalan (fakta refund memilih kewajiban terbitan pertama untuk tenant).
+    w.flag_all().await;
+    let item = w
+        .find_action(&finance, "&status=needs_review", refund)
+        .await
+        .expect("refund Perlu dicek");
+    assert_eq!(
+        item["partner_obligation"]["partner_obligation_id"],
+        replacement.hyphenated().to_string()
+    );
+    let r = w
+        .post(
+            Some(&finance),
+            &format!("{REFUNDS}/{refund}/manual-transfer"),
+            Some(&json!({
+                "evidence_reference": "TRF-UJI-PENGGANTI",
+                "transferred_amount_idr": SERVICE_IDR
+            })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    // Pengganti dilunasi seperti kewajiban biasa.
+    let r = w
+        .post(
+            Some(&finance),
+            &format!("{OBLIGATIONS}/{replacement}/settlement"),
+            Some(&json!({ "evidence_reference": "PLN-PENGGANTI-1" })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+
+    // Pengganti Selesai tetap dapat diajukan dan dibalik lewat persetujuan Super Admin (review DBA N6 positif) ...
+    let super_admin = w.admin(&["super_admin"]).await;
+    let replacement_request = w.request_reversal(&finance, replacement).await;
+    let r = w
+        .post(
+            Some(&super_admin),
+            &format!("{REVERSAL_REQUESTS}/{replacement_request}/decision"),
+            Some(&json!({ "decision": "approve" })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert!(w.reversal_of(replacement).await.is_some());
+    // ... tetapi NEG: penerbitan ulang hanya sekali per refund dan rekanan (keputusan owner 2026-12-28, review DBA N4):
+    // pengganti yang dibalik tidak dapat diganti lagi = 3236 (aplikasi) dan penjaga DB.
+    let r = w
+        .post(
+            Some(&finance),
+            &format!("{OBLIGATIONS}/{replacement}/reissue"),
+            Some(&json!({ "amount_idr": 80_000 })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3236"), "{}", r.body);
+    let mut conn = w.app.acquire().await.unwrap();
+    assert_eq!(
+        refused_by(
+            "pengganti atas pengganti Selesai yang dibalik",
+            replacement_row(&mut conn, replacement, 80_000).await
+        ),
+        "ck_partner_obligation_reissue_once"
+    );
+    drop(conn);
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.partner_obligation \
+          WHERE refund_id = $1 AND reissues_partner_obligation_id IS NOT NULL",
+    )
+    .bind(refund)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(rows, 1);
+}
+
+// trace: keputusan owner P1 2026-12-28 (kewajiban Selesai dibalik hanya lewat pengajuan Keuangan beralasan yang
+// disetujui Super Admin lain; ditolak di aplikasi 3233 DAN penjaga DB), pemisahan tugas (3235 dan CHECK/FK DB, security
+// log), sudah diputuskan 3204, satu pengajuan menunggu 3234, alasan terenkripsi dan tidak masuk audit (ADR-005,
+// ADR-013), E-08 di setiap langkah, TD-2780 butir 3 (kunci sebelum pembalik)
+#[tokio::test]
+async fn settled_obligation_is_reversed_only_through_an_approved_request_by_another_super_admin() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let (finance, finance_id) = w.admin_with_id(&["finance"]).await;
+    let (super_admin, super_admin_id) = w.admin_with_id(&["super_admin"]).await;
+    let (both, both_id) = w.admin_with_id(&["finance", "super_admin"]).await;
+    let (o, _, settled) = w.settled_obligation(&finance).await;
+    let mut conn = w.app.acquire().await.unwrap();
+
+    // NEG: pembalikan langsung kewajiban Selesai = 3233 tanpa efek; penjaga DB juga menolak tanpa pengajuan.
+    let r = w
+        .post(
+            Some(&finance),
+            &format!("{OBLIGATIONS}/{settled}/reversal"),
+            None,
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3233"), "{}", r.body);
+    assert_eq!(
+        refused_by(
+            "pembalik Selesai tanpa pengajuan",
+            reverse_obligation(&mut conn, settled).await
+        ),
+        "ck_partner_obligation_reversal_approved"
+    );
+    assert!(w.reversal_of(settled).await.is_none());
+
+    // NEG: alasan kosong/terlalu panjang 422; pengajuan atas kewajiban Terbuka 3005.
+    let request_path = format!("{OBLIGATIONS}/{settled}/reversal-requests");
+    for (b, code) in [
+        (json!({ "reason": "   " }), "required"),
+        (json!({ "reason": "a".repeat(1_001) }), "too_long"),
+    ] {
+        let r = w.post(Some(&finance), &request_path, Some(&b)).await;
+        assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
+        assert_eq!(r.json()["metadata"]["errors"][0]["code"], code);
+    }
+    let (_, open_refund) = w.cancelled_with_refund().await;
+    let (open, _) = w.obligation(open_refund).await;
+    let r = w
+        .post(
+            Some(&finance),
+            &format!("{OBLIGATIONS}/{open}/reversal-requests"),
+            Some(&json!({ "reason": REASON })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+
+    // Pengajuan menunggu; kedua kalinya 3234.
+    let request = w.request_reversal(&finance, settled).await;
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/partner-obligations/{partner_obligation_id}/reversal-requests",
+    );
+    let r = w
+        .post(
+            Some(&finance),
+            &request_path,
+            Some(&json!({ "reason": REASON })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3234"), "{}", r.body);
+    // Alasan tersimpan terenkripsi (bukan teks biasa) dan tidak pernah masuk audit.
+    let enc: Vec<u8> = sqlx::query_scalar(
+        "SELECT reason_enc FROM app.partner_obligation_reversal_request WHERE id = $1",
+    )
+    .bind(request)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert!(!String::from_utf8_lossy(&enc).contains("rekening yang salah"));
+    let events = w.events_of(request).await;
+    let e = action_of(&events, "partner_obligation_reversal_requested");
+    audit_support::assert_event_complete(e, "e_08");
+    assert_eq!(e["tenant_id"], o.partner.hyphenated().to_string());
+    assert!(!e.to_string().contains("rekening yang salah"), "{e}");
+
+    // Daftar menunggu dibaca Keuangan dan Super Admin beserta alasan terdekripsi.
+    let item = w
+        .find_request(&finance, "", request)
+        .await
+        .expect("pengajuan menunggu");
+    common::assert_sukses("GET", "/backoffice/v1/partner-obligation-reversal-requests");
+    assert_eq!(
+        (&item["status"], &item["reason"], &item["requested_by_me"]),
+        (&json!("pending_approval"), &json!(REASON), &json!(true)),
+        "{item}"
+    );
+    assert_eq!(item["amount_idr"], PARTNER_IDR);
+    let item = w.find_request(&super_admin, "", request).await.unwrap();
+    assert_eq!(item["requested_by_me"], false);
+
+    // NEG DB: pembalik yang merujuk pengajuan yang belum disetujui ditolak; keputusan oleh bukan Super Admin ditolak;
+    // keputusan oleh pengaju ditolak.
+    assert_eq!(
+        refused_by(
+            "pembalik dengan pengajuan menunggu",
+            sqlx::query(
+                "INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr, \
+                     reverses_partner_obligation_id, partner_obligation_reversal_request_id) \
+                 SELECT $1, o.refund_id, o.partner_id, o.liability_group, o.amount_idr, o.id, $3 \
+                   FROM app.partner_obligation o WHERE o.id = $2",
+            )
+            .bind(new_id())
+            .bind(settled)
+            .bind(request)
+            .execute(&mut *conn)
+            .await,
+        ),
+        "ck_partner_obligation_reversal_approved"
+    );
+    let (_, verifier_id) = w.admin_with_id(&["verifier"]).await;
+    assert_eq!(
+        refused_by(
+            "keputusan oleh bukan Super Admin",
+            decision_row(&mut conn, request, finance_id, verifier_id).await
+        ),
+        "ck_po_rev_dec_decider_super_admin"
+    );
+    assert_eq!(
+        refused_by(
+            "keputusan oleh pengaju Keuangan (penjaga Super Admin lebih dulu; empat mata diuji di bawah)",
+            decision_row(&mut conn, request, finance_id, finance_id).await
+        ),
+        "ck_po_rev_dec_decider_super_admin"
+    );
+
+    // NEG: Keuangan tidak dapat memutuskan (403); keputusan tidak dikenal 422.
+    let decision_path = format!("{REVERSAL_REQUESTS}/{request}/decision");
+    let r = w
+        .post(
+            Some(&finance),
+            &decision_path,
+            Some(&json!({ "decision": "approve" })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (403, "2003"), "{}", r.body);
+    let r = w
+        .post(
+            Some(&super_admin),
+            &decision_path,
+            Some(&json!({ "decision": "approved" })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
+
+    // Super Admin lain menyetujui: keputusan + pembalik yang merujuk pengajuan di transaksi yang sama.
+    let r = w
+        .post(
+            Some(&super_admin),
+            &decision_path,
+            Some(&json!({ "decision": "approve" })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/partner-obligation-reversal-requests/{reversal_request_id}/decision",
+    );
+    let d = r.json()["data"].clone();
+    assert_eq!(d["status"], "approved", "{d}");
+    let (reversal, via, created_by) = w.reversal_of(settled).await.expect("pembalik");
+    assert_eq!(
+        d["reversal_partner_obligation_id"],
+        reversal.hyphenated().to_string()
+    );
+    assert_eq!((via, created_by), (Some(request), Some(super_admin_id)));
+    let events = w.events_of(request).await;
+    audit_support::assert_event_complete(
+        action_of(&events, "partner_obligation_reversal_approved"),
+        "e_08",
+    );
+    let events = w.events_of(settled).await;
+    let e = action_of(&events, "partner_obligation_reversed");
+    audit_support::assert_event_complete(e, "e_08");
+    assert!(!e.to_string().contains("rekening yang salah"), "{e}");
+    // NEG: diputuskan lagi = 3204; kewajiban yang sudah dibalik tidak dapat diajukan lagi.
+    let r = w
+        .post(
+            Some(&super_admin),
+            &decision_path,
+            Some(&json!({ "decision": "reject" })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3204"), "{}", r.body);
+    let r = w
+        .post(
+            Some(&finance),
+            &request_path,
+            Some(&json!({ "reason": REASON })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+    let item = w
+        .find_request(&super_admin, "&status=approved", request)
+        .await
+        .expect("pengajuan disetujui");
+    assert_eq!(item["decided_by"], super_admin_id.hyphenated().to_string());
+    // Pengganti atas kewajiban Selesai yang sudah dibalik diizinkan sekali.
+    let r = w
+        .post(
+            Some(&finance),
+            &format!("{OBLIGATIONS}/{settled}/reissue"),
+            Some(&json!({ "amount_idr": PARTNER_IDR })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+    let replacement =
+        Uuid::parse_str(r.json()["data"]["partner_obligation_id"].as_str().unwrap()).unwrap();
+    // Pengganti Terbuka dapat dibalik langsung oleh Keuangan, tetapi NEG tidak dapat diganti lagi (sekali; 3236 dan DB).
+    let r = w
+        .post(
+            Some(&finance),
+            &format!("{OBLIGATIONS}/{replacement}/reversal"),
+            None,
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let r = w
+        .post(
+            Some(&finance),
+            &format!("{OBLIGATIONS}/{replacement}/reissue"),
+            Some(&json!({ "amount_idr": PARTNER_IDR })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3236"), "{}", r.body);
+    assert_eq!(
+        refused_by(
+            "pengganti atas pengganti Terbuka yang dibalik",
+            replacement_row(&mut conn, replacement, PARTNER_IDR).await
+        ),
+        "ck_partner_obligation_reissue_once"
+    );
+
+    // Pemisahan tugas: akun Keuangan sekaligus Super Admin tidak dapat memutuskan pengajuannya sendiri (3235).
+    let (_, _, own) = w.settled_obligation(&both).await;
+    let own_request = w.request_reversal(&both, own).await;
+    let r = w
+        .post(
+            Some(&both),
+            &format!("{REVERSAL_REQUESTS}/{own_request}/decision"),
+            Some(&json!({ "decision": "approve" })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3235"), "{}", r.body);
+    assert!(w.reversal_of(own).await.is_none());
+    assert_eq!(
+        action_count(
+            &w.events_of(own_request).await,
+            "partner_obligation_reversal_approved"
+        ),
+        0
+    );
+    assert_eq!(
+        refused_by(
+            "keputusan oleh pengaju yang juga Super Admin",
+            decision_row(&mut conn, own_request, both_id, both_id).await
+        ),
+        "ck_po_rev_dec_four_eyes"
+    );
+
+    // Ditolak: kewajiban tetap Selesai dan belum dibalik; pengajuan baru boleh sesudahnya.
+    let r = w
+        .post(
+            Some(&super_admin),
+            &format!("{REVERSAL_REQUESTS}/{own_request}/decision"),
+            Some(&json!({ "decision": "reject" })),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.json()["data"]["status"], "rejected");
+    assert!(r.json()["data"]["reversal_partner_obligation_id"].is_null());
+    assert!(w.reversal_of(own).await.is_none());
+    audit_support::assert_event_complete(
+        action_of(
+            &w.events_of(own_request).await,
+            "partner_obligation_reversal_rejected",
+        ),
+        "e_08",
+    );
+    let again = w.request_reversal(&finance, own).await;
+    assert_ne!(again, own_request);
+    drop(conn);
+}
+
+// trace: TD-2780 butir 1 dan 3, KEPUTUSAN-3861 (pelunasan dan pembalikan lewat API berurutan di kunci proyeksi; yang
+// kalah mendapat 409 yang jelas, bukan 500)
+#[tokio::test]
+async fn settlement_and_reversal_through_the_api_wait_for_each_other() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let finance = w.admin(&["finance"]).await;
+
+    // Pembalik yang belum di-commit menahan pelunasan lewat API; sesudah commit pelunasan = 3005.
+    let (_, refund) = w.cancelled_with_refund().await;
+    let (racing, _) = w.obligation(refund).await;
+    let mut first = w.app.begin().await.unwrap();
+    reverse_obligation(&mut first, racing).await.unwrap();
+    let (addr, auth) = (w.addr, finance.clone());
+    let waiting = tokio::spawn(async move {
+        common::request_json(
+            addr,
+            "POST",
+            &format!("{OBLIGATIONS}/{racing}/settlement"),
+            &[&auth],
+            &json!({ "evidence_reference": "PLN-BALAP-1" }),
+        )
+        .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!waiting.is_finished(), "pelunasan menunggu kunci pembalik");
+    first.commit().await.unwrap();
+    let r = waiting.await.unwrap();
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+    assert_eq!(w.obligation(refund).await.1, "open");
+
+    // Pelunasan yang belum di-commit menahan pembalikan lewat API; sesudah commit pembalikan = 3233.
+    let (_, refund) = w.cancelled_with_refund().await;
+    let (racing, _) = w.obligation(refund).await;
+    let mut first = w.app.begin().await.unwrap();
+    settle_row(&mut first, racing).await.unwrap();
+    sqlx::query(
+        "UPDATE app.partner_obligation_state SET status = 'settled', version = 2, updated_at = now() \
+          WHERE partner_obligation_id = $1",
+    )
+    .bind(racing)
+    .execute(&mut *first)
+    .await
+    .unwrap();
+    let (addr, auth) = (w.addr, finance.clone());
+    let waiting = tokio::spawn(async move {
+        common::request(
+            addr,
+            "POST",
+            &format!("{OBLIGATIONS}/{racing}/reversal"),
+            &[&auth],
+        )
+        .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(
+        !waiting.is_finished(),
+        "pembalikan menunggu kunci pelunasan"
+    );
+    first.commit().await.unwrap();
+    let r = waiting.await.unwrap();
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3233"), "{}", r.body);
+    assert!(w.reversal_of(racing).await.is_none());
+}
+
+// trace: keputusan owner P1 2026-12-28 dan ADR-012 (default deny): pembalikan, pengajuan, dan pengganti hanya Keuangan;
+// daftar pengajuan Keuangan dan Super Admin; keputusan hanya Super Admin; realm lain 401; parameter tidak dikenal 422
+#[tokio::test]
+async fn obligation_correction_endpoints_follow_sub_roles() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let finance = w.admin(&["finance"]).await;
+    let super_admin = w.admin(&["super_admin"]).await;
+    let (o, _, settled) = w.settled_obligation(&finance).await;
+    let request = w.request_reversal(&finance, settled).await;
+    let reason = json!({ "reason": REASON });
+    let decide = json!({ "decision": "approve" });
+    let reissue = json!({ "amount_idr": 1 });
+    // (metode, path, badan, sub-peran yang berhak)
+    let calls: Vec<(&str, String, Option<&Value>, &[&str])> = vec![
+        (
+            "POST",
+            format!("{OBLIGATIONS}/{settled}/reversal"),
+            None,
+            &["finance"],
+        ),
+        (
+            "POST",
+            format!("{OBLIGATIONS}/{settled}/reversal-requests"),
+            Some(&reason),
+            &["finance"],
+        ),
+        (
+            "GET",
+            REVERSAL_REQUESTS.to_string(),
+            None,
+            &["finance", "super_admin"],
+        ),
+        (
+            "POST",
+            format!("{REVERSAL_REQUESTS}/{request}/decision"),
+            Some(&decide),
+            &["super_admin"],
+        ),
+        (
+            "POST",
+            format!("{OBLIGATIONS}/{settled}/reissue"),
+            Some(&reissue),
+            &["finance"],
+        ),
+    ];
+    let mut admins = vec![
+        ("finance", finance.clone()),
+        ("super_admin", super_admin.clone()),
+    ];
+    for role in ["verifier", "customer_service", "auditor"] {
+        admins.push((role, w.admin(&[role]).await));
+    }
+    let sub = format!("bukan-admin-{}", random_hex(6));
+    let patient = format!("Authorization: Bearer {}", o.token);
+    let corporate = format!(
+        "Authorization: Bearer {}",
+        token(&w.keys.korporat, KORPORAT_ISS, KORPORAT_AUD, &sub)
+    );
+    for (method, path, body, allowed) in &calls {
+        for (role, auth) in &admins {
+            if allowed.contains(role) {
+                continue;
+            }
+            let r = match *method {
+                "GET" => w.get(Some(auth), path).await,
+                _ => w.post(Some(auth), path, *body).await,
+            };
+            assert_eq!(
+                (r.status, rc(&r).as_str()),
+                (403, "2003"),
+                "{role} {method} {path}: {}",
+                r.body
+            );
+        }
+        for auth in [Some(patient.as_str()), Some(corporate.as_str()), None] {
+            let r = match *method {
+                "GET" => w.get(auth, path).await,
+                _ => w.post(auth, path, *body).await,
+            };
+            assert_eq!(r.status, 401, "{method} {path}: {}", r.body);
+        }
+    }
+    // Tanpa efek: pengajuan masih menunggu, kewajiban belum dibalik.
+    assert!(w.reversal_of(settled).await.is_none());
+    let item = w.find_request(&finance, "", request).await.unwrap();
+    assert_eq!(item["status"], "pending_approval");
+    for q in ["?status=pending", "?limit=0", "?cursor=x", "?partner_id=1"] {
+        let r = w
+            .get(Some(&finance), &format!("{REVERSAL_REQUESTS}{q}"))
+            .await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (422, "1001"),
+            "{q}: {}",
+            r.body
+        );
+    }
+    // ID tidak ada atau bukan UUID: 404.
+    for id in [new_id().hyphenated().to_string(), "x".to_string()] {
+        let r = w
+            .post(
+                Some(&finance),
+                &format!("{OBLIGATIONS}/{id}/reversal"),
+                None,
+            )
+            .await;
+        assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+        let r = w
+            .post(
+                Some(&super_admin),
+                &format!("{REVERSAL_REQUESTS}/{id}/decision"),
+                Some(&decide),
+            )
+            .await;
+        assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    }
 }

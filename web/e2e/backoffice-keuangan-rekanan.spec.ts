@@ -148,8 +148,30 @@ test("KR-5: penanda perjanjian korporat dan profil pajak klinik (PKP, NPWP hanya
   await keuangan.getByRole("button", { name: "Simpan profil pajak" }).click();
   await expect(keuangan.getByText("Profil pajak tersimpan.")).toBeVisible();
   await expect(keuangan.locator("main")).not.toContainText("0000000000001234");
+  // TD-630: sesudah tersimpan dan sesudah muat ulang, formulir terisi dari profil yang berlaku (PKP tercentang, 4 digit
+  // NPWP sebagai acuan); NPWP lengkap tidak pernah diisi ulang ke browser.
+  for (const muatUlang of [false, true]) {
+    if (muatUlang) await keuangan.reload();
+    await expect(keuangan.getByText("Terisi dari profil yang berlaku sekarang: PKP · NPWP •••• 1234.")).toBeVisible();
+    await expect(keuangan.getByRole("checkbox", { name: "Pengusaha Kena Pajak (PKP)" })).toBeChecked();
+    await expect(keuangan.getByLabel("NPWP", { exact: true })).toHaveValue("");
+  }
+  // Negatif: PKP terisi tanpa NPWP diketik ulang ditolak lokal, tanpa profil baru.
+  const profilSebelum = sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.partner_tax_profile WHERE partner_id = :'p'", { p: rekanan });
+  await keuangan.getByRole("button", { name: "Simpan profil pajak" }).click();
+  await expect(keuangan.getByText("NPWP wajib 16 angka untuk Pengusaha Kena Pajak.")).toBeVisible();
+  expect(sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.partner_tax_profile WHERE partner_id = :'p'", { p: rekanan })).toBe(profilSebelum);
   await tangkap(keuangan, "07-detail-perjanjian-pajak");
   await keuangan.setViewportSize({ width: 390, height: 844 });
+  // TD-630: tabel rekening dibaca di 390 px tanpa gulir samping halaman maupun wadah tabel (pola tabel ringkas TD-1700).
+  const rekening = keuangan.getByRole("table", { name: "Rekening settlement" });
+  await expect(rekening.locator(".rs-ringkas-ponsel").first()).toBeVisible();
+  await expect(rekening.getByRole("columnheader", { name: "ID settlement", exact: true })).toBeHidden();
+  expect(await keuangan.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  expect(await rekening.evaluate((t) => {
+    const w = t.closest(".bo-tabel-bungkus");
+    return w === null ? 0 : w.scrollWidth - w.clientWidth;
+  })).toBeLessThanOrEqual(0);
   await tangkap(keuangan, "08-detail-mobile");
   await keuangan.setViewportSize({ width: 1280, height: 800 });
 });

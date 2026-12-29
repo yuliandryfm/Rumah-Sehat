@@ -23,6 +23,7 @@ import { DetailPemulihan } from "./DetailPemulihan.tsx";
 import { FormCatatPermintaan } from "./FormCatatPermintaan.tsx";
 import { PesanGalat } from "./PesanGalat.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { useAntrean } from "../PenyediaAntrean.tsx";
 import { useFokusPanelDetail } from "../useFokusPanelDetail.ts";
 
 const JAM_SISTEM = (): number => Date.now();
@@ -47,6 +48,8 @@ export function AntreanPemulihan({ csrfToken, subPeran, klien, jam }: AntreanPem
   const api = useMemo(() => klien ?? buatKlienPemulihan(csrfToken), [klien, csrfToken]);
   const jamStabil = jam ?? JAM_SISTEM;
   const layananPelanggan = subPeran.includes("Layanan Pelanggan");
+  /** Hitungan Beranda dan angka tab (TD-596): dimuat ulang setelah permintaan dicatat atau status permintaan berubah. */
+  const { muatUlang: muatUlangHitungan } = useAntrean();
   const [tab, setTab] = useState<KunciTab>(() => tabBawaan(subPeran));
   const [item, setItem] = useState<readonly ItemPemulihan[] | null>(null);
   const [berikut, setBerikut] = useState<string | null>(null);
@@ -157,6 +160,7 @@ export function AntreanPemulihan({ csrfToken, subPeran, klien, jam }: AntreanPem
             onDiterima={() => {
               setFormCatat(false);
               setInfo(TEKS.diterima);
+              muatUlangHitungan();
               void muat(tab);
             }}
           />
@@ -263,6 +267,7 @@ export function AntreanPemulihan({ csrfToken, subPeran, klien, jam }: AntreanPem
                   onSelesai={(pesan) => {
                     tutupDetail();
                     setInfo(pesan);
+                    muatUlangHitungan();
                     void muat(tab);
                   }}
                   onMuatUlang={() => void buka(detail.request_id)}

@@ -13,7 +13,8 @@
 //! ditolak tercatat E-05 gagal; hasil lengkap tidak ada (AC3); admin sub-peran apa pun tidak dapat membaca (AC4);
 //! tanpa agregat (AC7); perusahaan lain dan peserta pesanan lain `404 3001`; pesanan belum Terjadwal `409 3292`;
 //! sebelum hari pelaksanaan `409 3293` (juga bila jadwal dimundurkan walau jadwal awal sudah lewat, dan penjaga database
-//! menolak sisipan langsung; jadwal dimajukan membuka pencatatan, KEPUTUSAN-1791, TD-2760); bukan Layanan Pelanggan `403`; realm salah `401`; isian rusak `422`; peserta
+//! menolak sisipan langsung; jadwal dimajukan membuka pencatatan, KEPUTUSAN-1791, TD-2760; jadwal dimundurkan dan
+//! di-commit selagi pencatat menunggu kunci tetap 3293 lewat penjaga database, pola TD-2781); bukan Layanan Pelanggan `403`; realm salah `401`; isian rusak `422`; peserta
 //! Tidak hadir, belum dicatat, atau dikoreksi menjadi Tidak hadir `422` `not_attended` untuk seluruh permintaan
 //! (KEPUTUSAN-2813); peserta yang dihapus atau dianonimkan tanpa nama dan nomor induk di daftar, detail, dan ekspor
 //! (KEPUTUSAN-3106). Kehadiran dicatat lewat endpoint Back Office sungguhan (pola `corporate_attendance.rs`).
@@ -674,28 +675,8 @@ impl World {
     /// dengan bentuk yang sama dengan `schedule_change.rs` (penjaga `tg_co_schedule_change_guard` tetap berlaku: pesanan
     /// Terjadwal, invoice Lunas, revisi berurutan dari jadwal berlaku). Jalur API menolak waktu lampau.
     async fn move_schedule(&self, c: &Company, b: &Billed, admin: Uuid, days: i32) {
-        sqlx::query(
-            "WITH cur AS ( \
-               SELECT COALESCE((SELECT c.revision FROM app.corporate_order_schedule_change c \
-                                 WHERE c.corporate_order_id = $3 ORDER BY c.revision DESC LIMIT 1), 0) AS revision, \
-                      COALESCE((SELECT c.starts_at FROM app.corporate_order_schedule_change c \
-                                 WHERE c.corporate_order_id = $3 ORDER BY c.revision DESC LIMIT 1), \
-                               (SELECT s.starts_at FROM app.corporate_order_schedule s \
-                                 WHERE s.corporate_order_id = $3)) AS starts_at) \
-             INSERT INTO app.corporate_order_schedule_change \
-                 (id, created_by, corporate_order_id, corporate_client_id, revision, starts_at, previous_starts_at, \
-                  time_zone, reason_code) \
-             SELECT $1, $2, $3, $4, cur.revision + 1, now() + make_interval(days => $5), \
-                    cur.starts_at, 'Asia/Makassar', 'company_request' FROM cur",
-        )
-        .bind(new_id())
-        .bind(admin)
-        .bind(b.order)
-        .bind(c.client)
-        .bind(days)
-        .execute(&self.app)
-        .await
-        .unwrap();
+        let mut conn = self.app.acquire().await.unwrap();
+        move_schedule_on(&mut conn, c, b, admin, days).await;
     }
 
     /// Peserta perusahaan `c` di snapshot pesanan `order` (data sintetis; email ada supaya status undangan terisi).
@@ -2053,6 +2034,143 @@ async fn recording_follows_the_latest_schedule_revision_in_both_directions() {
     assert!(w.summary_rows(later.order).await.is_empty());
 }
 
+/// Menunggu sampai ada backend yang menunggu kunci milik backend `holder` (`pg_blocking_pids`). Bukan jeda tetap: hasil
+/// test tidak bergantung pada lama tunggu, batas 10 detik hanya mencegah test menggantung.
+async fn wait_until_blocked(w: &World, holder: i32) {
+    for _ in 0..1000 {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid))",
+        )
+        .bind(holder)
+        .fetch_one(&w.owner)
+        .await
+        .unwrap();
+        if n > 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("tidak ada pencatat yang menunggu kunci proyeksi pesanan");
+}
+
+/// Transaksi pengubah jadwal yang belum di-commit: revisi baru `days` hari dari sekarang, proyeksi pesanan terkunci
+/// (penjaga `tg_co_schedule_change_guard`). Mengembalikan transaksi dan PID backend-nya.
+async fn pending_reschedule(
+    w: &World,
+    c: &Company,
+    b: &Billed,
+    admin: Uuid,
+    days: i32,
+) -> (sqlx::Transaction<'static, sqlx::Postgres>, i32) {
+    let mut tx = w.app.begin().await.unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    move_schedule_on(&mut tx, c, b, admin, days).await;
+    (tx, pid)
+}
+
+// trace: US-1914, KEPUTUSAN-1789, KEPUTUSAN-1791 (pola TD-2781)
+/// Jadwal dimundurkan dan di-commit SAAT pencatat ringkasan menunggu kunci proyeksi pesanan. Gerbang aplikasi
+/// (`att::lock_order_gate`) membaca jadwal dengan snapshot sebelum menunggu, jadi masih melihat jadwal lama (hari
+/// layanan sudah tiba); penjaga database `fn_co_result_summary_guard` berjalan di pernyataan INSERT dengan snapshot baru
+/// dan menolak. Jawabannya tetap `409 3293` (bukan `3005`), tanpa baris ringkasan. Urutan dibuat pasti dengan transaksi
+/// eksplisit: pengubah jadwal memegang kunci, test menunggu sampai pencatat terbukti menunggu (`pg_blocking_pids`), baru
+/// pengubah di-commit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_schedule_postponed_while_the_recorder_waits_for_the_lock_is_rejected_by_the_database_guard()
+ {
+    let w = world().await;
+    let c = w.company().await;
+    let (cs_id, cs) = w.admin(&["customer_service"]).await;
+    let b = w.invoice(&c).await;
+    w.pay(&c, &b).await;
+    w.schedule_at(&c, &b, cs_id, "-1 day").await;
+    let m = w.member(&c, b.order, "Lestari Ringkas", None).await;
+    w.attend(&cs, b.order, &[(m, "attended")]).await;
+
+    // 1. Mekanisme di tingkat SQL: gerbang dengan kunci (bentuk sama dengan `attendance.rs::lock_order_gate`) yang
+    //    menunggu pengubah jadwal mengembalikan jadwal lama, lalu sisipan ditolak penjaga database (penjaga BEFORE
+    //    INSERT berjalan sebelum FK DEK diperiksa, jadi DEK tidak perlu ada).
+    let (hold, holder) = pending_reschedule(&w, &c, &b, cs_id, 7).await;
+    let mut recorder = w.app.begin().await.unwrap();
+    let gate = async {
+        sqlx::query_scalar::<_, Option<bool>>(
+            "SELECT (clock_timestamp() AT TIME ZONE COALESCE(ch.time_zone, s.time_zone))::date \
+                      >= (COALESCE(ch.starts_at, s.starts_at) AT TIME ZONE COALESCE(ch.time_zone, s.time_zone))::date \
+               FROM app.corporate_order_state st \
+               LEFT JOIN app.corporate_order_schedule s \
+                 ON s.corporate_order_id = st.corporate_order_id AND s.corporate_client_id = st.corporate_client_id \
+               LEFT JOIN LATERAL ( \
+                 SELECT c.starts_at, c.time_zone FROM app.corporate_order_schedule_change c \
+                  WHERE c.corporate_order_id = st.corporate_order_id AND c.corporate_client_id = st.corporate_client_id \
+                  ORDER BY c.revision DESC LIMIT 1) ch ON true \
+              WHERE st.corporate_order_id = $1 AND st.corporate_client_id = $2 \
+              FOR UPDATE OF st",
+        )
+        .bind(b.order)
+        .bind(c.client)
+        .fetch_one(&mut *recorder)
+        .await
+        .unwrap()
+    };
+    let release = async {
+        wait_until_blocked(&w, holder).await;
+        hold.commit().await.unwrap();
+    };
+    let (reached, ()) = tokio::join!(gate, release);
+    assert_eq!(
+        reached,
+        Some(true),
+        "gerbang membaca jadwal lama (snapshot sebelum menunggu)"
+    );
+    let err = sqlx::query(
+        "INSERT INTO app.corporate_result_summary \
+             (id, corporate_order_id, corporate_participant_id, corporate_client_id, summary_enc, data_key_id, \
+              recorded_by, correlation_id) \
+         VALUES ($1, $2, $3, $4, decode(repeat('01', 40), 'hex'), $5, $6, $7)",
+    )
+    .bind(new_id())
+    .bind(b.order)
+    .bind(m.participant)
+    .bind(c.client)
+    .bind(new_id())
+    .bind(cs_id)
+    .bind(new_id())
+    .execute(&mut *recorder)
+    .await
+    .unwrap_err();
+    let db = err.as_database_error().expect("galat database");
+    assert_eq!(db.code().as_deref(), Some("23514"), "{err}");
+    assert_eq!(
+        db.constraint(),
+        Some("ck_co_result_summary_service_day"),
+        "{err}"
+    );
+    recorder.rollback().await.unwrap();
+
+    // 2. Back Office: Layanan Pelanggan mencatat ringkasan selagi jadwal dimundurkan.
+    w.move_schedule(&c, &b, cs_id, -1).await;
+    let (hold, holder) = pending_reschedule(&w, &c, &b, cs_id, 7).await;
+    let body = json!({"records": [record(m, "fit")]});
+    let path = path_record(b.order);
+    let request = w.post("admin", &cs, &path, &body);
+    let release = async {
+        wait_until_blocked(&w, holder).await;
+        hold.commit().await.unwrap();
+    };
+    let (r, ()) = tokio::join!(request, release);
+    assert_eq!((r.status, rc(&r)), (409, "3293".into()), "{}", r.body);
+    assert!(w.summary_rows(b.order).await.is_empty());
+
+    // Jadwal kembali ke hari layanan yang sudah tiba: pencatatan berjalan (penolakan tadi bukan kunci yang macet).
+    w.move_schedule(&c, &b, cs_id, -1).await;
+    let r = w.post("admin", &cs, &path, &body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(w.summary_rows(b.order).await.len(), 1);
+}
+
 // trace: TD-2122, KEPUTUSAN-3106, US-1914 AC1, AC2. Daftar ringkasan dan ekspornya: peserta terdaftar urut nama, lalu
 // peserta yang tidak lagi terdaftar urut ID peserta (bukan nama); cursor `limit=1` melintasi batas tanpa baris hilang
 // atau berulang.
@@ -2256,4 +2374,37 @@ async fn export_shows_a_summary_as_unavailable_after_its_key_is_destroyed_by_the
         &["Bayu Musnah", "fit_with_notes"],
     );
     assert_eq!(subjects(&exported[1]).len(), 2);
+}
+
+/// Badan [`World::move_schedule`] pada koneksi atau transaksi `conn` (penjaga `tg_co_schedule_change_guard` mengunci
+/// proyeksi pesanan `FOR UPDATE` sampai transaksi `conn` selesai, sama dengan `schedule_change.rs`).
+async fn move_schedule_on(
+    conn: &mut sqlx::PgConnection,
+    c: &Company,
+    b: &Billed,
+    admin: Uuid,
+    days: i32,
+) {
+    sqlx::query(
+        "WITH cur AS ( \
+           SELECT COALESCE((SELECT c.revision FROM app.corporate_order_schedule_change c \
+                             WHERE c.corporate_order_id = $3 ORDER BY c.revision DESC LIMIT 1), 0) AS revision, \
+                  COALESCE((SELECT c.starts_at FROM app.corporate_order_schedule_change c \
+                             WHERE c.corporate_order_id = $3 ORDER BY c.revision DESC LIMIT 1), \
+                           (SELECT s.starts_at FROM app.corporate_order_schedule s \
+                             WHERE s.corporate_order_id = $3)) AS starts_at) \
+         INSERT INTO app.corporate_order_schedule_change \
+             (id, created_by, corporate_order_id, corporate_client_id, revision, starts_at, previous_starts_at, \
+              time_zone, reason_code) \
+         SELECT $1, $2, $3, $4, cur.revision + 1, now() + make_interval(days => $5), \
+                cur.starts_at, 'Asia/Makassar', 'company_request' FROM cur",
+    )
+    .bind(new_id())
+    .bind(admin)
+    .bind(b.order)
+    .bind(c.client)
+    .bind(days)
+    .execute(conn)
+    .await
+    .unwrap();
 }

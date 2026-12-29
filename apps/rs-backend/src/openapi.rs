@@ -265,22 +265,202 @@ pub struct WebhookApiDoc;
 #[openapi(
     info(
         title = "Ruang Sehat: Partner Integration API v1",
-        description = "Kontrak integrasi sistem rekanan (klinik, lab, home visit, outlet) dengan Ruang Sehat (ADR-014). Autentikasi: token akses OAuth 2.0 client credentials dari realm Keycloak `integrasi` di header `Authorization: Bearer`; satu klien per rekanan, dan rekanan selalu ditentukan dari klien, tidak pernah dari isi pesan. Pesan yang mengubah data bisnis wajib membawa header `Idempotency-Key` (disimpan 7 hari; pengecualian: permintaan slot unggah berkas, yang jawabannya memuat URL bertanda tangan dan tidak disimpan, sehingga kiriman ulang menghasilkan slot baru): kiriman ulang dengan kunci dan isi yang sama mendapat jawaban yang sama tanpa efek kedua, kunci yang sama dengan isi berbeda dijawab 409 `3006`. Setiap pesan divalidasi utuh dan diterapkan dalam satu transaksi: satu isian salah menolak seluruh pesan (422 `1001`, `errors` per isian). Batas: badan 524.288 byte, batas laju per klien (429 `1006`). Waktu RFC 3339 dengan offset zona. Format respons: ADR-034. Pesan keluar (webhook dari Ruang Sehat ke endpoint terdaftar rekanan): badan `{event_id, message_type, occurred_at, data}` dengan header `idempotency-key` (= `event_id`), `x-rs-timestamp` (detik Unix), dan `x-rs-signature` (`v1=` + HMAC-SHA256 heksadesimal atas `<x-rs-timestamp>.<badan>` dengan rahasia per rekanan; tolak pesan lebih tua dari 5 menit dan `event_id` yang sudah diterima); dicoba ulang dengan jeda membesar sampai jawaban 2xx atau jadwal mulai. Isi `data` per jenis pesan didokumentasikan sebagai skema komponen: `order_paid` pendaftaran klinik/lab pasien = `PatientRegistrationPaidData`.",
+        description = "Kontrak integrasi sistem rekanan (klinik, lab, home visit, outlet) dengan Ruang Sehat (ADR-014). Autentikasi: token akses OAuth 2.0 client credentials dari realm Keycloak `integrasi` di header `Authorization: Bearer`; satu klien per rekanan, dan rekanan selalu ditentukan dari klien, tidak pernah dari isi pesan. Pesan yang mengubah data bisnis wajib membawa header `Idempotency-Key` (disimpan 7 hari; pengecualian: permintaan slot unggah berkas, yang jawabannya memuat URL bertanda tangan dan tidak disimpan, sehingga kiriman ulang menghasilkan slot baru): kiriman ulang dengan kunci dan isi yang sama mendapat jawaban yang sama tanpa efek kedua, kunci yang sama dengan isi berbeda dijawab 409 `3006`. Setiap pesan divalidasi utuh dan diterapkan dalam satu transaksi: satu isian salah menolak seluruh pesan (422 `1001`, `errors` per isian). Batas: badan 524.288 byte, batas laju per klien (429 `1006`). Waktu RFC 3339 dengan offset zona. Format respons: ADR-034. Pesan keluar dari Ruang Sehat ke endpoint webhook terdaftar rekanan (badan `PartnerWebhookEnvelope`, tanda tangan HMAC-SHA256, percobaan ulang) didokumentasikan per jenis pesan di bagian `webhooks`.",
         version = env!("CARGO_PKG_VERSION")
     ),
     components(schemas(
+        crate::modules::integration_gateway::api::PartnerWebhookEnvelope,
         crate::modules::ordering::api::PatientRegistrationPaidData,
-        crate::modules::ordering::api::PatientRegistrationSchedule
+        crate::modules::ordering::api::PatientRegistrationSchedule,
+        crate::modules::corporate::api::CorporateOrderPaidData,
+        crate::modules::corporate::api::CorporateOrderScheduledData,
+        crate::modules::corporate::api::CorporateOrderSchedule,
+        crate::modules::corporate::api::CorporateOrderLocation,
+        crate::modules::corporate::api::CorporateOrderParticipant,
+        crate::modules::corporate::api::CorporateOrderCancelledData
     )),
     tags(
         (name = "partner-slots", description = "Slot dan kuota dari sistem rekanan: perubahan, snapshot per layanan, dan baca slot (US-1402)"),
         (name = "partner-corporate-orders", description = "Kehadiran peserta pesanan korporat dari klinik pelaksana (US-1917 AC4, US-1912)"),
         (name = "partner-registrations", description = "Status check-in dan selesai pendaftaran klinik/lab pasien dari sistem rekanan (US-404, US-1404)"),
-        (name = "partner-lab-results", description = "Hasil lab berupa PDF dari sistem lab rekanan: slot unggah bertanda tangan lalu pesan hasil, koreksi sebagai versi baru (US-901)")
+        (name = "partner-lab-results", description = "Hasil lab berupa PDF dari sistem lab rekanan: slot unggah bertanda tangan lalu pesan hasil, koreksi sebagai versi baru (US-901)"),
+        (name = "partner-webhooks", description = "Pesan keluar dari Ruang Sehat ke endpoint webhook terdaftar rekanan (ADR-014 butir 2-4; TD-1321)")
     ),
-    modifiers(&BearerAuth)
+    modifiers(&BearerAuth, &PartnerWebhooks)
 )]
 pub struct PartnerApiDoc;
+
+/// Satu webhook partner-v1: kunci di bagian `webhooks` = nilai `message_type`.
+struct PartnerWebhook {
+    message_type: &'static str,
+    summary: &'static str,
+    description: &'static str,
+    /// Skema `data`: satu komponen, atau beberapa dengan pembeda `order_kind` (nilai, komponen).
+    data: &'static [(&'static [&'static str], &'static str)],
+}
+
+/// Webhook partner-v1, satu per [`crate::modules::integration_gateway::api::OutboundMessageType`] (test
+/// `every_outbound_message_type_is_documented_as_a_webhook`).
+const PARTNER_WEBHOOKS: [PartnerWebhook; 4] = [
+    PartnerWebhook {
+        message_type: "order_paid",
+        summary: "Pesanan terbayar",
+        description: "Dikirim ke rekanan pelaksana saat pesanan lunas. Isi `data` menurut `order_kind`: pendaftaran klinik/lab pasien (`clinic_registration`/`lab_registration`, US-402 AC2) saat pesanan menjadi Terkonfirmasi, dicoba ulang sampai diterima atau sampai jadwal mulai; pesanan korporat (`corporate`, US-1911 AC4) saat invoice Lunas, dicoba ulang sampai diterima. Tanpa data pribadi.",
+        data: &[
+            (
+                &["clinic_registration", "lab_registration"],
+                "PatientRegistrationPaidData",
+            ),
+            (&["corporate"], "CorporateOrderPaidData"),
+        ],
+    },
+    PartnerWebhook {
+        message_type: "order_scheduled",
+        summary: "Pesanan korporat terjadwal",
+        description: "Dikirim ke klinik pelaksana saat pesanan korporat menjadi Terjadwal (US-1917 AC1): jadwal, lokasi, dan data peserta minimal. `participants[].participant_ref` adalah rujukan peserta untuk `POST /partner/v1/corporate-attendance` dan `POST /partner/v1/corporate-lab-results`. Memuat data pribadi (nama dan tanggal lahir peserta); himpunan data peserta minimal masih menunggu keputusan legal `[TIDAK DIKETAHUI]` (L-17). Dicoba ulang sampai diterima atau sampai jadwal mulai.",
+        data: &[(&["corporate"], "CorporateOrderScheduledData")],
+    },
+    PartnerWebhook {
+        message_type: "order_rescheduled",
+        summary: "Jadwal pesanan korporat diubah",
+        description: "Dikirim ke klinik pelaksana saat Layanan Pelanggan mengubah jadwal pesanan korporat Terjadwal (KEPUTUSAN-1791). Isi sama dengan `order_scheduled` untuk jadwal berlaku ditambah `schedule.revision` (naik per perubahan; pakai revisi terbesar bila pesan tiba tidak berurutan), sehingga satu pesan cukup walau pesan jadwal sebelumnya tidak sampai. Memuat data pribadi peserta seperti `order_scheduled`. Dicoba ulang sampai diterima atau sampai jadwal mulai.",
+        data: &[(&["corporate"], "CorporateOrderScheduledData")],
+    },
+    PartnerWebhook {
+        message_type: "order_cancelled",
+        summary: "Pesanan korporat dihentikan",
+        description: "Dikirim ke klinik pelaksana saat pesanan korporat Ditutup manual (US-1925 AC6, `reason_code` `closed_manually`): rekanan menghentikan pelaksanaan dan melepas slot. Hanya rujukan pesanan; tanpa nominal, alasan internal, atau data peserta. Dicoba ulang sampai diterima. Pembatalan pesanan pasien tidak mengirim pesan ini (pesanan pasien baru dikirim ke rekanan setelah lunas).",
+        data: &[(&["corporate"], "CorporateOrderCancelledData")],
+    },
+];
+
+/// Bagian `webhooks` OpenAPI 3.1 Partner Integration API v1 (TD-1321; ADR-014 butir 2-4): pesan keluar yang dikirim
+/// pekerja outbox `integration_gateway` ke endpoint webhook terdaftar rekanan. Nama header, jendela tanda tangan, batas
+/// waktu, dan jeda percobaan ulang di sini mengikuti konstanta modul itu.
+struct PartnerWebhooks;
+
+impl PartnerWebhooks {
+    fn header(name: &str, description: &str) -> utoipa::openapi::path::Parameter {
+        use utoipa::openapi::Required;
+        use utoipa::openapi::path::{ParameterBuilder, ParameterIn};
+        use utoipa::openapi::schema::{ObjectBuilder, Type};
+        ParameterBuilder::new()
+            .name(name)
+            .parameter_in(ParameterIn::Header)
+            .required(Required::True)
+            .description(Some(description))
+            .schema(Some(ObjectBuilder::new().schema_type(Type::String)))
+            .build()
+    }
+
+    fn body(w: &PartnerWebhook) -> utoipa::openapi::schema::Schema {
+        use utoipa::openapi::schema::{
+            AllOfBuilder, Discriminator, ObjectBuilder, OneOfBuilder, Ref, Schema, Type,
+        };
+        let data: utoipa::openapi::RefOr<Schema> = match w.data {
+            [(_, one)] => Ref::from_schema_name(*one).into(),
+            many => {
+                let mut one_of = OneOfBuilder::new();
+                for (_, name) in many {
+                    one_of = one_of.item(Ref::from_schema_name(*name));
+                }
+                let mapping = many.iter().flat_map(|(kinds, name)| {
+                    kinds
+                        .iter()
+                        .map(move |k| (*k, format!("#/components/schemas/{name}")))
+                });
+                Schema::OneOf(
+                    one_of
+                        .discriminator(Some(Discriminator::with_mapping("order_kind", mapping)))
+                        .build(),
+                )
+                .into()
+            }
+        };
+        let specific = ObjectBuilder::new()
+            .schema_type(Type::Object)
+            .property(
+                "message_type",
+                ObjectBuilder::new()
+                    .schema_type(Type::String)
+                    .enum_values(Some([w.message_type])),
+            )
+            .property("data", data);
+        Schema::AllOf(
+            AllOfBuilder::new()
+                .item(Ref::from_schema_name("PartnerWebhookEnvelope"))
+                .item(specific)
+                .build(),
+        )
+    }
+
+    fn operation(w: &PartnerWebhook) -> utoipa::openapi::path::Operation {
+        use crate::modules::integration_gateway::api::{
+            HEADER_CORRELATION_ID, HEADER_IDEMPOTENCY_KEY, HEADER_SIGNATURE, HEADER_TIMESTAMP,
+            SIGNATURE_MAX_AGE, WEBHOOK_TIMEOUT,
+        };
+        use utoipa::openapi::Required;
+        use utoipa::openapi::content::ContentBuilder;
+        use utoipa::openapi::path::OperationBuilder;
+        use utoipa::openapi::request_body::RequestBodyBuilder;
+        use utoipa::openapi::response::Response;
+        let max_age = SIGNATURE_MAX_AGE.whole_minutes();
+        OperationBuilder::new()
+            .tag("partner-webhooks")
+            .operation_id(Some(format!("partner_webhook_{}", w.message_type)))
+            .summary(Some(w.summary))
+            .description(Some(w.description))
+            .parameter(Self::header(
+                HEADER_IDEMPOTENCY_KEY,
+                "Sama dengan `event_id`; sama di setiap percobaan ulang. Jangan memproses ulang nilai yang sudah diterima; jawaban selain 2xx membuat pesan dicoba ulang.",
+            ))
+            .parameter(Self::header(
+                HEADER_TIMESTAMP,
+                &format!("Waktu penandatanganan, detik Unix (dibuat ulang setiap percobaan). Tolak bila selisihnya dengan jam penerima lebih dari {max_age} menit."),
+            ))
+            .parameter(Self::header(
+                HEADER_SIGNATURE,
+                &format!("`v1=` + HMAC-SHA256 heksadesimal huruf kecil atas `<{HEADER_TIMESTAMP}>.<badan mentah>` dengan rahasia tanda tangan per rekanan. Bandingkan dengan perbandingan waktu-konstan; tolak bila tidak cocok."),
+            ))
+            .parameter(Self::header(
+                HEADER_CORRELATION_ID,
+                "ID korelasi untuk penelusuran dukungan; tidak bermakna bisnis.",
+            ))
+            .request_body(Some(
+                RequestBodyBuilder::new()
+                    .required(Some(Required::True))
+                    .description(Some("`application/json`. Isi `data` disusun dari data terkini saat dikirim, jadi kiriman ulang dengan `event_id` yang sama dapat memuat data yang lebih baru (mis. peserta yang dihapus tidak ikut)."))
+                    .content(
+                        "application/json",
+                        ContentBuilder::new().schema(Some(Self::body(w))).build(),
+                    )
+                    .build(),
+            ))
+            .response("2XX", Response::new("Pesan diterima; tidak dikirim lagi. Isi jawaban tidak dipakai."))
+            .response(
+                "default",
+                Response::new(format!(
+                    "Status lain (termasuk 3xx: pengalihan tidak diikuti), koneksi gagal, atau tanpa jawaban dalam {} detik = gagal: pesan dicoba ulang dengan `event_id` yang sama, jeda 1, 2, 4, ... menit maksimal 30 menit, sampai diterima atau batas pesan (lihat deskripsi webhook); setelah batas, pesan dihentikan.",
+                    WEBHOOK_TIMEOUT.as_secs()
+                )),
+            )
+            .build()
+    }
+}
+
+impl Modify for PartnerWebhooks {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        use utoipa::openapi::path::{HttpMethod, PathItem, PathsBuilder};
+        let mut webhooks = PathsBuilder::new();
+        for w in &PARTNER_WEBHOOKS {
+            webhooks = webhooks.path(
+                w.message_type,
+                PathItem::new(HttpMethod::Post, Self::operation(w)),
+            );
+        }
+        openapi.webhooks = Some(webhooks.build());
+    }
+}
 
 /// Dasar spesifikasi API korporat (HR perusahaan, realm `korporat`, `/v1/corporate/`); path dari anotasi
 /// handler modul. Dipanggil server BFF `web/korporat` (ADR-027 butir 3).
@@ -341,4 +521,57 @@ pub fn generate() -> Result<Vec<(&'static str, String)>, serde_json::Error> {
         out.push((name, json));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modules::integration_gateway::api::OutboundMessageType;
+    use serde_json::Value;
+
+    // trace: TD-1321 (setiap jenis pesan keluar punya entri `webhooks` dengan skema `data` yang terbit)
+    #[test]
+    fn every_outbound_message_type_is_documented_as_a_webhook() {
+        // Varian baru tanpa entri di PARTNER_WEBHOOKS menggagalkan kompilasi di sini.
+        let all = |t: OutboundMessageType| match t {
+            OutboundMessageType::OrderPaid
+            | OutboundMessageType::OrderCancelled
+            | OutboundMessageType::OrderScheduled
+            | OutboundMessageType::OrderRescheduled => t.as_str(),
+        };
+        let mut expected = [
+            OutboundMessageType::OrderPaid,
+            OutboundMessageType::OrderCancelled,
+            OutboundMessageType::OrderScheduled,
+            OutboundMessageType::OrderRescheduled,
+        ]
+        .map(all)
+        .to_vec();
+        let mut documented: Vec<&str> = PARTNER_WEBHOOKS.iter().map(|w| w.message_type).collect();
+        documented.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(documented, expected);
+
+        let (_, json) = generate()
+            .unwrap()
+            .into_iter()
+            .find(|(n, _)| *n == "partner-v1.json")
+            .unwrap();
+        let spec: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(spec["openapi"], "3.1.0");
+        let webhooks = spec["webhooks"].as_object().unwrap();
+        assert_eq!(webhooks.len(), PARTNER_WEBHOOKS.len());
+        let schemas = spec["components"]["schemas"].as_object().unwrap();
+        assert!(schemas.contains_key("PartnerWebhookEnvelope"));
+        for w in &PARTNER_WEBHOOKS {
+            assert!(
+                webhooks[w.message_type]["post"].is_object(),
+                "{}",
+                w.message_type
+            );
+            for (_, name) in w.data {
+                assert!(schemas.contains_key(*name), "{name}");
+            }
+        }
+    }
 }

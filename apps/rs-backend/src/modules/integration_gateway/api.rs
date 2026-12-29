@@ -20,8 +20,8 @@ pub use super::outbound::{
     AvailabilityOutcome, AvailabilityRequest, CheckItem, Delivery, DeliveryReceipt, EndpointUrl,
     HEADER_CORRELATION_ID, HEADER_IDEMPOTENCY_KEY, HEADER_SIGNATURE, HEADER_TIMESTAMP, ItemQuote,
     OutboundError, OutboundFuture, OutboundMessageType, PartnerHold, PartnerOutboundPort,
-    SIGNATURE_MAX_AGE, SYNC_CHECK_TIMEOUT, SignatureRejection, WEBHOOK_TIMEOUT, is_public_ip,
-    parse_endpoint_url, signature_header, verify_signature,
+    PartnerWebhookEnvelope, SIGNATURE_MAX_AGE, SYNC_CHECK_TIMEOUT, SignatureRejection,
+    WEBHOOK_TIMEOUT, is_public_ip, parse_endpoint_url, signature_header, verify_signature,
 };
 pub use super::outbound_http::PartnerHttpClient;
 pub use super::outbound_service::{

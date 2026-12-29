@@ -22,6 +22,18 @@ pub(super) fn refund_finance() -> Policy {
     Policy::rs_admin(&[AdminSubRole::Finance])
 }
 
+/// Daftar pengajuan pembalikan kewajiban rekanan Selesai beserta alasannya (TD-2740, keputusan owner P1 2026-12-28):
+/// Keuangan (pengaju) dan Super Admin (pemutus) membaca. Sub-peran lain `403` (tercatat middleware), realm lain `401`.
+pub(super) fn obligation_reversal_requests() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::Finance, AdminSubRole::SuperAdmin])
+}
+
+/// Keputusan atas pengajuan pembalikan kewajiban rekanan Selesai (keputusan owner P1 2026-12-28): hanya Super Admin;
+/// Keuangan dan sub-peran lain `403`. Pemutus bukan pengaju diperiksa per objek di service (`3235`).
+pub(super) fn obligation_reversal_decision() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::SuperAdmin])
+}
+
 /// Laporan transaksi pasien dan ringkasannya (US-811 AC1; test-plan TC-US-811-2): Keuangan dan Super Admin membaca.
 /// Sub-peran lain `403` (tercatat middleware), realm lain `401`. Layanan Pelanggan (hanya pesanan terkait klaim atau
 /// tiket miliknya) menunggu modul klaim (US-807), jadi belum diberi akses.

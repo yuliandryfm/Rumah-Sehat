@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_obligation (id, created_by, refund_id, partner_id, liability_group, amount_idr, reverses_partner_obligation_id, partner_obligation_reversal_request_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int8",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3a7bc0422a733cd6efcf7a052b9c6e9d27c218905b99c4a5e0dc0d20a86cd8b7"
+}

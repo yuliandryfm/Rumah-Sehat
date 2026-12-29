@@ -167,6 +167,17 @@ pub enum RefundFinanceError {
     StatusConflict,
     /// Refund pernah dikirim ke payment gateway sehingga tidak dapat dicatat sebagai transfer manual (409 `3232`).
     SentToProvider,
+    /// Kewajiban Selesai dibalik langsung tanpa pengajuan yang disetujui (409 `3233`, TD-2740).
+    ReversalNeedsApproval,
+    /// Kewajiban masih punya pengajuan pembalikan yang menunggu keputusan (409 `3234`).
+    ReversalPending,
+    /// Super Admin memutuskan pengajuan yang ia ajukan sendiri (409 `3235`, pemisahan tugas).
+    ReversalSelfDecision,
+    /// Pengajuan pembalikan sudah diputuskan (409 `3204`).
+    AlreadyDecided,
+    /// Pengganti atas kewajiban yang belum dibalik, atas pengganti (hanya sekali), atau yang sudah punya pengganti lain
+    /// (409 `3236`).
+    ReissueNotAllowed,
     /// PostgreSQL tidak tersedia (503 `9003`).
     Database,
     /// Galat tak terduga (500 `9001`); sumbernya hanya untuk log.
@@ -184,6 +195,13 @@ impl fmt::Display for RefundFinanceError {
             Self::Validation(_) => f.write_str("data tidak valid"),
             Self::StatusConflict => f.write_str("konflik status"),
             Self::SentToProvider => f.write_str("refund sudah dikirim ke penyedia"),
+            Self::ReversalNeedsApproval => {
+                f.write_str("pembalikan kewajiban Selesai perlu persetujuan")
+            }
+            Self::ReversalPending => f.write_str("pengajuan pembalikan masih menunggu"),
+            Self::ReversalSelfDecision => f.write_str("pengaju tidak dapat memutuskan"),
+            Self::AlreadyDecided => f.write_str("pengajuan sudah diputuskan"),
+            Self::ReissueNotAllowed => f.write_str("kewajiban pengganti tidak diizinkan"),
             Self::Database => f.write_str("database tidak tersedia"),
             Self::Internal(what) => write!(f, "galat internal: {what}"),
         }
@@ -203,6 +221,11 @@ impl ApiError for RefundFinanceError {
             Self::Validation(_) => codes::INVALID,
             Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::SentToProvider => codes::REFUND_SENT_TO_PROVIDER,
+            Self::ReversalNeedsApproval => codes::PARTNER_OBLIGATION_REVERSAL_NEEDS_APPROVAL,
+            Self::ReversalPending => codes::PARTNER_OBLIGATION_REVERSAL_PENDING,
+            Self::ReversalSelfDecision => codes::PARTNER_OBLIGATION_REVERSAL_SELF_DECISION,
+            Self::AlreadyDecided => codes::ALREADY_DECIDED,
+            Self::ReissueNotAllowed => codes::PARTNER_OBLIGATION_REISSUE_NOT_ALLOWED,
             Self::Database => codes::UNAVAILABLE,
             Self::Internal(_) => codes::INTERNAL,
         }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.patient_order_id, r.amount_idr, a.gateway_order_ref,\n                  (SELECT o.partner_id FROM app.partner_obligation o\n                    WHERE o.refund_id = r.id AND o.reverses_partner_obligation_id IS NULL) AS \"partner_id?\"\n             FROM app.refund r JOIN app.payment_attempt a ON a.id = r.payment_attempt_id\n            WHERE r.id = $1",
+  "query": "SELECT r.patient_order_id, r.amount_idr, a.gateway_order_ref,\n                  (SELECT o.partner_id FROM app.partner_obligation o\n                    WHERE o.refund_id = r.id AND o.reverses_partner_obligation_id IS NULL\n                      AND o.reissues_partner_obligation_id IS NULL) AS \"partner_id?\"\n             FROM app.refund r JOIN app.payment_attempt a ON a.id = r.payment_attempt_id\n            WHERE r.id = $1",
   "describe": {
     "columns": [
       {
@@ -55,5 +55,5 @@
       null
     ]
   },
-  "hash": "502a53a2ca34acc1fe9f1f701e5a3b41fc4f2e9933e60fc7efc5ccd7237f8378"
+  "hash": "9fe848072e247201f94cd966d89aa92122f409f02e175a595b0bef593de737a0"
 }

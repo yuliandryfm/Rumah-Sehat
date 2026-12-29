@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_obligation_reversal_request (id, requested_by, partner_obligation_id, from_status, from_version, reason_enc, data_key_id) VALUES ($1, $2, $3, 'settled', $4, $5, $6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Bytea",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eb0147385b51e20d2882870c5fd31160520a29ff71ba3aa258c475761d7f3079"
+}

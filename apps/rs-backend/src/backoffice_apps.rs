@@ -77,6 +77,7 @@ const BY_PREFIX: &[(&str, AdminApp)] = &[
     // antrean refund manual TD-1205.
     ("refunds", AdminApp::General),
     ("partner-obligations", AdminApp::General),
+    ("partner-obligation-reversal-requests", AdminApp::General),
     ("patient-transactions", AdminApp::General),
     ("tax-settings", AdminApp::General),
     ("tax-rates", AdminApp::General),

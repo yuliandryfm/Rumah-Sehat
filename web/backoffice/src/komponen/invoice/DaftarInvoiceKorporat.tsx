@@ -38,10 +38,18 @@ export function DaftarInvoiceKorporat({ csrfToken, klien, status }: DaftarInvoic
   const [info, setInfo] = useState<string | null>(null);
   const [sibuk, setSibuk] = useState(false);
   const pemicu = useRef<HTMLButtonElement | null>(null);
+  /**
+   * Token muat (TD-596, pola AntreanPemulihan): setiap pemuatan halaman pertama (saringan `status` berganti, muat ulang
+   * sesudah penggantian) menaikkan nomor; "Muat lebih banyak" memakai nomor yang berlaku. Jawaban yang datang sesudah
+   * nomor berganti dibuang, jadi daftar saringan lama tidak menimpa daftar saringan baru.
+   */
+  const urutan = useRef(0);
 
   const muat = useCallback(
     async (cursor?: string): Promise<void> => {
+      const nomor = cursor === undefined ? ++urutan.current : urutan.current;
       const h = await api.daftar(cursor, status);
+      if (nomor !== urutan.current) return;
       if (!h.ok) {
         setGalat(h);
         return;
@@ -54,6 +62,10 @@ export function DaftarInvoiceKorporat({ csrfToken, klien, status }: DaftarInvoic
   );
 
   useEffect(() => {
+    // Saringan berganti: daftar lama tidak tampil di bawah label saringan baru selama memuat.
+    setItem(null);
+    setBerikut(null);
+    setGalat(null);
     void muat();
   }, [muat]);
 

@@ -87,6 +87,88 @@ BEGIN
   RAISE NOTICE 'LULUS NEG pemeriksa %', p_label;
 END $f$;
 
+-- uji_pengisian(pengisian, role, periksa, baris, sebelum): test migrasi pengisian (backfill) terhadap "data sebelum
+-- migrasi" (TD-2806, docs/coding-standards.md §7.6). Blok pengisian diambil apa adanya dari berkas migrasi oleh
+-- scripts/db-migrations-check.sh (baris `-- blok-migrasi: <variabel> <berkas> <penanda>` di berkas test; teks di
+-- antara `-- <penanda>-mulai` dan `-- <penanda>-selesai`), jadi yang diuji adalah pernyataan yang benar-benar
+-- dijalankan migrasi, bukan salinannya. Di dalam sub-transaksi:
+--   1. sebelum (opsional, superuser): membangun keadaan sebelum migrasi yang tidak dapat dibuat lewat fixture biasa,
+--      mis. menyingkirkan baris yang sudah dibuat pengisian saat migrasi diterapkan. session_replication_role =
+--      replica HANYA bila tidak terhindarkan (tabel T berpenolak); lebih baik fixture baru yang belum tersentuh;
+--   2. pengisian dijalankan sebagai role (pemilik skema `rs_migration`, sama dengan migrasi sungguhan) DUA kali:
+--      putaran pertama wajib mengenai `baris` baris (bila tidak NULL), putaran kedua wajib 0 baris (idempoten);
+--   3. periksa (superuser): query yang mengembalikan temuan text (kosong = sesuai harapan).
+-- Semua perubahan dibatalkan. Mengembalikan temuan (pola pemeriksa: kosong = lulus), sehingga dapat dipakai dengan
+-- uji_nol (kasus nyata) dan untuk test negatif atas blok yang sengaja dirusak (uji_ganti). Galat SQL selain temuan
+-- tidak ditangkap: blok yang gagal dijalankan menggagalkan berkas test.
+CREATE FUNCTION pg_temp.uji_pengisian(p_pengisian text, p_role text, p_periksa text, p_baris integer DEFAULT NULL,
+                                      p_sebelum text DEFAULT NULL) RETURNS SETOF text
+LANGUAGE plpgsql AS $f$
+DECLARE
+  n1        bigint;
+  n2        bigint;
+  v_temuan  text[] := '{}';
+  v_periksa text[];
+BEGIN
+  IF coalesce(btrim(p_pengisian), '') = '' THEN
+    RAISE EXCEPTION 'GAGAL uji_pengisian: blok pengisian kosong';
+  END IF;
+  BEGIN
+    IF p_sebelum IS NOT NULL THEN
+      EXECUTE p_sebelum;
+      -- Catatan DBA M1ak N1: pengisian tidak boleh berjalan tanpa FK/trigger.
+      IF current_setting('session_replication_role') <> 'origin' THEN
+        RAISE EXCEPTION 'GAGAL uji_pengisian: langkah sebelum meninggalkan session_replication_role=%',
+          current_setting('session_replication_role');
+      END IF;
+    END IF;
+    EXECUTE format('SET LOCAL ROLE %I', p_role);
+    EXECUTE p_pengisian;
+    GET DIAGNOSTICS n1 = ROW_COUNT;
+    EXECUTE p_pengisian;
+    GET DIAGNOSTICS n2 = ROW_COUNT;
+    RESET ROLE;
+    IF p_baris IS NOT NULL AND n1 <> p_baris THEN
+      v_temuan := v_temuan || format('putaran pertama mengenai %s baris (diharapkan %s)', n1, p_baris);
+    END IF;
+    IF n2 <> 0 THEN
+      v_temuan := v_temuan || format('putaran kedua mengenai %s baris (tidak idempoten)', n2);
+    END IF;
+    EXECUTE format('SELECT coalesce(array_agg(t), ''{}'') FROM (%s) AS q(t)', p_periksa) INTO v_periksa;
+    v_temuan := v_temuan || v_periksa;
+    RAISE EXCEPTION USING ERRCODE = 'P0099', MESSAGE = 'batalkan';
+  EXCEPTION WHEN SQLSTATE 'P0099' THEN
+    NULL;
+  END;
+  RETURN QUERY SELECT unnest(v_temuan);
+END $f$;
+
+-- uji_ganti(teks, cari, ganti): teks dengan tepat satu kemunculan `cari` diganti `ganti`; gagal bila `cari` tidak
+-- muncul tepat sekali (test negatif "blok dirusak" tidak boleh lulus diam-diam karena perusakannya tidak terjadi).
+CREATE FUNCTION pg_temp.uji_ganti(p_teks text, p_cari text, p_ganti text) RETURNS text
+LANGUAGE plpgsql AS $f$
+DECLARE
+  n integer := (length(p_teks) - length(replace(p_teks, p_cari, ''))) / length(p_cari);
+BEGIN
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'GAGAL uji_ganti: "%" muncul % kali (diharapkan 1)', p_cari, n;
+  END IF;
+  RETURN replace(p_teks, p_cari, p_ganti);
+END $f$;
+
+-- uji_harap_temuan(label, temuan[], pola): test negatif atas pemeriksa yang mengembalikan temuan (mis. uji_pengisian
+-- dengan blok yang sengaja dirusak): lulus hanya bila ada temuan dan gabungannya cocok pola.
+CREATE FUNCTION pg_temp.uji_harap_temuan(p_label text, p_temuan text[], p_pola text) RETURNS void
+LANGUAGE plpgsql AS $f$
+DECLARE
+  v_gabung text := coalesce(array_to_string(p_temuan, ' | '), '');
+BEGIN
+  IF v_gabung = '' OR v_gabung !~ p_pola THEN
+    RAISE EXCEPTION 'GAGAL NEG pemeriksa %: temuan "%" (diharapkan /%/)', p_label, v_gabung, p_pola;
+  END IF;
+  RAISE NOTICE 'LULUS NEG pemeriksa %', p_label;
+END $f$;
+
 -- ---------------------------------------------------------------------------------------------
 -- T-01 nama objek (§1.1, §1.2): prefiks, snake_case, panjang <= 60 byte.
 -- Dikecualikan: tabel catatan sqlx (_sqlx_migrations, nama dari sqlx), constraint NOT NULL

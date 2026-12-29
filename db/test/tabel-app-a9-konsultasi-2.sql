@@ -122,6 +122,16 @@ SELECT pg_temp.uji_tolak('A9 NEG TD-1312: kode snapshot berbeda dari baris param
   '23503', 'fk_order_parameter_snapshot_business_parameter_value');
 SELECT pg_temp.uji_boleh('A9 TD-1312: snapshot PB-01 konsultasi = salinan baris parameter', 'rs_api',
   'INSERT INTO app.order_parameter_snapshot (id, order_price_lock_id, business_parameter_id, param_code, scope_key, value_number, unit) SELECT gen_random_uuid(), ''00000000-0000-7000-8000-000000a9b092'', b.id, b.param_code, b.scope_key, b.value_number, b.unit FROM app.business_parameter b WHERE b.param_code = ''pb_01'' AND b.scope_key = ''consultation'' AND b.deleted_at IS NULL ORDER BY b.effective_from DESC LIMIT 1', 1);
+-- Salinan PB-01 berlingkup jenis pesanan harga terkunci (TD-2805, migrasi 20261229100000): harga terkunci a9b092 milik
+-- pesanan konsultasi O3, jadi PB-01 lingkup klinik/lab ditolak; PB-02 (lingkup kosong) tidak disentuh penjaga ini.
+SELECT pg_temp.uji_tolak('A8.8 NEG TD-2805: salinan PB-01 lingkup clinic_registration untuk harga terkunci konsultasi', 'rs_api',
+  'INSERT INTO app.order_parameter_snapshot (id, order_price_lock_id, business_parameter_id, param_code, scope_key, value_number, unit) SELECT gen_random_uuid(), ''00000000-0000-7000-8000-000000a9b092'', b.id, b.param_code, b.scope_key, b.value_number, b.unit FROM app.business_parameter b WHERE b.param_code = ''pb_01'' AND b.scope_key = ''clinic_registration'' AND b.deleted_at IS NULL AND b.effective_from <= now() ORDER BY b.effective_from DESC LIMIT 1',
+  '23514', 'ck_order_parameter_snapshot_pb01_scope');
+SELECT pg_temp.uji_tolak('A8.8 NEG TD-2805: salinan PB-01 lingkup lab_registration untuk harga terkunci konsultasi', 'rs_api',
+  'INSERT INTO app.order_parameter_snapshot (id, order_price_lock_id, business_parameter_id, param_code, scope_key, value_number, unit) SELECT gen_random_uuid(), ''00000000-0000-7000-8000-000000a9b092'', b.id, b.param_code, b.scope_key, b.value_number, b.unit FROM app.business_parameter b WHERE b.param_code = ''pb_01'' AND b.scope_key = ''lab_registration'' AND b.deleted_at IS NULL AND b.effective_from <= now() ORDER BY b.effective_from DESC LIMIT 1',
+  '23514', 'ck_order_parameter_snapshot_pb01_scope');
+SELECT pg_temp.uji_boleh('A8.8 TD-2805: salinan PB-02 (lingkup kosong) tidak disentuh penjaga lingkup PB-01', 'rs_api',
+  'INSERT INTO app.order_parameter_snapshot (id, order_price_lock_id, business_parameter_id, param_code, scope_key, value_number, unit) SELECT gen_random_uuid(), ''00000000-0000-7000-8000-000000a9b092'', b.id, b.param_code, b.scope_key, b.value_number, b.unit FROM app.business_parameter b WHERE b.param_code = ''pb_02'' AND b.deleted_at IS NULL AND b.effective_from <= now() ORDER BY b.effective_from DESC LIMIT 1', 1);
 -- 3. Kursor job acuan consultation_unpaid (TD-1380, DD A8.14, migrasi 20261225810000): kelas O, rs_app S/I/U/D, satu
 -- baris per sweep_name, UPSERT tidak pernah mundur, tanpa data pribadi.
 SELECT pg_temp.uji_nol('A8.14 order_sweep_cursor: komentar kelas O modul pemesanan',

@@ -26,6 +26,10 @@
 //!
 //! ## Kontrak `order_scheduled` (US-1917; badan webhook ADR-014: `event_id`, `message_type`, `occurred_at`, `data`)
 //!
+//! Skema yang sama diterbitkan di bagian `webhooks` `openapi/partner-v1.json` (TD-1321) dari struktur yang dipakai
+//! penyusun: [`CorporateOrderScheduledData`] (juga `order_rescheduled`), [`CorporateOrderPaidData`], dan
+//! [`CorporateOrderCancelledData`].
+//!
 //! | Field `data` | Tipe | Isi |
 //! | --- | --- | --- |
 //! | `order_kind` | string | selalu `corporate` |
@@ -65,10 +69,134 @@ use crate::modules::integration_gateway::api::{
 };
 use audit::{Code, Subject};
 use foundation::{CorrelationId, Sensitive, Uuid, new_id};
-use serde_json::json;
+use serde::Serialize;
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+use utoipa::ToSchema;
+
+// ------------------------------------------------------------------------------------------------ kontrak `data`
+//
+// Struktur di bawah adalah isi `data` yang benar-benar diserialisasi penyusun pesan, sekaligus skema komponen yang
+// diterbitkan di bagian `webhooks` `openapi/partner-v1.json` (TD-1321): kontrak dan kode tidak dapat berbeda.
+
+/// Lokasi pelaksanaan pesanan korporat di pesan keluar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct CorporateOrderLocation {
+    /// `onsite` (di lokasi perusahaan) atau `partner_site` (di lokasi rekanan).
+    #[schema(example = "onsite")]
+    pub kind: String,
+    /// Alamat on-site; `null` untuk lokasi di rekanan.
+    #[schema(required, example = "Jl. Contoh No. 1")]
+    pub address: Option<String>,
+}
+
+/// Objek `data` webhook `order_paid` untuk pesanan korporat (US-1911 AC4; ADR-014 butir 2 catatan 2026-12-09): isi
+/// minimal pesanan, paket, lokasi, jumlah peserta ditagih, dan status lunas. Tanpa data pribadi dan tanpa data peserta.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct CorporateOrderPaidData {
+    /// Selalu `corporate`.
+    #[schema(example = "corporate")]
+    pub order_kind: &'static str,
+    /// ID pesanan korporat (UUID); sama di semua pesan pesanan ini.
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    pub corporate_order_id: String,
+    /// Nama layanan/paket yang terkunci saat konfirmasi pesanan.
+    #[schema(example = "Paket MCU dasar")]
+    pub service_name: String,
+    /// Lokasi pelaksanaan.
+    pub location: CorporateOrderLocation,
+    /// Jumlah peserta yang ditagih.
+    #[schema(example = 25, minimum = 0)]
+    pub billed_participants: i32,
+    /// Selalu `paid`.
+    #[schema(example = "paid")]
+    pub payment_status: &'static str,
+    /// Waktu invoice pesanan menjadi Lunas.
+    #[schema(format = DateTime, example = "2027-01-05T02:00:00Z")]
+    pub paid_at: String,
+}
+
+/// Jadwal pesanan korporat di pesan `order_scheduled` dan `order_rescheduled`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct CorporateOrderSchedule {
+    /// Waktu mulai yang ditetapkan (UTC).
+    #[schema(format = DateTime, example = "2027-03-01T01:00:00Z")]
+    pub starts_at: String,
+    /// Zona waktu lokasi rekanan saat dijadwalkan (IANA, AB-40).
+    #[schema(example = "Asia/Jakarta")]
+    pub time_zone: String,
+    /// Hanya di `order_rescheduled` (KEPUTUSAN-1791): nomor revisi jadwal berlaku, mulai 1 dan naik per perubahan.
+    /// Pesan dengan revisi lebih kecil sudah usang.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = 1, minimum = 1)]
+    pub revision: Option<i32>,
+}
+
+/// Satu peserta di pesan `order_scheduled`/`order_rescheduled`: **data pribadi** minimal agar klinik dapat mengenali
+/// peserta di lokasi (konfirmasi identitas, US-1915 AC4). Himpunan field ini usulan teknis minimisasi sambil menunggu
+/// keputusan legal data peserta minimal `[TIDAK DIKETAHUI]` (L-17, PT-74); email, nomor HP, nomor induk karyawan, NIK,
+/// nama perusahaan, dan grup tidak dikirim.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct CorporateOrderParticipant {
+    /// ID peserta dalam pesanan ini (bukan ID peserta perusahaan; tidak dapat ditautkan antarpesanan atau
+    /// antarrekanan). Dipakai sebagai `participant_ref` di `POST /partner/v1/corporate-attendance` dan
+    /// `POST /partner/v1/corporate-lab-results`.
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    pub participant_ref: String,
+    /// Nama peserta (data pribadi).
+    #[schema(example = "Peserta Contoh")]
+    pub full_name: String,
+    /// Tanggal lahir peserta (data pribadi).
+    #[schema(format = Date, example = "1990-01-31")]
+    pub birth_date: String,
+}
+
+/// Objek `data` webhook `order_scheduled` (US-1917 AC1) dan `order_rescheduled` (KEPUTUSAN-1791) untuk pesanan
+/// korporat: pesanan, paket, jadwal, lokasi, dan data peserta minimal. `order_rescheduled` membawa isi lengkap untuk
+/// jadwal berlaku ditambah `schedule.revision`, sehingga satu pesan cukup walau pesan sebelumnya tidak sampai. Isi
+/// disusun saat dikirim: peserta yang dihapus atau dianonimkan setelah penjadwalan tidak ikut terkirim.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct CorporateOrderScheduledData {
+    /// Selalu `corporate`.
+    #[schema(example = "corporate")]
+    pub order_kind: &'static str,
+    /// ID pesanan korporat (UUID), sama dengan pesan `order_paid`.
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    pub corporate_order_id: String,
+    /// Nama layanan/paket yang terkunci saat konfirmasi pesanan.
+    #[schema(example = "Paket MCU dasar")]
+    pub service_name: String,
+    /// Jadwal berlaku.
+    pub schedule: CorporateOrderSchedule,
+    /// Lokasi pelaksanaan.
+    pub location: CorporateOrderLocation,
+    /// Jumlah peserta yang ditagih.
+    #[schema(example = 25, minimum = 0)]
+    pub billed_participants: i32,
+    /// Peserta pesanan, urut nama.
+    pub participants: Vec<CorporateOrderParticipant>,
+}
+
+/// Objek `data` webhook `order_cancelled` untuk pesanan korporat yang Ditutup manual (US-1925 AC6): rekanan
+/// menghentikan pelaksanaan dan melepas slot. Hanya rujukan pesanan dan kode alasan; tanpa nominal, alasan internal,
+/// atau data peserta.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct CorporateOrderCancelledData {
+    /// Selalu `corporate`.
+    #[schema(example = "corporate")]
+    pub order_kind: &'static str,
+    /// ID pesanan korporat (UUID).
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    pub corporate_order_id: String,
+    /// Kode alasan; saat ini hanya `closed_manually`.
+    #[schema(example = "closed_manually")]
+    pub reason_code: &'static str,
+}
+
+fn to_data<T: Serialize>(data: &T) -> Result<serde_json::Value, ComposeError> {
+    serde_json::to_value(data).map_err(|_| ComposeError::Gone)
+}
 
 /// Jenis entitas rujukan baris outbox pesanan korporat.
 pub const CORPORATE_ORDER_ENTITY: &str = "corporate_order";
@@ -235,11 +363,11 @@ async fn closed_order_partner(pool: &PgPool, order_id: Uuid) -> Result<Option<Uu
 }
 
 /// Isi pesan pesanan ditutup: rujukan pesanan dan kode alasan saja (tanpa nominal, alasan internal, atau peserta).
-fn compose_closed_data(order_id: Uuid) -> serde_json::Value {
-    json!({
-        "order_kind": "corporate",
-        "corporate_order_id": order_id.hyphenated().to_string(),
-        "reason_code": CLOSED_MANUALLY_REASON,
+fn compose_closed_data(order_id: Uuid) -> Result<serde_json::Value, ComposeError> {
+    to_data(&CorporateOrderCancelledData {
+        order_kind: "corporate",
+        corporate_order_id: order_id.hyphenated().to_string(),
+        reason_code: CLOSED_MANUALLY_REASON,
     })
 }
 
@@ -277,18 +405,18 @@ fn compose_data(order_id: Uuid, row: &PaidOrderRow) -> Result<serde_json::Value,
         .paid_at
         .format(&Rfc3339)
         .map_err(|_| ComposeError::Gone)?;
-    Ok(json!({
-        "order_kind": "corporate",
-        "corporate_order_id": order_id.hyphenated().to_string(),
-        "service_name": row.service_name,
-        "location": {
-            "kind": row.location_kind,
-            "address": row.onsite_address,
+    to_data(&CorporateOrderPaidData {
+        order_kind: "corporate",
+        corporate_order_id: order_id.hyphenated().to_string(),
+        service_name: row.service_name.clone(),
+        location: CorporateOrderLocation {
+            kind: row.location_kind.clone(),
+            address: row.onsite_address.clone(),
         },
-        "billed_participants": row.billed_participants,
-        "payment_status": "paid",
-        "paid_at": paid_at,
-    }))
+        billed_participants: row.billed_participants,
+        payment_status: "paid",
+        paid_at,
+    })
 }
 
 /// Pesanan Terjadwal beserta jadwalnya (US-1917). Pesanan yang tidak lagi Terjadwal (Selesai, Ditutup manual) tidak
@@ -379,35 +507,31 @@ fn compose_scheduled_data(
     let participants = participants
         .iter()
         .map(|p| {
-            Ok(json!({
-                "participant_ref": p.id.hyphenated().to_string(),
-                "full_name": p.full_name,
-                "birth_date": p.birth_date.format(date).map_err(|_| ComposeError::Gone)?,
-            }))
+            Ok(CorporateOrderParticipant {
+                participant_ref: p.id.hyphenated().to_string(),
+                full_name: p.full_name.clone(),
+                birth_date: p.birth_date.format(date).map_err(|_| ComposeError::Gone)?,
+            })
         })
         .collect::<Result<Vec<_>, ComposeError>>()?;
-    let mut data = json!({
-        "order_kind": "corporate",
-        "corporate_order_id": order_id.hyphenated().to_string(),
-        "service_name": row.service_name,
-        "schedule": {
-            "starts_at": starts_at,
-            "time_zone": row.time_zone,
+    to_data(&CorporateOrderScheduledData {
+        order_kind: "corporate",
+        corporate_order_id: order_id.hyphenated().to_string(),
+        service_name: row.service_name.clone(),
+        schedule: CorporateOrderSchedule {
+            starts_at,
+            time_zone: row.time_zone.clone(),
+            // Nomor revisi jadwal berlaku (1, 2, ...) hanya di `order_rescheduled`: klinik memakai yang terbesar bila
+            // pesan tiba tidak berurutan.
+            revision: rescheduled.then_some(row.revision),
         },
-        "location": {
-            "kind": row.location_kind,
-            "address": row.onsite_address,
+        location: CorporateOrderLocation {
+            kind: row.location_kind.clone(),
+            address: row.onsite_address.clone(),
         },
-        "billed_participants": row.billed_participants,
-        "participants": participants,
-    });
-    if rescheduled {
-        // Nomor revisi jadwal berlaku (1, 2, ...): klinik memakai yang terbesar bila pesan tiba tidak berurutan.
-        if let Some(schedule) = data.get_mut("schedule").and_then(|v| v.as_object_mut()) {
-            schedule.insert("revision".into(), json!(row.revision));
-        }
-    }
-    Ok(data)
+        billed_participants: row.billed_participants,
+        participants,
+    })
 }
 
 /// Pengungkapan E-17 pesan `order_scheduled`: objek pesanan, jenis data, dan subjek setiap peserta yang dikirim.
@@ -512,7 +636,7 @@ impl CorporateOrderComposer {
             return Err(ComposeError::Gone);
         }
         Ok(ComposedMessage {
-            data: Sensitive::new(compose_closed_data(message.entity_id)),
+            data: Sensitive::new(compose_closed_data(message.entity_id)?),
             disclosure: None,
         })
     }
@@ -676,7 +800,7 @@ mod tests {
     #[test]
     fn the_closed_message_carries_only_the_order_reference_and_reason_code() {
         let id = new_id();
-        let data = compose_closed_data(id);
+        let data = compose_closed_data(id).unwrap();
         assert_eq!(
             keys(&data),
             ["corporate_order_id", "order_kind", "reason_code"]

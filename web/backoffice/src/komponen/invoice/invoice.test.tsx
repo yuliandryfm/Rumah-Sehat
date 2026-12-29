@@ -133,6 +133,47 @@ describe("DaftarInvoiceKorporat", () => {
     expect(within(penanda).getByRole("link", { name: "Tampilkan semua status" }).getAttribute("href")).toBe("/invoice-korporat");
   });
 
+  test("TD-596 negatif balapan: saringan status berganti saat daftar lama belum dijawab; jawaban lama yang terlambat tidak menimpa daftar baru", async () => {
+    type Hasil = Awaited<ReturnType<KlienInvoice["daftar"]>>;
+    const tunda: Record<string, (h: Hasil) => void> = {};
+    const daftar = vi.fn(
+      (_c?: string, status?: string) =>
+        new Promise<Hasil>((selesai) => {
+          tunda[status ?? "semua"] = selesai;
+        }),
+    );
+    const k = klien({ daftar });
+    const { rerender } = render(<DaftarInvoiceKorporat csrfToken="c" klien={k} />);
+    rerender(<DaftarInvoiceKorporat csrfToken="c" status="overdue" klien={k} />);
+    await waitFor(() => {
+      expect(daftar).toHaveBeenCalledTimes(2);
+    });
+    // Jawaban saringan baru tiba dulu, lalu jawaban saringan lama (semua status) yang terlambat.
+    ada(tunda["overdue"])({ ok: true, data: { items: [invoice({ status: "overdue" })], hasMore: false, nextCursor: null } });
+    expect(await screen.findByText(NOMOR)).toBeTruthy();
+    ada(tunda["semua"])({ ok: true, data: { items: [invoice({ b2b_invoice_id: ID_BARU, invoice_number: "IV-261201-LAMA00" })], hasMore: true, nextCursor: "c2" } });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText("IV-261201-LAMA00")).toBeNull();
+    expect(screen.getByText(NOMOR)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Muat lebih banyak" })).toBeNull();
+  });
+
+  test("TD-596: saringan berganti mengosongkan daftar lama selama memuat (tidak tampil di bawah label saringan baru)", async () => {
+    let selesaiBaru: ((h: Awaited<ReturnType<KlienInvoice["daftar"]>>) => void) | undefined;
+    const daftar = vi.fn((_c?: string, status?: string) =>
+      status === undefined ? halaman([invoice()]) : new Promise<Awaited<ReturnType<KlienInvoice["daftar"]>>>((r) => { selesaiBaru = r; }),
+    );
+    const k = klien({ daftar });
+    const { rerender } = render(<DaftarInvoiceKorporat csrfToken="c" klien={k} />);
+    await screen.findByText(NOMOR);
+    rerender(<DaftarInvoiceKorporat csrfToken="c" status="paid" klien={k} />);
+    await waitFor(() => {
+      expect(screen.queryByText(NOMOR)).toBeNull();
+    });
+    expect(screen.getByLabelText("Memuat invoice")).toBeTruthy();
+    ada(selesaiBaru)({ ok: true, data: { items: [], hasMore: false, nextCursor: null } });
+  });
+
   test("tanpa saringan: tidak ada penanda saringan", async () => {
     render(<DaftarInvoiceKorporat csrfToken="c" klien={klien({ daftar: () => Promise.resolve({ ok: true as const, data: { items: [invoice()], hasMore: false, nextCursor: null } }) })} />);
     await screen.findByText(NOMOR);

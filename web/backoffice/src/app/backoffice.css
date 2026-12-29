@@ -452,6 +452,10 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
 .bo-baris-2--tiga .bo-fin { grid-template-columns: 1fr 1fr; }
 .bo-baris-2--tiga .bo-fin > div { padding: 10px 16px 12px; border-left: 0; border-top: 1px solid var(--c-bo4h-garis); }
 .bo-baris-2--tiga .bo-fin > div:nth-child(2n) { border-left: 1px solid var(--c-bo4h-garis); }
+/* TD-596: garis hanya di antara sel (bukan di atas baris pertama, yang menumpuk dengan tepi kartu di bawah judul); sel
+   ketiga yang sendirian di baris kedua mengisi lebar penuh agar garis pemisahnya tidak terputus setengah. */
+.bo-baris-2--tiga .bo-fin > div:nth-child(-n+2) { border-top: 0; }
+.bo-baris-2--tiga .bo-fin > div:nth-child(2n+1):last-child { grid-column: 1 / -1; }
 .bo-baris-2--tiga .bo-fin dd { font-size: 18px; line-height: 26px; overflow-wrap: anywhere; }
 .bo-tren { padding: 6px 20px 16px; }
 .bo-tren__plot { position: relative; }
@@ -542,6 +546,8 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
   .bo-fin { grid-template-columns: 1fr 1fr; }
   .bo-fin > div { padding: 10px 16px 12px; border-left: 0; border-top: 1px solid var(--c-bo4h-garis); }
   .bo-fin > div:nth-child(2n) { border-left: 1px solid var(--c-bo4h-garis); }
+  .bo-fin > div:nth-child(-n+2) { border-top: 0; }
+  .bo-fin > div:nth-child(2n+1):last-child { grid-column: 1 / -1; }
   .bo-kartu__kepala { padding: 14px 16px 0; }
   .bo-editor, .bo-verif, .bo-dua, .bo-grid-2, .bo-ringkas, .bo-ringkas--4 { grid-template-columns: 1fr; }
   /* US-1603: kolom tunggal tidak boleh melebar mengikuti isi terpanjang (select alasan, ID panjang) melewati layar. */
@@ -795,3 +801,7 @@ a.bo-app-kartu:focus-visible { box-shadow: var(--focus-ring); }
   .bo-tabel--transaksi .rs-ringkas-ponsel > div { flex-direction: column; align-items: flex-start; gap: 0; }
   .bo-tabel--transaksi .rs-ringkas-ponsel > .rs-ringkas-ponsel__penuh { grid-column: 1 / -1; flex-direction: row; align-items: baseline; gap: 2px var(--s2); }
 }
+
+/* TD-2700: centang "Identitas dicocokkan" di bawah pilihan kehadiran; baris centang tetap setinggi sentuh 48 px. */
+.bo-centang-identitas { margin-top: var(--s1); }
+.bo-centang-identitas .rs-check__label { white-space: nowrap; }

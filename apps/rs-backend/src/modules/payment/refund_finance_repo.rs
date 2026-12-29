@@ -61,6 +61,7 @@ pub(super) async fn action_page(
              JOIN app.payment_receipt p ON p.id = r.payment_receipt_id
              LEFT JOIN app.partner_obligation o
                ON o.refund_id = r.id AND o.reverses_partner_obligation_id IS NULL
+              AND NOT EXISTS (SELECT 1 FROM app.partner_obligation v WHERE v.reverses_partner_obligation_id = o.id)
              LEFT JOIN app.partner_obligation_state os ON os.partner_obligation_id = o.id
             WHERE s.status IN ('failed', 'needs_review')
               AND ($1::text IS NULL OR s.status = $1)
@@ -230,6 +231,24 @@ impl TransitionRules<ObligationStatus> for ObligationRules {
     }
 }
 
+/// Penjaga DB: kewajiban yang sudah punya baris pembalik tidak dapat berubah status (migrasi 20261228410000).
+pub(super) const STATUS_EVENT_REVERSED: &str = "ck_partner_obligation_status_event_reversed";
+
+/// Galat jalur tulis status kewajiban rekanan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ObligationStoreError {
+    /// Galat baca/tulis umum.
+    Repo(RefundRepoError),
+    /// Penjaga DB: kewajiban sudah dibalik oleh transaksi lain (TD-2780 butir 1: dipetakan ke `409`, bukan `500`).
+    Reversed,
+}
+
+impl From<RefundRepoError> for ObligationStoreError {
+    fn from(e: RefundRepoError) -> Self {
+        Self::Repo(e)
+    }
+}
+
 /// Jalur tulis status satu kewajiban rekanan oleh Keuangan (ADR-008 butir 2).
 pub(super) struct ObligationStatusStore<'c, 'e> {
     pub(super) conn: &'c mut PgConnection,
@@ -240,9 +259,9 @@ pub(super) struct ObligationStatusStore<'c, 'e> {
 }
 
 impl StatusStore<ObligationStatus> for ObligationStatusStore<'_, '_> {
-    type Error = RefundRepoError;
+    type Error = ObligationStoreError;
 
-    async fn current(&mut self) -> Result<Option<Current<ObligationStatus>>, RefundRepoError> {
+    async fn current(&mut self) -> Result<Option<Current<ObligationStatus>>, ObligationStoreError> {
         let row = sqlx::query!(
             r#"SELECT s.status AS "status?", s.version AS "version?"
                  FROM app.partner_obligation o
@@ -260,11 +279,14 @@ impl StatusStore<ObligationStatus> for ObligationStatusStore<'_, '_> {
                 status: ObligationStatus::parse(&status).ok_or(RefundRepoError::Corrupt)?,
                 version,
             })),
-            _ => Err(RefundRepoError::Corrupt),
+            _ => Err(RefundRepoError::Corrupt.into()),
         }
     }
 
-    async fn append(&mut self, step: Step<ObligationStatus>) -> Result<Appended, RefundRepoError> {
+    async fn append(
+        &mut self,
+        step: Step<ObligationStatus>,
+    ) -> Result<Appended, ObligationStoreError> {
         let n = sqlx::query!(
             "INSERT INTO app.partner_obligation_status_event \
                  (id, partner_obligation_id, version, from_status, to_status, evidence_reference, actor_type, \
@@ -282,7 +304,13 @@ impl StatusStore<ObligationStatus> for ObligationStatusStore<'_, '_> {
         )
         .execute(&mut *self.conn)
         .await
-        .map_err(|_| RefundRepoError::Database)?
+        .map_err(|e| {
+            if e.as_database_error().and_then(|d| d.constraint()) == Some(STATUS_EVENT_REVERSED) {
+                ObligationStoreError::Reversed
+            } else {
+                ObligationStoreError::Repo(RefundRepoError::Database)
+            }
+        })?
         .rows_affected();
         Ok(if n == 1 {
             Appended::Inserted
@@ -291,7 +319,10 @@ impl StatusStore<ObligationStatus> for ObligationStatusStore<'_, '_> {
         })
     }
 
-    async fn project(&mut self, step: Step<ObligationStatus>) -> Result<bool, RefundRepoError> {
+    async fn project(
+        &mut self,
+        step: Step<ObligationStatus>,
+    ) -> Result<bool, ObligationStoreError> {
         // Kewajiban lahir dengan proyeksi versi 1 (mesin refund); jalur ini hanya memajukan.
         let n = sqlx::query!(
             "UPDATE app.partner_obligation_state SET status = $2, version = $3, updated_at = now() \
@@ -308,7 +339,7 @@ impl StatusStore<ObligationStatus> for ObligationStatusStore<'_, '_> {
     }
 }
 
-/// Satu kewajiban rekanan asal (bukan pembalik dan belum dibalik) beserta status dan refund-nya.
+/// Satu kewajiban rekanan asal (bukan pembalik) beserta status, refund, dan tautan koreksinya.
 #[derive(Debug, Clone)]
 pub(super) struct ObligationRow {
     pub(super) id: Uuid,
@@ -318,17 +349,26 @@ pub(super) struct ObligationRow {
     pub(super) liability_group: String,
     pub(super) amount_idr: i64,
     pub(super) status: String,
+    /// Versi proyeksi status (versi baris riwayat terakhir).
+    pub(super) version: i32,
     pub(super) status_changed_at: OffsetDateTime,
     pub(super) evidence_reference: Option<String>,
     pub(super) patient_order_id: Uuid,
     pub(super) refund_status: String,
+    /// Kewajiban yang digantikan (kewajiban ini pengganti; owner P2 2026-12-28).
+    pub(super) reissues_partner_obligation_id: Option<Uuid>,
+    /// Sudah punya baris pembalik ("Dibalik", KEPUTUSAN-3860).
+    pub(super) reversed: bool,
+    /// Pengganti yang sudah diterbitkan untuk kewajiban yang dibalik ini.
+    pub(super) replacement_partner_obligation_id: Option<Uuid>,
 }
 
-/// Kewajiban rekanan berstatus `status`, paling lama dibuat dulu, sesudah posisi `after`, paling banyak `limit`.
-/// Kewajiban yang sudah punya baris pembalik (ADR-004) dan baris pembalik itu sendiri tidak tampil.
+/// Kewajiban rekanan asal pada saringan `filter`, paling lama dibuat dulu, sesudah posisi `after`, paling banyak
+/// `limit`. `open`/`settled`: kewajiban yang belum dibalik berstatus itu; `reversed`: kewajiban yang sudah punya baris
+/// pembalik (ADR-004), apa pun statusnya. Baris pembalik itu sendiri tidak pernah tampil.
 pub(super) async fn obligation_page(
     conn: &mut PgConnection,
-    status: &str,
+    filter: &str,
     after: Option<(OffsetDateTime, Uuid)>,
     limit: i64,
 ) -> Result<Vec<ObligationRow>, sqlx::Error> {
@@ -336,8 +376,12 @@ pub(super) async fn obligation_page(
     sqlx::query_as!(
         ObligationRow,
         r#"SELECT o.id, o.created_at, o.refund_id, o.partner_id, o.liability_group, o.amount_idr,
-                  s.status, s.updated_at AS status_changed_at, e.evidence_reference,
-                  r.patient_order_id, rs.status AS refund_status
+                  s.status, s.version, s.updated_at AS status_changed_at, e.evidence_reference,
+                  r.patient_order_id, rs.status AS refund_status, o.reissues_partner_obligation_id,
+                  EXISTS (SELECT 1 FROM app.partner_obligation v
+                           WHERE v.reverses_partner_obligation_id = o.id) AS "reversed!",
+                  (SELECT n.id FROM app.partner_obligation n
+                    WHERE n.reissues_partner_obligation_id = o.id) AS "replacement_partner_obligation_id?"
              FROM app.partner_obligation o
              JOIN app.partner_obligation_state s ON s.partner_obligation_id = o.id
              JOIN app.partner_obligation_status_event e
@@ -345,12 +389,16 @@ pub(super) async fn obligation_page(
              JOIN app.refund r ON r.id = o.refund_id
              JOIN app.refund_state rs ON rs.refund_id = r.id
             WHERE o.reverses_partner_obligation_id IS NULL
-              AND NOT EXISTS (SELECT 1 FROM app.partner_obligation v WHERE v.reverses_partner_obligation_id = o.id)
-              AND s.status = $1
+              AND CASE WHEN $1::text = 'reversed'
+                       THEN EXISTS (SELECT 1 FROM app.partner_obligation v
+                                     WHERE v.reverses_partner_obligation_id = o.id)
+                       ELSE NOT EXISTS (SELECT 1 FROM app.partner_obligation v
+                                         WHERE v.reverses_partner_obligation_id = o.id)
+                            AND s.status = $1 END
               AND ($2::timestamptz IS NULL OR (o.created_at, o.id) > ($2, $3::uuid))
             ORDER BY o.created_at, o.id
             LIMIT $4"#,
-        status,
+        filter,
         after_at,
         after_id,
         limit,
@@ -386,8 +434,12 @@ pub(super) async fn lock_obligation(
     let row = sqlx::query_as!(
         ObligationRow,
         r#"SELECT o.id, o.created_at, o.refund_id, o.partner_id, o.liability_group, o.amount_idr,
-                  s.status, s.updated_at AS status_changed_at, e.evidence_reference,
-                  r.patient_order_id, rs.status AS refund_status
+                  s.status, s.version, s.updated_at AS status_changed_at, e.evidence_reference,
+                  r.patient_order_id, rs.status AS refund_status, o.reissues_partner_obligation_id,
+                  EXISTS (SELECT 1 FROM app.partner_obligation v
+                           WHERE v.reverses_partner_obligation_id = o.id) AS "reversed!",
+                  (SELECT n.id FROM app.partner_obligation n
+                    WHERE n.reissues_partner_obligation_id = o.id) AS "replacement_partner_obligation_id?"
              FROM app.partner_obligation o
              JOIN app.partner_obligation_state s ON s.partner_obligation_id = o.id
              JOIN app.partner_obligation_status_event e
@@ -399,14 +451,8 @@ pub(super) async fn lock_obligation(
     )
     .fetch_optional(&mut *conn)
     .await?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    let reversed = sqlx::query_scalar!(
-        r#"SELECT EXISTS (SELECT 1 FROM app.partner_obligation WHERE reverses_partner_obligation_id = $1) AS "e!""#,
-        id,
-    )
-    .fetch_one(conn)
-    .await?;
-    Ok(Some(ObligationNow { row, reversed }))
+    Ok(row.map(|row| ObligationNow {
+        reversed: row.reversed,
+        row,
+    }))
 }

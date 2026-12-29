@@ -2623,12 +2623,23 @@ async fn paid_consultation_cancellation_follows_pb_01_and_is_refused_outside_its
     assert_eq!(w.holds(unpaid).await, 1);
 }
 
-// trace: TD-1041 (paruh pertama, lanjutan TD-1608), AB-17, US-801 AC3, US-812 AC2; ringkasan pembayaran pesanan
-// konsultasi yang SUDAH DIBAYAR menampilkan aturan pembatalan dari salinan PB-01 lingkup `consultation` di harga
-// terkunci, bukan nilai sekarang. PB-01 diubah sesudah bayar lewat baris berlaku mendatang (enam jam lagi, tidak
-// terlihat oleh test lain di basis data bersama; dihapus lunak di akhir) dan dibaca dengan jam aplikasi sesudahnya.
-// Kontrol: pesanan yang menunggu pembayaran pada jam yang sama memakai nilai baru, dan pesanan yang tidak pernah
-// dibayar tetap tanpa aturan
+/// Baris PB-01 konsultasi masa lalu untuk TD-2808 ([`PAST_PB01_FROM`], [`PAST_PB01_HOURS`]): berlaku hanya untuk jam
+/// sebelum baris seed (migrasi 20261210810000), jadi tidak pernah menjadi nilai sekarang bagi test lain di basis data
+/// bersama. Dibuat sekali (`ON CONFLICT DO NOTHING` pada uqp_business_parameter_param_code_scope_key_effective_from);
+/// pemilik skema boleh memundurkan waktu berlaku (`util.fn_effective_row_no_backdate('rs_migration')`).
+const PAST_PB01_FROM: &str = "2020-01-01T00:00:00Z";
+/// Jam aplikasi pembaca TD-2808: sesudah [`PAST_PB01_FROM`], sebelum baris seed.
+const PAST_PB01_READ_AT: &str = "2020-06-01T00:00:00Z";
+/// Nilai PB-01 konsultasi masa lalu; berbeda dari seed PRD §3.7 (24 jam).
+const PAST_PB01_HOURS: i64 = 6;
+
+// trace: TD-2808 dan TD-1041 (paruh pertama, lanjutan TD-1608), AB-17, US-801 AC3, US-812 AC2; ringkasan pembayaran
+// pesanan konsultasi yang SUDAH DIBAYAR menampilkan aturan pembatalan dari salinan PB-01 lingkup `consultation` di harga
+// terkunci, bukan nilai PB-01 yang berlaku pada jam pembacaan. Nilai yang berlaku dibuat berbeda tanpa baris berlaku
+// mendatang (TD-2810): pembacaan memakai jam aplikasi di masa lalu, ketika baris PB-01 masa lalu ([`PAST_PB01_HOURS`])
+// yang berlaku. Negatif: nilai yang berlaku pada jam baca tidak pernah bocor ke pesanan yang sudah dibayar (ringkasan
+// pembayaran dan syarat pembatalan). Kontrol pada jam sekarang: pesanan yang menunggu pembayaran memakai nilai yang
+// berlaku, dan pesanan yang tidak pernah dibayar tetap tanpa aturan
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn paid_consultation_payment_options_show_the_locked_pb_01_not_the_changed_current_value() {
     let w = world(Some(LIMITS)).await;
@@ -2637,7 +2648,30 @@ async fn paid_consultation_payment_options_show_the_locked_pb_01_not_the_changed
     let rfc = &time::format_description::well_known::Rfc3339;
     let options_path = |order: Uuid| format!("{BOOK}/{order}/payment-options");
 
-    // Dibayar sesi 3 hari lagi; salinan PB-01 = nilai yang berlaku saat bayar.
+    // Baris PB-01 konsultasi masa lalu, dan bukti bahwa baris itulah yang berlaku pada jam baca (tidak ada baris lain
+    // di antaranya). Pemilihnya sama dengan platform::business_parameter_at.
+    sqlx::query(
+        "INSERT INTO app.business_parameter (id, param_code, scope_key, value_number, unit, effective_from) \
+         VALUES ($1, 'pb_01', 'consultation', $2, 'hour', $3::timestamptz) ON CONFLICT DO NOTHING",
+    )
+    .bind(new_id())
+    .bind(PAST_PB01_HOURS)
+    .bind(PAST_PB01_FROM)
+    .execute(&w.owner)
+    .await
+    .unwrap();
+    let at_read: i64 = sqlx::query_scalar(
+        "SELECT value_number FROM app.business_parameter \
+          WHERE param_code = 'pb_01' AND scope_key = 'consultation' AND deleted_at IS NULL \
+            AND effective_from <= $1::timestamptz ORDER BY effective_from DESC LIMIT 1",
+    )
+    .bind(PAST_PB01_READ_AT)
+    .fetch_one(&w.owner)
+    .await
+    .unwrap();
+    assert_eq!(at_read, PAST_PB01_HOURS);
+
+    // Dibayar sesi 3 hari lagi pada jam sekarang; salinan PB-01 = nilai yang berlaku saat bayar.
     let (order, _) = w.confirmed(&p, &f, 3 * 24 * 60).await;
     let locked_hours: i64 = sqlx::query_scalar(
         "SELECT value_number FROM app.order_parameter_snapshot s \
@@ -2648,6 +2682,8 @@ async fn paid_consultation_payment_options_show_the_locked_pb_01_not_the_changed
     .fetch_one(&w.owner)
     .await
     .unwrap();
+    // Skenario hanya bermakna bila nilai terkunci berbeda dari nilai yang berlaku pada jam baca.
+    assert_ne!(locked_hours, PAST_PB01_HOURS);
     let r = w.get(&p, &options_path(order)).await;
     assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
     let before = r.json()["data"].clone();
@@ -2657,38 +2693,21 @@ async fn paid_consultation_payment_options_show_the_locked_pb_01_not_the_changed
         "{before}"
     );
 
-    // PB-01 konsultasi berubah sesudah bayar: baris baru berlaku enam jam lagi dengan nilai lain.
-    let changed_hours = locked_hours + 24;
-    let jitter_secs = i32::from_str_radix(&random_hex(2), 16).unwrap() % 600;
-    let row = new_id();
-    sqlx::query(
-        "INSERT INTO app.business_parameter (id, param_code, scope_key, value_number, unit, effective_from) \
-         VALUES ($1, 'pb_01', 'consultation', $2, 'hour', \
-                 date_trunc('second', now()) + interval '6 hours' + make_interval(secs => $3))",
-    )
-    .bind(row)
-    .bind(changed_hours)
-    .bind(jitter_secs)
-    .execute(&w.owner)
-    .await
-    .unwrap();
+    // Pesanan pembanding yang menunggu pembayaran, dipesan pada jam sekarang.
+    let waiting_slot = w.slot(f.health_worker_id, 3 * 24 * 60 + 90).await;
+    let waiting = order_of(&w.book(&p, f.health_worker_id, waiting_slot).await);
 
-    // Jam aplikasi delapan jam lagi: nilai berlaku sekarang = nilai baru, tetapi pesanan yang dibayar tetap memakai
-    // salinannya (cutoff = mulai sesi - nilai terkunci).
-    let later = world_with(
-        Some(LIMITS),
-        Arc::new(FixedClock::new(
-            SystemClock.now() + time::Duration::hours(8),
-        )),
-    )
-    .await;
-    let lp = later.same_patient(&p).await;
-    let r = later.get(&lp, &options_path(order)).await;
+    // Jam aplikasi pada PAST_PB01_READ_AT: nilai yang berlaku = PAST_PB01_HOURS, tetapi pesanan yang dibayar tetap
+    // memakai salinannya (cutoff = mulai sesi - nilai terkunci).
+    let read_at = time::OffsetDateTime::parse(PAST_PB01_READ_AT, rfc).unwrap();
+    let earlier = world_with(Some(LIMITS), Arc::new(FixedClock::new(read_at))).await;
+    let ep = earlier.same_patient(&p).await;
+    let r = earlier.get(&ep, &options_path(order)).await;
     assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
     let after = r.json()["data"].clone();
     let policy = &after["cancellation_policy"];
     assert_eq!(policy["refund_window_hours"], locked_hours, "{after}");
-    assert_ne!(policy["refund_window_hours"], changed_hours, "{after}");
+    assert_ne!(policy["refund_window_hours"], PAST_PB01_HOURS, "{after}");
     let start = session_start(&w, order).await;
     let cutoff =
         time::OffsetDateTime::parse(policy["refund_cutoff_at"].as_str().unwrap(), rfc).unwrap();
@@ -2698,8 +2717,8 @@ async fn paid_consultation_payment_options_show_the_locked_pb_01_not_the_changed
         "{after}"
     );
     // Sama dengan syarat pembatalan sesudah bayar.
-    let r = later
-        .get(&lp, &format!("{BOOK}/{order}/cancellation-terms"))
+    let r = earlier
+        .get(&ep, &format!("{BOOK}/{order}/cancellation-terms"))
         .await;
     assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
     assert_eq!(
@@ -2709,23 +2728,32 @@ async fn paid_consultation_payment_options_show_the_locked_pb_01_not_the_changed
         r.body
     );
 
-    // Kontrol: pesanan yang menunggu pembayaran pada jam yang sama memakai nilai baru (jadi nilai terkunci di atas
-    // bukan kebetulan sama), dan pesanan yang tidak pernah dibayar (dibatalkan sebelum bayar) tanpa aturan.
-    let waiting_slot = later.slot(f.health_worker_id, 3 * 24 * 60 + 90).await;
-    let waiting = order_of(&later.book(&lp, f.health_worker_id, waiting_slot).await);
-    let r = later.get(&lp, &options_path(waiting)).await;
+    // Kontrol pada jam sekarang (pada jam baca masa lalu, parameter lain seperti tarif dan batas bayar belum berlaku,
+    // jadi ringkasan pesanan yang belum dibayar memang 9003): pesanan yang menunggu pembayaran memakai nilai yang
+    // berlaku sekarang dari business_parameter (bukan salinan), dan pesanan yang tidak pernah dibayar (dibatalkan
+    // sebelum bayar) tanpa aturan. Bukti bahwa nilai yang berlaku pada jam baca berbeda ada di `at_read` di atas
+    // (pemilih yang sama dengan platform::business_parameter_at).
+    let current_hours: i64 = sqlx::query_scalar(
+        "SELECT value_number FROM app.business_parameter \
+          WHERE param_code = 'pb_01' AND scope_key = 'consultation' AND deleted_at IS NULL \
+            AND effective_from <= now() ORDER BY effective_from DESC LIMIT 1",
+    )
+    .fetch_one(&w.owner)
+    .await
+    .unwrap();
+    let r = w.get(&p, &options_path(waiting)).await;
     assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
     assert_eq!(
         r.json()["data"]["cancellation_policy"]["refund_window_hours"],
-        changed_hours,
+        current_hours,
         "{}",
         r.body
     );
-    let r = later
-        .post(&lp, &format!("{BOOK}/{waiting}/cancel"), None, &json!({}))
+    let r = w
+        .post(&p, &format!("{BOOK}/{waiting}/cancel"), None, &json!({}))
         .await;
     assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
-    let r = later.get(&lp, &options_path(waiting)).await;
+    let r = w.get(&p, &options_path(waiting)).await;
     assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
     assert_eq!(
         r.json()["data"]["cancellation_policy"],
@@ -2737,15 +2765,6 @@ async fn paid_consultation_payment_options_show_the_locked_pb_01_not_the_changed
     // Hanya membaca: pesanan tetap "Terkonfirmasi" tanpa refund.
     assert_eq!(w.status(order).await.0, "confirmed");
     assert!(w.refunds(order).await.is_empty());
-
-    // Bersihkan baris uji supaya tidak menjadi nilai berlaku bila basis data dipakai lebih dari enam jam.
-    sqlx::query(
-        "UPDATE app.business_parameter SET deleted_at = now(), delete_reason = 'uji' WHERE id = $1",
-    )
-    .bind(row)
-    .execute(&w.owner)
-    .await
-    .unwrap();
 }
 
 // trace: TD-1581; US-107 AC1 (penerima layanan yang identitasnya belum disetujui tidak dapat memesan konsultasi: 3207

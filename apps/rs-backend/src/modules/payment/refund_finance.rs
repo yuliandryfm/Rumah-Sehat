@@ -26,7 +26,7 @@ use super::refund::{self, RefundError};
 use super::refund_domain::{RefundRules, RefundStatus};
 use super::refund_finance_repo::{
     self as repo, ActionRow, ManualStoreError, ManualTransferStore, ObligationRow, ObligationRules,
-    ObligationStatus, ObligationStatusStore,
+    ObligationStatus, ObligationStatusStore, ObligationStoreError,
 };
 use super::refund_repo::{self as refund_repo, RefundStatusStore, StatusActor};
 use crate::modules::notification::api::{NotificationEvent, notify_patient};
@@ -175,6 +175,12 @@ pub(super) struct ObligationItem {
     pub(super) status_changed_at: OffsetDateTime,
     pub(super) evidence_reference: Option<String>,
     pub(super) order: FinanceOrderRef,
+    /// Kewajiban yang digantikan bila kewajiban ini pengganti (owner P2 2026-12-28).
+    pub(super) reissues_partner_obligation_id: Option<Uuid>,
+    /// Sudah dibalik.
+    pub(super) reversed: bool,
+    /// Pengganti yang sudah diterbitkan bila sudah dibalik.
+    pub(super) replacement_partner_obligation_id: Option<Uuid>,
 }
 
 /// Status kewajiban sesudah penandaan.
@@ -188,7 +194,7 @@ pub(super) struct ObligationOutcome {
 
 // ------------------------------------------------------------------------------------------------ validasi
 
-fn invalid(field: &str, code: &str, message: &str) -> E {
+pub(super) fn invalid(field: &str, code: &str, message: &str) -> E {
     E::Validation(vec![FieldError::new(field, code, message)])
 }
 
@@ -235,12 +241,38 @@ pub(super) fn action_status(raw: Option<&str>) -> Result<Option<ActionStatus>, E
     }
 }
 
+/// Saringan daftar kewajiban rekanan: "Terbuka", "Selesai" (keduanya belum dibalik), atau "Dibalik" (TD-2740).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ObligationFilter {
+    /// Terbuka dan belum dibalik.
+    Open,
+    /// Selesai dan belum dibalik.
+    Settled,
+    /// Sudah punya baris pembalik (calon kewajiban pengganti, owner P2 2026-12-28).
+    Reversed,
+}
+
+impl ObligationFilter {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Settled => "settled",
+            Self::Reversed => "reversed",
+        }
+    }
+}
+
 /// Saringan status kewajiban: kosong = "Terbuka"; kode lain = `422` pada `status`.
-pub(super) fn obligation_status(raw: Option<&str>) -> Result<ObligationStatus, E> {
+pub(super) fn obligation_status(raw: Option<&str>) -> Result<ObligationFilter, E> {
     match raw {
-        None => Ok(ObligationStatus::Open),
-        Some(s) => ObligationStatus::parse(s)
-            .ok_or_else(|| invalid("status", "invalid_format", "Status harus open atau settled")),
+        None | Some("open") => Ok(ObligationFilter::Open),
+        Some("settled") => Ok(ObligationFilter::Settled),
+        Some("reversed") => Ok(ObligationFilter::Reversed),
+        Some(_) => Err(invalid(
+            "status",
+            "invalid_format",
+            "Status harus open, settled, atau reversed",
+        )),
     }
 }
 
@@ -274,7 +306,7 @@ pub(super) fn evidence_reference(field: &str, raw: &str) -> Result<String, E> {
 
 // ------------------------------------------------------------------------------------------------ pembantu
 
-fn gate(principal: &Principal, route: &'static str) -> Result<(), E> {
+pub(super) fn gate(principal: &Principal, route: &'static str) -> Result<(), E> {
     if principal.has_sub_role(AdminSubRole::Finance) {
         Ok(())
     } else {
@@ -287,7 +319,7 @@ fn gate(principal: &Principal, route: &'static str) -> Result<(), E> {
     }
 }
 
-fn context(principal: &Principal) -> Result<AuditContext, E> {
+pub(super) fn context(principal: &Principal) -> Result<AuditContext, E> {
     let ip = principal.client_ip().ok_or_else(|| {
         tracing::error!("client_ip_missing");
         E::Internal("client_ip_missing")
@@ -298,7 +330,7 @@ fn context(principal: &Principal) -> Result<AuditContext, E> {
     ))
 }
 
-fn actor(principal: &Principal) -> Result<Actor, E> {
+pub(super) fn actor(principal: &Principal) -> Result<Actor, E> {
     let code = |v: &str| Code::new(v).map_err(|_| E::Internal("actor"));
     let roles = principal
         .sub_roles()
@@ -312,18 +344,18 @@ fn actor(principal: &Principal) -> Result<Actor, E> {
     ))
 }
 
-fn code_value(v: &str) -> Result<Value, E> {
+pub(super) fn code_value(v: &str) -> Result<Value, E> {
     Value::code(v).map_err(|_| E::Internal("audit_value"))
 }
 
-fn audit_action(v: &str) -> Result<Code, E> {
+pub(super) fn audit_action(v: &str) -> Result<Code, E> {
     Code::new(v).map_err(|_| E::Internal("audit_action"))
 }
 
 /// Hasil kerja transaksi beraudit yang bisa berupa kiriman ulang tanpa efek. `in_audited_tx` menolak kerja tanpa event
 /// (setiap commit wajib beraudit), jadi kiriman ulang keluar lewat jalur galat [`Step::Replay`] (transaksi di-rollback,
 /// tidak ada yang ditulis) lalu dikembalikan sebagai sukses oleh [`replayable`].
-enum Flow<T> {
+pub(super) enum Flow<T> {
     /// Perubahan ditulis bersama event audit-nya.
     Write(T, Vec<AuditEvent>),
     /// Keadaan yang diminta sudah tercatat dengan masukan yang sama; tanpa efek.
@@ -331,7 +363,7 @@ enum Flow<T> {
 }
 
 impl<T> Flow<T> {
-    fn into_work(self) -> Result<(T, Vec<AuditEvent>), Step<T>> {
+    pub(super) fn into_work(self) -> Result<(T, Vec<AuditEvent>), Step<T>> {
         match self {
             Self::Write(value, events) => Ok((value, events)),
             Self::Replay(value) => Err(Step::Replay(value)),
@@ -340,12 +372,12 @@ impl<T> Flow<T> {
 }
 
 /// Galat kerja transaksi beraudit: galat sungguhan atau kiriman ulang tanpa efek (lihat [`Flow`]).
-enum Step<T> {
+pub(super) enum Step<T> {
     Fail(E),
     Replay(T),
 }
 
-fn replayable<T>(r: Result<T, AuditedTxError<Step<T>>>) -> Result<T, E> {
+pub(super) fn replayable<T>(r: Result<T, AuditedTxError<Step<T>>>) -> Result<T, E> {
     match r {
         Ok(value) | Err(AuditedTxError::Work(Step::Replay(value))) => Ok(value),
         Err(AuditedTxError::Work(Step::Fail(e))) => Err(e),
@@ -375,7 +407,10 @@ fn status_of(raw: &str) -> Result<RefundStatus, E> {
     RefundStatus::parse(raw).ok_or(E::Internal("refund_status"))
 }
 
-async fn order_refs(pool: &PgPool, mut ids: Vec<Uuid>) -> Result<Vec<FinanceOrderRef>, E> {
+pub(super) async fn order_refs(
+    pool: &PgPool,
+    mut ids: Vec<Uuid>,
+) -> Result<Vec<FinanceOrderRef>, E> {
     ids.sort_unstable();
     ids.dedup();
     ordering::finance_order_refs(pool, &ids)
@@ -383,7 +418,7 @@ async fn order_refs(pool: &PgPool, mut ids: Vec<Uuid>) -> Result<Vec<FinanceOrde
         .map_err(ordering_err)
 }
 
-fn order_of(orders: &[FinanceOrderRef], id: Uuid) -> Result<FinanceOrderRef, E> {
+pub(super) fn order_of(orders: &[FinanceOrderRef], id: Uuid) -> Result<FinanceOrderRef, E> {
     orders
         .iter()
         .find(|o| o.order_id == id)
@@ -391,7 +426,7 @@ fn order_of(orders: &[FinanceOrderRef], id: Uuid) -> Result<FinanceOrderRef, E> 
         .ok_or(E::Internal("order_missing"))
 }
 
-fn split_page<T>(
+pub(super) fn split_page<T>(
     mut rows: Vec<T>,
     limit: i64,
     key: impl Fn(&T) -> Position,
@@ -450,7 +485,10 @@ fn assemble_actions(
         .collect()
 }
 
-fn obligation_item(r: ObligationRow, orders: &[FinanceOrderRef]) -> Result<ObligationItem, E> {
+pub(super) fn obligation_item(
+    r: ObligationRow,
+    orders: &[FinanceOrderRef],
+) -> Result<ObligationItem, E> {
     Ok(ObligationItem {
         id: r.id,
         refund_id: r.refund_id,
@@ -463,6 +501,9 @@ fn obligation_item(r: ObligationRow, orders: &[FinanceOrderRef]) -> Result<Oblig
         status_changed_at: r.status_changed_at,
         evidence_reference: r.evidence_reference,
         order: order_of(orders, r.patient_order_id)?,
+        reissues_partner_obligation_id: r.reissues_partner_obligation_id,
+        reversed: r.reversed,
+        replacement_partner_obligation_id: r.replacement_partner_obligation_id,
     })
 }
 
@@ -701,17 +742,17 @@ pub(super) async fn record_manual_transfer(
     replayable(result)
 }
 
-/// Satu halaman kewajiban rekanan berstatus `status`, paling lama dulu (hanya Keuangan).
+/// Satu halaman kewajiban rekanan pada saringan `filter`, paling lama dulu (hanya Keuangan).
 pub(super) async fn obligations(
     pool: &PgPool,
     principal: &Principal,
-    status: ObligationStatus,
+    filter: ObligationFilter,
     after: Option<Position>,
     limit: i64,
 ) -> Result<Page<ObligationItem>, E> {
     gate(principal, ROUTE_OBLIGATIONS)?;
     let mut conn = pool.acquire().await?;
-    let rows = repo::obligation_page(&mut conn, status.as_str(), after, limit + 1).await?;
+    let rows = repo::obligation_page(&mut conn, filter.as_str(), after, limit + 1).await?;
     drop(conn);
     let (rows, next) = split_page(rows, limit, |r| (r.created_at, r.id))?;
     let orders = order_refs(pool, rows.iter().map(|r| r.patient_order_id).collect()).await?;
@@ -778,6 +819,10 @@ pub(super) async fn settle_obligation(
                         status_flow::TransitionError::NotAllowed { .. }
                         | status_flow::TransitionError::Contended,
                     ) => return Err(E::StatusConflict),
+                    // TD-2780 butir 1: pembalik dari jalur lain di-commit lebih dulu = konflik status, bukan 500.
+                    Err(status_flow::TransitionError::Store(ObligationStoreError::Reversed)) => {
+                        return Err(E::StatusConflict);
+                    }
                     Err(status_flow::TransitionError::Store(_)) => return Err(E::Database),
                     Err(_) => return Err(E::Internal("obligation_transition")),
                 };
@@ -861,12 +906,16 @@ mod tests {
                 "{bad}"
             );
         }
-        assert_eq!(obligation_status(None).unwrap(), ObligationStatus::Open);
+        assert_eq!(obligation_status(None).unwrap(), ObligationFilter::Open);
         assert_eq!(
             obligation_status(Some("settled")).unwrap(),
-            ObligationStatus::Settled
+            ObligationFilter::Settled
         );
-        for bad in ["", "closed", "OPEN"] {
+        assert_eq!(
+            obligation_status(Some("reversed")).unwrap(),
+            ObligationFilter::Reversed
+        );
+        for bad in ["", "closed", "OPEN", "reissued"] {
             assert_eq!(
                 codes(obligation_status(Some(bad)).unwrap_err()),
                 [("status".into(), "invalid_format".into())],

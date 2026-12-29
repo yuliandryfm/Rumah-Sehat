@@ -700,7 +700,8 @@ impl From<PartnerAttendanceStatusDto> for corporate::AttendanceStatus {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PartnerAttendanceRecordDto {
-    /// `participants[].participant_ref` dari pesan `order_scheduled` (ID peserta dalam pesanan itu).
+    /// `participants[].participant_ref` dari webhook `order_scheduled`/`order_rescheduled` (ID peserta dalam pesanan
+    /// itu).
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
     participant_ref: String,
     status: PartnerAttendanceStatusDto,
@@ -769,11 +770,14 @@ fn attendance_records(
 
 /// Kehadiran peserta pesanan korporat yang dilaksanakan rekanan pemanggil (US-1917 AC4, US-1912; KEPUTUSAN-1788):
 /// `attended` = peserta datang dan pemeriksaan dimulai pada hari layanan, `absent` = tidak hadir. Peserta dirujuk dengan
-/// `participant_ref` dari pesan `order_scheduled`. Hanya untuk pesanan Terjadwal atau Selesai dan mulai hari pelaksanaan
-/// (tanggal jadwal di zona waktu jadwal). Mengirim status lain (atau konfirmasi identitas lain) untuk peserta yang sama
-/// menggantikan catatan sebelumnya (koreksi). `identity_confirmed: true` menyatakan identitas peserta sudah dicocokkan di
-/// lokasi (US-1915 AC4); hasil lab lengkap peserta baru terlihat di akunnya setelah itu. Rujukan yang tidak dikenal, termasuk peserta pesanan rekanan lain, menolak seluruh pesan dengan jawaban
-/// yang sama (ADR-014 butir 3). Wajib `Idempotency-Key` (kunci disimpan 7 hari). Tanpa data kesehatan.
+/// `participant_ref` dari webhook `order_scheduled`/`order_rescheduled`. Hanya untuk pesanan Terjadwal atau Selesai dan
+/// mulai hari pelaksanaan (tanggal jadwal di zona waktu jadwal). Mengirim status lain (atau konfirmasi identitas lain)
+/// untuk peserta yang sama menggantikan catatan sebelumnya (koreksi). `identity_confirmed: true` menyatakan identitas
+/// peserta sudah dicocokkan di lokasi (US-1915 AC4); hanya boleh bersama `attended` (bersama `absent` = 422), bawaan
+/// `false`. Hasil lab lengkap peserta (`POST /partner/v1/corporate-lab-results`) tampil di akunnya hanya selama catatan
+/// berlaku `attended` dengan `identity_confirmed: true`; koreksi ke `absent` atau ke `identity_confirmed: false`
+/// menyembunyikannya lagi. Rujukan yang tidak dikenal, termasuk peserta pesanan rekanan lain, menolak seluruh pesan dengan
+/// jawaban yang sama (ADR-014 butir 3). Wajib `Idempotency-Key` (kunci disimpan 7 hari). Tanpa data kesehatan.
 #[utoipa::path(
     post,
     path = "/partner/v1/corporate-attendance",

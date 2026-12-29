@@ -1,14 +1,16 @@
 "use client";
 
 import { gabungHalaman } from "@rs/api-client";
-import { Alert, Badge, Button, DataTable, Select, RingkasPonsel } from "@rs/ui";
+import { Alert, Badge, Button, Checkbox, DataTable, Select, RingkasPonsel } from "@rs/ui";
 import { useCallback, useEffect, useState } from "react";
-import type {
-  DaftarKehadiran,
-  Gagal,
-  KlienPesananKorporat,
-  PesertaKehadiran,
-  StatusCatatKehadiran,
+import {
+  KODE_ISIAN_IDENTITAS_TANPA_HADIR,
+  type CatatanKehadiran,
+  type DaftarKehadiran,
+  type Gagal,
+  type KlienPesananKorporat,
+  type PesertaKehadiran,
+  type StatusCatatKehadiran,
 } from "../../lib/pesanan-korporat/klien.ts";
 import { labelPencatatKehadiran, labelStatusKehadiran } from "../../lib/pesanan-korporat/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
@@ -29,6 +31,28 @@ export interface KehadiranPesananKorporatProps {
   readonly onTersimpan?: () => void;
 }
 
+/** Perubahan yang belum disimpan untuk satu peserta: status dan centang "Identitas dicocokkan". */
+interface DrafKehadiran {
+  readonly status: StatusCatatKehadiran;
+  readonly identitas: boolean;
+}
+
+/** Keadaan yang tampil untuk satu baris: draf bila ada, selain itu catatan berlaku dari server. */
+function efektif(p: PesertaKehadiran, d: DrafKehadiran | undefined): { readonly status: string; readonly identitas: boolean } {
+  return d ?? { status: p.attendance_status, identitas: p.identity_confirmed };
+}
+
+/**
+ * Nama peserta yang centang identitasnya ditolak server karena tidak Hadir (`422` `records[i].identity_confirmed`
+ * `requires_attended`, mis. kehadirannya dikoreksi di tempat lain); indeks mengikuti kelompok yang dikirim.
+ */
+function identitasDitolak(galat: Gagal, kirim: readonly CatatanKehadiran[], nama: ReadonlyMap<string, string>): readonly string[] {
+  const kode = galat.kodeIsian ?? {};
+  return kirim
+    .filter((_, i) => kode[`records[${String(i)}].identity_confirmed`] === KODE_ISIAN_IDENTITAS_TANPA_HADIR)
+    .map((c) => nama.get(c.participant_ref) ?? "peserta");
+}
+
 /** Tanggal lahir `YYYY-MM-DD` sebagai `DD/MM/YYYY` (data pencocokan laporan klinik). */
 const tanggalLahir = (iso: string): string => {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
@@ -37,16 +61,24 @@ const tanggalLahir = (iso: string): string => {
 
 /**
  * Pencatatan kehadiran peserta dari laporan klinik pelaksana yang belum terintegrasi (US-1912, KEPUTUSAN-1788) untuk
- * Layanan Pelanggan. Hanya perubahan yang dikirim; status sama tidak ditulis ulang, koreksi menjadi catatan baru di
- * server. Kehadiran yang dikirim sistem klinik tampil dengan pencatatnya. Mulai hari pelaksanaan saja (server `3291`).
+ * Layanan Pelanggan. Hanya perubahan yang dikirim; status dan konfirmasi identitas yang sama tidak ditulis ulang,
+ * koreksi menjadi catatan baru di server. Kehadiran yang dikirim sistem klinik tampil dengan pencatatnya. Mulai hari
+ * pelaksanaan saja (server `3291`).
+ *
+ * Konfirmasi identitas di lokasi (US-1915 AC4, TD-2700, PT-66 centang eksplisit): kotak "Identitas dicocokkan" hanya
+ * untuk pilihan Hadir dan tidak pernah tercentang otomatis untuk catatan Hadir baru; catatan Hadir yang sudah
+ * dikonfirmasi tampil tercentang. Tidak hadir selalu dikirim `identity_confirmed: false` (server menolak sebaliknya,
+ * `422` `requires_attended`). Hadir tanpa centang diterima server, tetapi hasil lab lengkap tidak dirilis ke akun peserta.
  */
 export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: KehadiranPesananKorporatProps) {
   const [daftar, setDaftar] = useState<DaftarKehadiran | null>(null);
   const [butir, setButir] = useState<readonly PesertaKehadiran[]>([]);
   const [lanjut, setLanjut] = useState<string | null>(null);
-  const [draf, setDraf] = useState<Readonly<Record<string, StatusCatatKehadiran>>>({});
+  const [draf, setDraf] = useState<Readonly<Record<string, DrafKehadiran>>>({});
   const [galat, setGalat] = useState<Gagal | null>(null);
   const [galatSimpan, setGalatSimpan] = useState<Gagal | null>(null);
+  /** Nama peserta yang centang identitasnya ditolak server (bukan Hadir lagi). */
+  const [ditolak, setDitolak] = useState<readonly string[]>([]);
   const [info, setInfo] = useState<string | null>(null);
   const [sibuk, setSibuk] = useState(false);
 
@@ -81,29 +113,54 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
     setLanjut(h.data.has_more ? h.data.next_cursor : null);
   };
 
-  const pilih = (p: PesertaKehadiran, nilai: string): void => {
+  /** Menulis draf satu baris; draf yang sama dengan catatan berlaku dibuang (bukan perubahan). */
+  const ubahDraf = (p: PesertaKehadiran, baru: DrafKehadiran | null): void => {
     setInfo(null);
     setGalatSimpan(null);
+    setDitolak([]);
     setDraf((d) => {
       const lain = Object.fromEntries(Object.entries(d).filter(([ref]) => ref !== p.participant_ref));
-      return (nilai === "attended" || nilai === "absent") && nilai !== p.attendance_status
-        ? { ...lain, [p.participant_ref]: nilai }
-        : lain;
+      return baru === null || (baru.status === p.attendance_status && baru.identitas === p.identity_confirmed)
+        ? lain
+        : { ...lain, [p.participant_ref]: baru };
     });
   };
 
-  const perubahan = Object.entries(draf).map(([participant_ref, status]) => ({ participant_ref, status }));
+  const pilih = (p: PesertaKehadiran, nilai: string): void => {
+    if (nilai !== "attended" && nilai !== "absent") {
+      ubahDraf(p, null);
+      return;
+    }
+    const kini = efektif(p, draf[p.participant_ref]);
+    // Centang tidak pernah terbawa dari Tidak hadir atau belum dicatat: Hadir baru dimulai tanpa centang (PT-66).
+    ubahDraf(p, { status: nilai, identitas: nilai === "attended" && kini.status === "attended" && kini.identitas });
+  };
+
+  const centang = (p: PesertaKehadiran, dicentang: boolean): void => {
+    ubahDraf(p, { status: "attended", identitas: dicentang });
+  };
+
+  const perubahan: readonly CatatanKehadiran[] = Object.entries(draf).map(([participant_ref, d]) => ({
+    participant_ref,
+    status: d.status,
+    identity_confirmed: d.status === "attended" && d.identitas,
+  }));
+  const namaPeserta = new Map(butir.map((p) => [p.participant_ref, p.full_name]));
 
   const simpan = async (): Promise<void> => {
     if (perubahan.length === 0 || sibuk) return;
     setSibuk(true);
     setGalatSimpan(null);
+    setDitolak([]);
     let dicatat = 0;
     for (let i = 0; i < perubahan.length; i += MAKS_PER_KIRIM) {
-      const h = await klien.catatKehadiran(pesananId, perubahan.slice(i, i + MAKS_PER_KIRIM));
+      const kirim = perubahan.slice(i, i + MAKS_PER_KIRIM);
+      const h = await klien.catatKehadiran(pesananId, kirim);
       if (!h.ok) {
         setSibuk(false);
-        setGalatSimpan(h);
+        const tolak = identitasDitolak(h, kirim, namaPeserta);
+        if (tolak.length > 0) setDitolak(tolak);
+        else setGalatSimpan(h);
         await muat();
         // Kelompok sebelumnya mungkin sudah tersimpan.
         if (dicatat > 0) onTersimpan?.();
@@ -113,7 +170,13 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
     }
     setSibuk(false);
     setDraf({});
-    setInfo(`Kehadiran ${String(dicatat)} peserta tersimpan. HR melihat rekap terbaru di Web Korporat.`);
+    const tanpaIdentitas = perubahan.filter((c) => c.status === "attended" && !c.identity_confirmed).length;
+    setInfo(
+      `Kehadiran ${String(dicatat)} peserta tersimpan. HR melihat rekap terbaru di Web Korporat.` +
+        (tanpaIdentitas === 0
+          ? ""
+          : ` ${String(tanpaIdentitas)} peserta Hadir belum ditandai identitasnya dicocokkan, jadi hasil lab lengkapnya belum dikirim ke akun peserta.`),
+    );
     await muat();
     onTersimpan?.();
   };
@@ -139,6 +202,10 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
           <p className="bo-sub">
             Catat dari laporan klinik pelaksana. Hadir berarti peserta datang dan pemeriksaan dimulai pada hari layanan. Koreksi disimpan sebagai catatan baru.
           </p>
+          <p className="bo-sub">
+            Centang Identitas dicocokkan hanya bila laporan klinik menyatakan identitas peserta sudah dicocokkan di lokasi layanan. Hasil lab lengkap baru
+            dikirim ke akun peserta bila peserta Hadir dan identitasnya dicocokkan.
+          </p>
           {daftar.recordable ? null : (
             <Alert variant="info" title="Belum hari pelaksanaan">
               Kehadiran dapat dicatat mulai hari pelaksanaan pesanan.
@@ -151,7 +218,12 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
           )}
           {galatSimpan === null ? null : (
             <Alert variant="danger" title="Kehadiran tidak tersimpan">
-              {galatSimpan.pesan}
+              {galatSimpan.status === 422 ? "Isian kehadiran tidak diterima. Muat ulang halaman, periksa pilihan, lalu simpan lagi." : galatSimpan.pesan}
+            </Alert>
+          )}
+          {ditolak.length === 0 ? null : (
+            <Alert variant="danger" title="Kehadiran tidak tersimpan">
+              {`Identitas dicocokkan hanya dapat dicentang untuk peserta Hadir: ${ditolak.join(", ")}. Kehadirannya mungkin baru dikoreksi dan daftar sudah dimuat ulang. Periksa pilihan lalu simpan lagi.`}
             </Alert>
           )}
           {butir.length === 0 ? (
@@ -171,7 +243,8 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
               <tbody>
                 {butir.map((p) => {
                   const k = labelStatusKehadiran(p.attendance_status);
-                  const nilai = draf[p.participant_ref] ?? (p.attendance_status === "not_recorded" ? "" : p.attendance_status);
+                  const e = efektif(p, draf[p.participant_ref]);
+                  const nilai = e.status === "not_recorded" ? "" : e.status;
                   const idPilih = `kehadiran-${p.participant_ref}`;
                   return (
                     <tr key={p.participant_ref}>
@@ -188,6 +261,9 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
                             {labelPencatatKehadiran(p.recorded_by)} · {formatWib(p.recorded_at)}
                           </span>
                         )}
+                        {p.attendance_status === "attended" ? (
+                          <span className="bo-sub">{p.identity_confirmed ? "Identitas dicocokkan" : "Identitas belum dicocokkan"}</span>
+                        ) : null}
                       </td>
                       <td className="rs-sel-aksi">
                         {/* Judul kolom tersembunyi di ponsel: label tampak untuk isian (nama aksesibel tetap aria-label). */}
@@ -204,6 +280,18 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
                             pilih(p, v);
                           }}
                         />
+                        {e.status === "attended" ? (
+                          <Checkbox
+                            className="bo-centang-identitas"
+                            label="Identitas dicocokkan"
+                            aria-label={`Identitas dicocokkan: ${p.full_name}`}
+                            checked={e.identitas}
+                            disabled={!daftar.recordable || sibuk}
+                            onChange={(ev) => {
+                              centang(p, ev.target.checked);
+                            }}
+                          />
+                        ) : null}
                       </td>
                     </tr>
                   );

@@ -424,7 +424,8 @@ pub(super) async fn refund_facts(
         RefundFacts,
         r#"SELECT r.patient_order_id, r.amount_idr, a.gateway_order_ref,
                   (SELECT o.partner_id FROM app.partner_obligation o
-                    WHERE o.refund_id = r.id AND o.reverses_partner_obligation_id IS NULL) AS "partner_id?"
+                    WHERE o.refund_id = r.id AND o.reverses_partner_obligation_id IS NULL
+                      AND o.reissues_partner_obligation_id IS NULL) AS "partner_id?"
              FROM app.refund r JOIN app.payment_attempt a ON a.id = r.payment_attempt_id
             WHERE r.id = $1"#,
         refund_id,

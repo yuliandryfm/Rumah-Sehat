@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.id, o.created_at, o.refund_id, o.partner_id, o.liability_group, o.amount_idr,\n                  s.status, s.updated_at AS status_changed_at, e.evidence_reference,\n                  r.patient_order_id, rs.status AS refund_status\n             FROM app.partner_obligation o\n             JOIN app.partner_obligation_state s ON s.partner_obligation_id = o.id\n             JOIN app.partner_obligation_status_event e\n               ON e.partner_obligation_id = o.id AND e.version = s.version\n             JOIN app.refund r ON r.id = o.refund_id\n             JOIN app.refund_state rs ON rs.refund_id = r.id\n            WHERE o.reverses_partner_obligation_id IS NULL\n              AND NOT EXISTS (SELECT 1 FROM app.partner_obligation v WHERE v.reverses_partner_obligation_id = o.id)\n              AND s.status = $1\n              AND ($2::timestamptz IS NULL OR (o.created_at, o.id) > ($2, $3::uuid))\n            ORDER BY o.created_at, o.id\n            LIMIT $4",
+  "query": "SELECT o.id, o.created_at, o.refund_id, o.partner_id, o.liability_group, o.amount_idr,\n                  s.status, s.version, s.updated_at AS status_changed_at, e.evidence_reference,\n                  r.patient_order_id, rs.status AS refund_status, o.reissues_partner_obligation_id,\n                  EXISTS (SELECT 1 FROM app.partner_obligation v\n                           WHERE v.reverses_partner_obligation_id = o.id) AS \"reversed!\",\n                  (SELECT n.id FROM app.partner_obligation n\n                    WHERE n.reissues_partner_obligation_id = o.id) AS \"replacement_partner_obligation_id?\"\n             FROM app.partner_obligation o\n             JOIN app.partner_obligation_state s ON s.partner_obligation_id = o.id\n             JOIN app.partner_obligation_status_event e\n               ON e.partner_obligation_id = o.id AND e.version = s.version\n             JOIN app.refund r ON r.id = o.refund_id\n             JOIN app.refund_state rs ON rs.refund_id = r.id\n            WHERE o.reverses_partner_obligation_id IS NULL\n              AND CASE WHEN $1::text = 'reversed'\n                       THEN EXISTS (SELECT 1 FROM app.partner_obligation v\n                                     WHERE v.reverses_partner_obligation_id = o.id)\n                       ELSE NOT EXISTS (SELECT 1 FROM app.partner_obligation v\n                                         WHERE v.reverses_partner_obligation_id = o.id)\n                            AND s.status = $1 END\n              AND ($2::timestamptz IS NULL OR (o.created_at, o.id) > ($2, $3::uuid))\n            ORDER BY o.created_at, o.id\n            LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -82,6 +82,17 @@
       },
       {
         "ordinal": 7,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "partner_obligation_state",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "status_changed_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "evidence_reference",
         "type_info": "Text",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "patient_order_id",
         "type_info": "Uuid",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "refund_status",
         "type_info": "Text",
         "origin": {
@@ -123,6 +134,29 @@
             "name": "status"
           }
         }
+      },
+      {
+        "ordinal": 12,
+        "name": "reissues_partner_obligation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_obligation",
+            "name": "reissues_partner_obligation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "reversed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 14,
+        "name": "replacement_partner_obligation_id?",
+        "type_info": "Uuid",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -142,10 +176,14 @@
       false,
       false,
       false,
+      false,
       true,
       false,
-      false
+      false,
+      true,
+      null,
+      null
     ]
   },
-  "hash": "feb125c16b7c6c05713c5903deb489310e27769af8ce635f31981a0b51363ece"
+  "hash": "1cc94f052b35d0fa3d1bae3b260fafb2c7645888e6fc1bfbe5df6a38d70abbbc"
 }

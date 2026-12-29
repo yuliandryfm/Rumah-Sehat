@@ -798,6 +798,33 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Refund ini sudah dikirim ke payment gateway sehingga tidak dapat dicatat sebagai transfer manual. Tunggu status dari payment gateway",
     );
+    /// Keuangan membalik langsung kewajiban rekanan yang sudah "Selesai" (TD-2740; keputusan owner P1 2026-12-28): pembalikan
+    /// kewajiban Selesai wajib lewat pengajuan yang disetujui Super Admin. Tanpa efek.
+    pub const PARTNER_OBLIGATION_REVERSAL_NEEDS_APPROVAL: ResponseCode = ResponseCode::new(
+        "3233",
+        StatusCode::CONFLICT,
+        "Kewajiban ini sudah Selesai. Ajukan pembalikan untuk disetujui Super Admin",
+    );
+    /// Keuangan mengajukan pembalikan kewajiban rekanan yang masih punya pengajuan menunggu keputusan (TD-2740). Tanpa efek.
+    pub const PARTNER_OBLIGATION_REVERSAL_PENDING: ResponseCode = ResponseCode::new(
+        "3234",
+        StatusCode::CONFLICT,
+        "Pengajuan pembalikan kewajiban ini masih menunggu keputusan Super Admin",
+    );
+    /// Super Admin memutuskan pengajuan pembalikan kewajiban rekanan yang ia ajukan sendiri (pemisahan tugas, keputusan owner P1
+    /// 2026-12-28). Tanpa efek; tercatat di security log.
+    pub const PARTNER_OBLIGATION_REVERSAL_SELF_DECISION: ResponseCode = ResponseCode::new(
+        "3235",
+        StatusCode::CONFLICT,
+        "Pengajuan ini tidak dapat Anda putuskan karena Anda yang mengajukannya. Minta Super Admin lain memutuskan",
+    );
+    /// Keuangan menerbitkan kewajiban pengganti atas kewajiban rekanan yang belum dibalik, atau yang sudah punya pengganti dengan
+    /// nominal lain (keputusan owner P2 2026-12-28). Tanpa efek.
+    pub const PARTNER_OBLIGATION_REISSUE_NOT_ALLOWED: ResponseCode = ResponseCode::new(
+        "3236",
+        StatusCode::CONFLICT,
+        "Kewajiban pengganti hanya dapat diterbitkan sekali, untuk kewajiban yang sudah dibalik",
+    );
     /// Gerbang status pemrosesan perubahan data pasien (US-1601 AC2, TD-708): akun berstatus "Persetujuan ditarik"
     /// mengubah data diri, alamat, identitas, atau anggota keluarga; tanpa efek.
     pub const PROFILE_CHANGE_CONSENT_WITHDRAWN: ResponseCode = ResponseCode::new(
@@ -905,7 +932,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 109] = [
+    pub const MODULE: [ResponseCode; 113] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -1002,6 +1029,10 @@ pub mod codes {
         ORDER_REFUND_AMOUNT_CHANGED,
         ORDER_SCHEDULE_STARTED,
         REFUND_SENT_TO_PROVIDER,
+        PARTNER_OBLIGATION_REVERSAL_NEEDS_APPROVAL,
+        PARTNER_OBLIGATION_REVERSAL_PENDING,
+        PARTNER_OBLIGATION_REVERSAL_SELF_DECISION,
+        PARTNER_OBLIGATION_REISSUE_NOT_ALLOWED,
         PROFILE_CHANGE_CONSENT_WITHDRAWN,
         PROFILE_CHANGE_PROCESSING_RESTRICTED,
         CORPORATE_TAX_INVOICE_REF_ACTIVE,

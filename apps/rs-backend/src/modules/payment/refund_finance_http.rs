@@ -8,7 +8,6 @@ use super::refund_domain::RefundStatus;
 use super::refund_finance::{
     self as service, ActionItem, ManualTransfer, ObligationItem, ObligationOutcome, RefundOutcome,
 };
-use super::refund_finance_repo::ObligationStatus;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
 use crate::openapi::{ErrorEnvelope, envelope_schema};
@@ -215,7 +214,8 @@ pub(super) struct RefundManualTransferRequest {
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub(super) struct PartnerObligationParams {
-    /// `open` (Terbuka, bawaan) atau `settled` (Selesai).
+    /// `open` (Terbuka, bawaan) atau `settled` (Selesai), keduanya belum dibalik; `reversed` (Dibalik, calon kewajiban
+    /// pengganti).
     #[param(max_length = 16, example = "open")]
     status: Option<String>,
     /// Cursor dari `data.next_cursor` halaman sebelumnya (opaque).
@@ -250,6 +250,12 @@ pub(super) struct PartnerObligationItemDto {
     /// Rujukan bukti pelunasan; hanya ada bila Selesai.
     evidence_reference: Option<String>,
     order: RefundFinanceOrderDto,
+    /// Kewajiban yang digantikan bila kewajiban ini kewajiban pengganti.
+    reissues_partner_obligation_id: Option<String>,
+    /// Kewajiban sudah dibalik ("Dibalik"); hanya `true` pada saringan `reversed`.
+    reversed: bool,
+    /// Kewajiban pengganti yang sudah diterbitkan untuk kewajiban yang dibalik ini; kosong bila belum.
+    replacement_partner_obligation_id: Option<String>,
 }
 
 impl PartnerObligationItemDto {
@@ -266,6 +272,13 @@ impl PartnerObligationItemDto {
             status_changed_at: ts(i.status_changed_at)?,
             evidence_reference: i.evidence_reference,
             order: RefundFinanceOrderDto::new(i.order),
+            reissues_partner_obligation_id: i
+                .reissues_partner_obligation_id
+                .map(|v| v.hyphenated().to_string()),
+            reversed: i.reversed,
+            replacement_partner_obligation_id: i
+                .replacement_partner_obligation_id
+                .map(|v| v.hyphenated().to_string()),
         })
     }
 }
@@ -545,7 +558,7 @@ async fn list_partner_obligations(
 ) -> Response {
     let r = async {
         let Query(q) = params.map_err(|_| query_error())?;
-        let status: ObligationStatus = service::obligation_status(q.status.as_deref())?;
+        let status = service::obligation_status(q.status.as_deref())?;
         let after = q.cursor.as_deref().map(service::parse_cursor).transpose()?;
         let limit = service::page_size(q.limit)?;
         let p = service::obligations(state.pool(), &principal, status, after, limit).await?;

@@ -246,6 +246,8 @@ tables = [
   # US-805/US-806/US-808: refund pasien dan kewajiban rekanan (DD A14.1-A14.4, A14.11-A14.13).
   "refund", "refund_status_event", "refund_state", "refund_execution_attempt",
   "partner_obligation", "partner_obligation_status_event", "partner_obligation_state",
+  # TD-2740 (keputusan owner P1 2026-12-28): pengajuan dan keputusan pembalikan kewajiban rekanan Selesai.
+  "partner_obligation_reversal_request", "partner_obligation_reversal_decision",
 ]
 
 # Pemesanan (kode modul 06; US-402): pesanan pendaftaran klinik/lab, riwayat status, appointment, salinan harga

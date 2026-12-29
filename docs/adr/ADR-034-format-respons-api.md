@@ -84,6 +84,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3228`–`3229` baru | Gerbang status pemrosesan untuk perubahan data pasien (US-1601 AC2, US-1603 AC6; TD-708): persetujuan ditarik, pemrosesan dibatasi; urutan sama | `4090228`–`4090229` |
 | `3230`–`3231` baru | Pembatalan pendaftaran klinik/lab oleh pasien sesudah bayar (US-805, KEPUTUSAN-2681): nominal refund yang dikonfirmasi berbeda dari perhitungan server, jadwal sudah dimulai; urutan sama | `4090230`–`4090231` |
 | `3232` baru | Pencatatan transfer manual refund oleh Keuangan (TD-1942, AB-35): refund sudah pernah dikirim ke payment gateway | `4090232` |
+| `3233`–`3236` baru | Koreksi kewajiban rekanan (TD-2740, keputusan owner P1/P2 2026-12-28): kewajiban Selesai perlu pengajuan disetujui, pengajuan masih menunggu, pengaju memutuskan sendiri, kewajiban pengganti tidak diizinkan; urutan sama | `4090233`–`4090236` |
 | `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |
 | `3504` baru | Ubah data pendaftaran rekanan (TD-656): data rekanan sudah diubah sejak dibuka | `4090504` |
 | `3701` baru | Tiket tidak dapat dibuka kembali | `4091101` |

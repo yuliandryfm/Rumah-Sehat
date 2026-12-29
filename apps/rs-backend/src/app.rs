@@ -127,6 +127,7 @@ pub struct AppState {
     corporate_invitations: Arc<CorporateInvitations>,
     partner_settlement_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     manual_settlement_keyring: Option<Arc<dyn crypto::DataKeyring>>,
+    obligation_correction_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     data_subject_request_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     lab_result_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     corporate_result_summary_keyring: Option<Arc<dyn crypto::DataKeyring>>,
@@ -196,6 +197,7 @@ impl AppState {
             corporate_invitations: Arc::new(CorporateInvitations::inactive()),
             partner_settlement_keyring: None,
             manual_settlement_keyring: None,
+            obligation_correction_keyring: None,
             data_subject_request_keyring: None,
             lab_result_keyring: None,
             corporate_result_summary_keyring: None,
@@ -325,6 +327,15 @@ impl AppState {
     #[must_use]
     pub fn with_manual_settlement(mut self, keyring: Arc<dyn crypto::DataKeyring>) -> Self {
         self.manual_settlement_keyring = Some(keyring);
+        self
+    }
+
+    /// Memasang keyring DEK alasan pengajuan pembalikan kewajiban rekanan Selesai (TD-2740, keputusan owner P1
+    /// 2026-12-28; wadah `status_note` per pengajuan). Tanpa pemasangan, mengajukan dan membaca pengajuan menjawab `503`,
+    /// bukan menyimpan teks bebas tanpa enkripsi.
+    #[must_use]
+    pub fn with_obligation_correction(mut self, keyring: Arc<dyn crypto::DataKeyring>) -> Self {
+        self.obligation_correction_keyring = Some(keyring);
         self
     }
 
@@ -492,6 +503,10 @@ impl AppState {
 
     pub(crate) fn manual_settlement_keyring(&self) -> Option<Arc<dyn crypto::DataKeyring>> {
         self.manual_settlement_keyring.clone()
+    }
+
+    pub(crate) fn obligation_correction_keyring(&self) -> Option<Arc<dyn crypto::DataKeyring>> {
+        self.obligation_correction_keyring.clone()
     }
 
     pub(crate) fn data_subject_request_keyring(&self) -> Option<&dyn crypto::DataKeyring> {
@@ -839,6 +854,7 @@ mod tests {
             | "patient-refund-queue"
             | "refunds"
             | "partner-obligations"
+            | "partner-obligation-reversal-requests"
             | "patient-transactions"
             | "tax-settings"
             | "tax-rates"
@@ -926,7 +942,10 @@ mod tests {
         //   proses ulang, transfer manual; daftar kewajiban, tandai Selesai; aplikasi Umum)
         // + 4 gambar paket jenis layanan (KEPUTUSAN-1471, TD-580: slot unggah, pasang, lepas khusus Super Admin; pratinjau
         //   dibaca admin bersub-peran apa pun; aplikasi Umum)
-        assert_eq!(entries.len(), 197);
+        // + 5 koreksi kewajiban rekanan (TD-2740, keputusan owner P1/P2 2026-12-28: pembalikan langsung, ajukan
+        //   pembalikan, dan pengganti khusus Keuangan; daftar pengajuan Keuangan dan Super Admin; keputusan khusus Super
+        //   Admin; aplikasi Umum)
+        assert_eq!(entries.len(), 202);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             // CR-063: setiap endpoint menyatakan aplikasi Back Office-nya (diperiksa terpisah dari sub-peran di bawah).
@@ -985,6 +1004,25 @@ mod tests {
                     &Policy::rs_admin(&[authz::AdminSubRole::Auditor]),
                     "{path}"
                 );
+                continue;
+            }
+            // trace: TD-2740 (keputusan owner P1/P2 2026-12-28): pembalikan langsung, pengajuan pembalikan, dan kewajiban
+            // pengganti hanya Keuangan; daftar pengajuan Keuangan dan Super Admin; keputusan hanya Super Admin.
+            if path.starts_with("/backoffice/v1/partner-obligation-reversal-requests")
+                || path == "/backoffice/v1/partner-obligations/{partner_obligation_id}/reversal"
+                || path
+                    == "/backoffice/v1/partner-obligations/{partner_obligation_id}/reversal-requests"
+                || path == "/backoffice/v1/partner-obligations/{partner_obligation_id}/reissue"
+            {
+                use authz::AdminSubRole::{Finance, SuperAdmin};
+                let expected = if path.ends_with("/decision") {
+                    Policy::rs_admin(&[SuperAdmin])
+                } else if method == "GET" {
+                    Policy::rs_admin(&[Finance, SuperAdmin])
+                } else {
+                    Policy::rs_admin(&[Finance])
+                };
+                assert_eq!(policy, &expected, "{method} {path}");
                 continue;
             }
             // trace: US-811 AC1 (laporan dan ringkasan: Keuangan dan Super Admin), AC3 (ekspor CSV hanya Keuangan,

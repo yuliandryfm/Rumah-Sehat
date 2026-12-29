@@ -75,13 +75,24 @@ async function tiruVerifikator(p: Page): Promise<void> {
     r.fulfill({
       contentType: "application/json",
       body: amplop({
-        as_of: new Date().toISOString(),
+        as_of: AS_OF.toISOString(),
         queues: [
           { queue: "identity_verification", waiting_count: 47, oldest_waiting_since: items[0]?.submitted_at },
           { queue: "corporate_verification", waiting_count: 3, oldest_waiting_since: new Date(Date.now() - 26 * 3_600_000).toISOString() },
-          { queue: "corporate_access_recovery_intake", waiting_count: 2, oldest_waiting_since: new Date(Date.now() - 5 * 3_600_000).toISOString() },
+          { queue: "corporate_access_recovery_intake", waiting_count: 3, oldest_waiting_since: new Date(Date.now() - 5 * 3_600_000).toISOString() },
           { queue: "corporate_access_recovery_approval", waiting_count: 1, oldest_waiting_since: new Date(Date.now() - 3 * 3_600_000).toISOString() },
         ],
+      }),
+    }),
+  );
+  // TD-596: tab "Baru" berisi satu permintaan `new`; intake 3 = 1 Baru + 2 sudah diambil (Menunggu verifikasi).
+  await p.route(/\/bff\/backoffice\/v1\/corporate-access-recovery-requests\?.*status=new/, (r) =>
+    r.fulfill({
+      contentType: "application/json",
+      body: amplop({
+        items: [{ request_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f3c10", corporate_legal_name: "PT Contoh Datauji", created_at: new Date(Date.now() - 2 * 3_600_000).toISOString() }],
+        has_more: false,
+        next_cursor: null,
       }),
     }),
   );
@@ -101,6 +112,11 @@ async function tiruVerifikator(p: Page): Promise<void> {
     }),
   );
 }
+
+/** Waktu server tiruan `as_of` (TD-596): 7 menit sebelum test, supaya jam "Data diperbarui" terbukti dari server. */
+const AS_OF = new Date(Date.now() - 7 * 60_000);
+const jamWibUji = (d: Date) =>
+  `${new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d)} WIB`;
 
 let a: PerusahaanUji;
 let b: PerusahaanUji;
@@ -175,6 +191,15 @@ test("BERANDA-2: Keuangan: persetujuan mutasi memuat ulang hitungan tab dan mena
   await expect(k2.getByRole("region", { name: "Keputusan Anda, 7 hari" }).locator(".bo-q__besar")).toHaveText("1");
   await expect(k2.getByRole("region", { name: "Keputusan Anda, 7 hari" })).toContainText("Persetujuan Keuangan1");
   await foto(k2, "02-beranda-keuangan");
+  // TD-596: di ponsel sel Keuangan (dua kolom) bergaris hanya di antara sel: baris pertama tanpa garis atas yang menumpuk
+  // di bawah judul kartu, sel ketiga mengisi lebar penuh sehingga garis pemisahnya tidak terputus.
+  await k2.setViewportSize({ width: 390, height: 844 });
+  const sel = await k2.locator(".bo-fin > div").evaluateAll((el) =>
+    el.map((e) => ({ atas: getComputedStyle(e).borderTopWidth, lebar: Math.round(e.getBoundingClientRect().width), dl: Math.round(e.parentElement?.getBoundingClientRect().width ?? 0) })),
+  );
+  expect(sel.map((x) => x.atas)).toEqual(["0px", "0px", "1px"]);
+  expect(sel[2]?.lebar).toBe(sel[2]?.dl);
+  await k2.setViewportSize({ width: 1440, height: 900 });
 });
 
 test("BERANDA-3: Super Admin: ringkasan invoice tanpa tautan ke daftar, tanpa kartu Keuangan, keputusan sendiri nol", async () => {
@@ -204,5 +229,13 @@ test("BERANDA-4: Verifikator: Beranda (cuplikan dengan data tiruan; tanpa kartu 
   await foto(p, "01-beranda-verifikator");
   await p.goto(`${E2E.backoffice()}/aplikasi/korporat`);
   await expect(p.getByRole("region", { name: "Verifikasi perusahaan" }).locator(".bo-q__besar")).toHaveText("3siap diverifikasi");
+  // TD-596: angka kartu Pemulihan = isi tab Baru (tujuan "Buka antrean"); permintaan yang sudah diambil disebut terpisah.
+  const pemulihan = p.getByRole("region", { name: "Pemulihan akses HR" });
+  await expect(pemulihan.locator(".bo-q__besar")).toHaveText("1permintaan");
+  await expect(pemulihan.locator(".bo-q__lama")).toHaveText(/tab Baru · 2 lagi di tab Menunggu verifikasi$/);
+  await expect(p.locator(".bo-sebaran__atas")).toHaveText(/pekerjaan menunggu di 2 antrean Anda$/);
+  // TD-596: "Data diperbarui" memakai as_of server, bukan jam peramban.
+  await expect(p.locator(".bo-langsung b")).toHaveText(jamWibUji(AS_OF));
+  await foto(p, "04-beranda-verifikator-korporat");
   await expect(p.getByRole("region", { name: "Verifikasi identitas" })).toHaveCount(0);
 });

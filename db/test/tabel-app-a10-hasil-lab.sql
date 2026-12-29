@@ -6,7 +6,8 @@
 -- dan satu pemilik slot. Satu transaksi yang di-ROLLBACK. Data sintetis.
 -- Migrasi 20261227410000 (US-1915): sasaran kedua peserta pesanan korporat (FK komposit ke peserta beku pesanan,
 -- ck_lab_result_target tepat satu sasaran, UQ per peserta, penjaga rekanan pelaksana tg_lab_result_corporate_guard).
--- Migrasi 20261228520000 (TD-2701): penanda rilis lab_result_release_notice, satu baris per hasil.
+-- Migrasi 20261228520000 (TD-2701): penanda rilis lab_result_release_notice, satu baris per hasil; TD-2815: trigger
+-- penolak UPDATE/DELETE/TRUNCATE diuji sebagai pemilik tabel dan sebagai role aplikasi dengan hak keliru.
 
 -- 1. Struktur khusus.
 SELECT pg_temp.uji_nol('A10 US-901: komentar kelas T, hak persis, FK persis, CHECK/UQ persis, index persis, trigger persis',
@@ -271,6 +272,67 @@ SELECT pg_temp.uji_tolak('A10 NEG ADR-004: UPDATE penanda rilis', 'rs_api',
 SELECT pg_temp.uji_tolak('A10 NEG ADR-004: DELETE penanda rilis', 'rs_api',
   'DELETE FROM app.lab_result_release_notice WHERE lab_result_id = ''00000000-0000-7000-8000-0000000a10e1''',
   '42501', 'permission denied');
+SELECT pg_temp.uji_tolak('A10 NEG ADR-004: TRUNCATE penanda rilis', 'rs_api',
+  'TRUNCATE app.lab_result_release_notice', '42501', 'permission denied');
+-- TD-2815: trigger penolak sendiri (bukan hanya ketiadaan hak) menolak UPDATE/DELETE/TRUNCATE, juga oleh pemilik
+-- tabel (rs_migration, yang melewati pemeriksaan hak) dan oleh role aplikasi bila hak ubah keliru diberikan. Trigger
+-- harus berstatus aktif biasa ('O'): status lain berarti mati atau hanya menyala di mode replica.
+SELECT pg_temp.uji_nol('A10 TD-2815: pemilik penanda rilis rs_migration, trigger penolak aktif untuk UPDATE/DELETE/TRUNCATE',
+  ARRAY(SELECT format('pemilik: %s', pg_get_userbyid(relowner)) FROM pg_class
+         WHERE oid = 'app.lab_result_release_notice'::regclass AND pg_get_userbyid(relowner) <> 'rs_migration'
+        UNION ALL
+        SELECT format('trigger: %s', coalesce(t.x, '<kosong>'))
+          FROM (SELECT string_agg(tgname || ':' || tgenabled::text || ':' || p.proname || ':'
+                                  || CASE WHEN tgtype & 1 = 0 THEN 'statement' ELSE 'row' END || ':'
+                                  || CASE WHEN tgtype & 2 = 2 THEN 'before' ELSE 'after' END || ':'
+                                  || concat_ws('/', CASE WHEN tgtype & 16 = 16 THEN 'update' END,
+                                               CASE WHEN tgtype & 8 = 8 THEN 'delete' END,
+                                               CASE WHEN tgtype & 32 = 32 THEN 'truncate' END,
+                                               CASE WHEN tgtype & 4 = 4 THEN 'insert' END), ',' ORDER BY tgname) AS x
+                  FROM pg_trigger g JOIN pg_proc p ON p.oid = g.tgfoid
+                 WHERE g.tgrelid = 'app.lab_result_release_notice'::regclass AND NOT g.tgisinternal) t
+         WHERE t.x IS DISTINCT FROM 'tg_lab_result_release_notice_reject_truncate:O:fn_reject_modification:statement:before:truncate,'
+                                 || 'tg_lab_result_release_notice_reject_ud:O:fn_reject_modification:statement:before:update/delete'));
+SELECT pg_temp.uji_tolak('A10 NEG TD-2815: pemilik UPDATE penanda rilis ditolak trigger', 'rs_migration',
+  'UPDATE app.lab_result_release_notice SET created_at = now() WHERE lab_result_id = ''00000000-0000-7000-8000-0000000a10e1''',
+  '42501', '^immutable_violation: UPDATE on app\.lab_result_release_notice rejected$');
+SELECT pg_temp.uji_tolak('A10 NEG TD-2815: pemilik UPDATE nol baris tetap ditolak (trigger statement)', 'rs_migration',
+  'UPDATE app.lab_result_release_notice SET created_at = now() WHERE false',
+  '42501', '^immutable_violation: UPDATE on app\.lab_result_release_notice rejected$');
+SELECT pg_temp.uji_tolak('A10 NEG TD-2815: pemilik INSERT ON CONFLICT DO UPDATE ditolak trigger', 'rs_migration',
+  'INSERT INTO app.lab_result_release_notice (id, lab_result_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a10e1'') ON CONFLICT ON CONSTRAINT uq_lab_result_release_notice_lab_result_id DO UPDATE SET created_at = now()',
+  '42501', '^immutable_violation: UPDATE on app\.lab_result_release_notice rejected$');
+SELECT pg_temp.uji_tolak('A10 NEG TD-2815: pemilik DELETE penanda rilis ditolak trigger', 'rs_migration',
+  'DELETE FROM app.lab_result_release_notice WHERE lab_result_id = ''00000000-0000-7000-8000-0000000a10e1''',
+  '42501', '^immutable_violation: DELETE on app\.lab_result_release_notice rejected$');
+SELECT pg_temp.uji_tolak('A10 NEG TD-2815: pemilik TRUNCATE penanda rilis ditolak trigger', 'rs_migration',
+  'TRUNCATE app.lab_result_release_notice', '42501', '^immutable_violation: TRUNCATE on app\.lab_result_release_notice rejected$');
+-- Hak ubah yang keliru diberikan ke rs_app (mis. migrasi salah) tetap tertahan trigger; GRANT dibatalkan di akhir blok.
+DO $$
+BEGIN
+  BEGIN
+    GRANT UPDATE, DELETE, TRUNCATE ON app.lab_result_release_notice TO rs_app;
+    PERFORM pg_temp.uji_tolak('A10 NEG TD-2815: rs_api dengan hak UPDATE keliru tetap ditolak trigger', 'rs_api',
+      'UPDATE app.lab_result_release_notice SET created_at = now() WHERE lab_result_id = ''00000000-0000-7000-8000-0000000a10e1''',
+      '42501', '^immutable_violation: UPDATE on app\.lab_result_release_notice rejected$');
+    PERFORM pg_temp.uji_tolak('A10 NEG TD-2815: rs_api dengan hak DELETE keliru tetap ditolak trigger', 'rs_api',
+      'DELETE FROM app.lab_result_release_notice WHERE lab_result_id = ''00000000-0000-7000-8000-0000000a10e1''',
+      '42501', '^immutable_violation: DELETE on app\.lab_result_release_notice rejected$');
+    PERFORM pg_temp.uji_tolak('A10 NEG TD-2815: rs_api dengan hak TRUNCATE keliru tetap ditolak trigger', 'rs_api',
+      'TRUNCATE app.lab_result_release_notice', '42501', '^immutable_violation: TRUNCATE on app\.lab_result_release_notice rejected$');
+    RAISE EXCEPTION USING ERRCODE = 'P0099', MESSAGE = 'batalkan GRANT';
+  EXCEPTION WHEN SQLSTATE 'P0099' THEN
+    NULL;
+  END;
+END $$;
+SELECT pg_temp.uji_nol('A10 TD-2815: penanda rilis utuh sesudah semua percobaan ubah dan hak ubah keliru sudah dicabut',
+  ARRAY(SELECT format('baris penanda %s (diharapkan 1)', count(*)) FROM app.lab_result_release_notice
+         WHERE lab_result_id = '00000000-0000-7000-8000-0000000a10e1' HAVING count(*) <> 1
+        UNION ALL
+        SELECT format('hak rs_app tersisa: %s', x.privilege_type)
+          FROM pg_class c, aclexplode(c.relacl) x
+         WHERE c.oid = 'app.lab_result_release_notice'::regclass AND x.grantee = 'rs_app'::regrole
+           AND x.privilege_type IN ('UPDATE', 'DELETE', 'TRUNCATE')));
 
 -- upload_slot: satu pemilik.
 SELECT pg_temp.uji_boleh('A19.5: slot milik rekanan', 'rs_api',

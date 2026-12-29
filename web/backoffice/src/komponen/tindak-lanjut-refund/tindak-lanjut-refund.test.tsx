@@ -100,6 +100,9 @@ const kewajiban = (o: Partial<KewajibanRekanan> = {}): KewajibanRekanan => ({
   created_at: "2027-03-01T03:00:00Z",
   status_changed_at: "2027-03-01T03:00:00Z",
   evidence_reference: null,
+  reversed: false,
+  reissues_partner_obligation_id: null,
+  replacement_partner_obligation_id: null,
   order: refund().order,
   ...o,
 });

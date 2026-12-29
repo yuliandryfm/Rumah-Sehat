@@ -325,6 +325,74 @@ test("PL-5: unduh CSV berisi peserta perusahaan sendiri dengan sel rumus dinetra
   for (const s of [...NAMA, "PLK-001", "-PLK002"]) expect(isiAudit.includes(s), `${s} muncul di audit`).toBe(false);
 });
 
+test("PL-5b: Layanan Pelanggan mencentang 'Identitas dicocokkan' di layar Back Office; Hadir tanpa centang tersimpan belum dicocokkan; centang untuk peserta Tidak hadir ditolak 422 tanpa efek (TD-2700, US-1915 AC4, PT-66, KEPUTUSAN-3822)", async () => {
+  /** Konfirmasi identitas pada catatan kehadiran berlaku (tanpa pengganti) untuk snapshot peserta `ref`. */
+  const identitasBerlaku = (ref: string): string =>
+    sql(
+      E2E.dbSuperuser(),
+      `SELECT a.identity_confirmed::text FROM app.corporate_order_attendance a
+         JOIN app.corporate_order_participant p
+           ON p.corporate_order_id = a.corporate_order_id AND p.corporate_participant_id = a.corporate_participant_id
+        WHERE p.id = :'ref'::uuid AND NOT EXISTS (SELECT 1 FROM app.corporate_order_attendance b WHERE b.previous_id = a.id)`,
+      { ref },
+    );
+  const jumlahCatatan = (): string =>
+    sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.corporate_order_attendance WHERE corporate_order_id = :'id'::uuid", { id: idPesanan });
+  const [ani, bayu, citra] = [rujukan[0] ?? "", rujukan[1] ?? "", rujukan[2] ?? ""];
+
+  // Negatif (tanpa centang): PL-4 mencatat Ani Hadir tanpa identity_confirmed; tersimpan sebagai belum dicocokkan.
+  expect(identitasBerlaku(ani)).toBe("false");
+  await cs.setViewportSize({ width: 1440, height: 900 });
+  await cs.goto(`${E2E.backoffice()}/pesanan-korporat/${idPesanan}`);
+  const tabel = cs.getByRole("table", { name: "Kehadiran peserta" });
+  const baris = (i: 0 | 1 | 2) => tabel.getByRole("row").filter({ hasText: NAMA[i] });
+  await expect(baris(0)).toContainText("Identitas belum dicocokkan");
+  const centangAni = cs.getByRole("checkbox", { name: `Identitas dicocokkan: ${NAMA[0]}` });
+  await expect(centangAni).not.toBeChecked();
+  // Kotak hanya untuk pilihan Hadir: Bayu (Tidak hadir) dan Citra (belum dicatat) tanpa kotak.
+  for (const i of [1, 2] as const) await expect(cs.getByRole("checkbox", { name: `Identitas dicocokkan: ${NAMA[i]}` })).toHaveCount(0);
+
+  // Negatif server: centang untuk peserta Tidak hadir ditolak per isian, seluruh permintaan tanpa efek.
+  const sebelum = jumlahCatatan();
+  const tolak = await bff(cs, "POST", `/backoffice/v1/corporate-orders/${idPesanan}/attendance`, {
+    records: [{ participant_ref: bayu, status: "absent", identity_confirmed: true }],
+  });
+  expect(tolak.status, tolak.teks).toBe(422);
+  expect(rc(tolak.teks)).toBe(RC.dataTidakValid);
+  const galatIsian = (JSON.parse(tolak.teks) as { metadata: { errors: { field: string; code: string }[] } }).metadata.errors;
+  expect(galatIsian.map((e) => `${e.field}:${e.code}`)).toEqual(["records[0].identity_confirmed:requires_attended"]);
+  expect(jumlahCatatan()).toBe(sebelum);
+
+  // Negatif layar: mencentang lalu melepasnya bukan perubahan.
+  await centangAni.check();
+  await expect(cs.getByRole("button", { name: "Simpan kehadiran (1)" })).toBeEnabled();
+  await centangAni.uncheck();
+  await expect(cs.getByRole("button", { name: "Simpan kehadiran", exact: true })).toBeDisabled();
+
+  // Positif: centang eksplisit lalu simpan; catatan pengganti berlaku dengan identitas dicocokkan, status tetap Hadir.
+  await centangAni.check();
+  await cuplik(cs, "pl-05b-kehadiran-identitas-dicentang");
+  // Ponsel 390: tanpa gulir samping; kotak centang di dalam layar dan setinggi sentuh.
+  await cs.setViewportSize({ width: 390, height: 844 });
+  await jeda(200);
+  expect(await cs.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  const kotak = await baris(0).locator(".bo-centang-identitas .rs-check__row").boundingBox();
+  expect((kotak?.x ?? -1) >= 0 && (kotak?.x ?? 0) + (kotak?.width ?? 999) <= 390.5, "centang di dalam layar").toBe(true);
+  expect(kotak?.height ?? 0).toBeGreaterThanOrEqual(44);
+  await cs.setViewportSize({ width: 1440, height: 900 });
+  await cs.getByRole("button", { name: "Simpan kehadiran (1)" }).click();
+  const info = cs.getByText(/Kehadiran 1 peserta tersimpan\./);
+  await expect(info).toBeVisible();
+  await expect(info).not.toContainText("belum ditandai");
+  await expect(baris(0)).toContainText("Identitas dicocokkan");
+  await expect(baris(0)).not.toContainText("Identitas belum dicocokkan");
+  await expect(centangAni).toBeChecked();
+  expect(identitasBerlaku(ani)).toBe("true");
+  expect(identitasBerlaku(bayu)).toBe("false");
+  expect(identitasBerlaku(citra)).toBe("");
+  await cuplik(cs, "pl-05b-kehadiran-identitas-tersimpan");
+});
+
 test("PL-6: HR perusahaan lain mendapat 'Data tidak ditemukan' dan 404 untuk detail, rekap, dan ekspor, sama dengan ID acak (US-1912 AC4, US-1904 AC3)", async () => {
   for (const jalur of [`/v1/corporate/orders/${idPesanan}`, `/v1/corporate/orders/${idPesanan}/attendance`, `/v1/corporate/orders/${idPesanan}/attendance-export`]) {
     const r = await bff(halamanB, "GET", jalur);

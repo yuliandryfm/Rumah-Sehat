@@ -250,6 +250,14 @@ impl EncryptionContext {
         container_type: ContainerType::ConsultationChat,
     };
 
+    /// `partner_obligation_reversal_request.reason_enc`: alasan Keuangan mengajukan pembalikan kewajiban rekanan yang sudah
+    /// Selesai (teks bebas, dapat memuat nama orang), wadah `status_note` satu pengajuan (`container_id` = ID pengajuan,
+    /// AAD = ID pengajuan; DD §0.7; keputusan owner P1 2026-12-28, TD-2740).
+    pub const PARTNER_OBLIGATION_REVERSAL_REQUEST_REASON: Self = Self {
+        id: "partner_obligation_reversal_request.reason_enc",
+        container_type: ContainerType::StatusNote,
+    };
+
     /// Seluruh registri. Kolom `_enc` baru wajib ditambahkan di sini pada task yang membuat kolomnya.
     pub const ALL: &'static [Self] = &[
         Self::IDENTITY_DOCUMENT_NIK,
@@ -271,6 +279,7 @@ impl EncryptionContext {
         Self::LAB_RESULT_VERSION_CORRECTION_REASON,
         Self::LAB_RESULT_VERSION_PAYLOAD,
         Self::CONSULTATION_SESSION_CHIEF_COMPLAINT,
+        Self::PARTNER_OBLIGATION_REVERSAL_REQUEST_REASON,
     ];
 
     /// Pengenal logis kolom.

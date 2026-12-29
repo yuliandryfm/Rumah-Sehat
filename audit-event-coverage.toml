@@ -895,6 +895,14 @@ tests = [
 ]
 
 [[emitter]]
+file = "apps/rs-backend/src/modules/payment/obligation_correction.rs"
+codes = ["E08"]
+tests = [
+  "apps/rs-backend/tests/payment_refund_finance.rs::finance_reverses_an_open_obligation_and_reissues_one_replacement",
+  "apps/rs-backend/tests/payment_refund_finance.rs::settled_obligation_is_reversed_only_through_an_approved_request_by_another_super_admin",
+]
+
+[[emitter]]
 file = "apps/rs-backend/src/modules/ordering/attendance.rs"
 codes = ["E09"]
 tests = [

@@ -343,6 +343,56 @@ describe("DetailKeuanganRekanan", () => {
       expect(simpan).toHaveBeenCalledWith(REKANAN, true, "0123456789012345", null);
     });
   });
+
+  // trace: TD-630 (formulir profil pajak terisi dari profil yang berlaku)
+  test("profil pajak klinik: formulir terisi dari profil yang berlaku sekarang, bukan dari profil mendatang", async () => {
+    const simpan = vi.fn(() => ok({}));
+    const profil = [
+      { tax_profile_id: "p3", is_pkp: false, npwp_last4: null, effective_from: "2090-01-01T00:00:00Z" },
+      { tax_profile_id: "p2", is_pkp: true, npwp_last4: "2345", effective_from: LAMPAU },
+      { tax_profile_id: "p1", is_pkp: false, npwp_last4: null, effective_from: "2026-11-01T03:00:00Z" },
+    ];
+    const { container } = render(
+      <DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Keuangan"]} klien={klien({ detail: () => ok(detail({ tax_profiles: profil })), profilPajakKlinik: simpan })} />,
+    );
+    const pkp = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Pengusaha Kena Pajak (PKP)" });
+    expect(pkp.checked).toBe(true);
+    expect(screen.getByText("Terisi dari profil yang berlaku sekarang: PKP · NPWP •••• 2345.")).toBeTruthy();
+    // NPWP lengkap tidak pernah ada di browser: isian kosong dengan 4 digit acuan, wajib diketik ulang (negatif).
+    const npwp = screen.getByLabelText<HTMLInputElement>("NPWP");
+    expect(npwp.value).toBe("");
+    expect(screen.getByText("Ketik ulang 16 angka NPWP. NPWP berlaku berakhiran 2345; nomor lengkap tidak pernah ditampilkan.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Simpan profil pajak" }));
+    expect(screen.getByText("NPWP wajib 16 angka untuk Pengusaha Kena Pajak.")).toBeTruthy();
+    expect(simpan).not.toHaveBeenCalled();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    // Mengubah ke Bukan PKP dari isian terisi: dikirim tanpa NPWP.
+    fireEvent.click(pkp);
+    fireEvent.click(screen.getByRole("button", { name: "Simpan profil pajak" }));
+    await waitFor(() => {
+      expect(simpan).toHaveBeenCalledWith(REKANAN, false, null, null);
+    });
+  });
+
+  test("negatif: tanpa profil berlaku formulir mulai dari Bukan PKP; profil baru yang berlaku segera memperbarui isian", async () => {
+    let profil: KeuanganRekanan["tax_profiles"] = [];
+    const simpan = vi.fn(() => {
+      profil = [{ tax_profile_id: "p9", is_pkp: true, npwp_last4: "9012", effective_from: LAMPAU }];
+      return ok({});
+    });
+    render(
+      <DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Keuangan"]} klien={klien({ detail: () => ok(detail({ tax_profiles: profil })), profilPajakKlinik: simpan })} />,
+    );
+    const pkp = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Pengusaha Kena Pajak (PKP)" });
+    expect(pkp.checked).toBe(false);
+    expect(screen.getByText("Belum ada profil pajak yang berlaku. Isi status PKP lalu simpan.")).toBeTruthy();
+    fireEvent.click(pkp);
+    fireEvent.change(screen.getByLabelText("NPWP"), { target: { value: "0000000000009012" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan profil pajak" }));
+    expect(await screen.findByText("Terisi dari profil yang berlaku sekarang: PKP · NPWP •••• 9012.")).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Pengusaha Kena Pajak (PKP)" }).checked).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>("NPWP").value).toBe("");
+  });
 });
 
 describe("margin rekanan (US-809)", () => {
@@ -631,6 +681,9 @@ describe("PengaturanPajak", () => {
     expect(await screen.findByText("PKP · NPWP •••• 2345")).toBeTruthy();
     expect(screen.queryByText("Pengaturan pajak belum lengkap")).toBeNull();
     expect(screen.getByText("11%")).toBeTruthy();
+    // TD-630: formulir profil Ruang Sehat terisi dari profil yang berlaku.
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Pengusaha Kena Pajak (PKP)" }).checked).toBe(true);
+    expect(screen.getByText("Terisi dari profil yang berlaku sekarang: PKP · NPWP •••• 2345.")).toBeTruthy();
   });
 });
 

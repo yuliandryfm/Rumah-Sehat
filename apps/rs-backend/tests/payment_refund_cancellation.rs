@@ -1375,7 +1375,8 @@ async fn paid_cancellation_is_refused_outside_its_rules_without_any_effect() {
 
 // trace: AB-17 dan US-812 AC2 (nilai PB-01 saat pembayaran dibuat yang berlaku, bukan nilai sesudahnya), US-805 AC1,
 // US-806 AC1 (RF-01), TD-1608 (salinan PB-01 di harga terkunci, DD A8.8): negatif = perubahan PB-01 sesudah harga
-// dikunci tidak berpengaruh, salinan hilang atau lingkupnya lain = 503 tanpa efek dan tanpa jatuh ke riwayat parameter
+// dikunci tidak berpengaruh, salinan hilang = 503 tanpa efek dan tanpa jatuh ke riwayat parameter; salinan berlingkup
+// lain ditolak database (TD-2805, ck_order_parameter_snapshot_pb01_scope)
 #[tokio::test]
 async fn a_later_pb_01_change_never_changes_an_already_locked_registration() {
     let _serial = SERIAL.lock().await;
@@ -1426,12 +1427,13 @@ async fn a_later_pb_01_change_never_changes_an_already_locked_registration() {
     let missing = w
         .order_with(now() + Duration::hours(72), Fate::Confirmed, None, false)
         .await;
-    // Salinan PB-01 berlingkup jenis pesanan lain (lab) untuk pesanan klinik: juga 503 tanpa efek.
+    // Salinan PB-01 berlingkup jenis pesanan lain (lab) untuk pesanan klinik: ditolak database (TD-2805), sehingga
+    // pesanan itu tanpa salinan dan juga 503 tanpa efek.
     let wrong = w
         .order_with(now() + Duration::hours(72), Fate::Confirmed, None, false)
         .await;
     let (wrong_lock, _) = w.lock_of(wrong.id).await;
-    sqlx::query(
+    let err = sqlx::query(
         "INSERT INTO app.order_parameter_snapshot (id, order_price_lock_id, business_parameter_id, param_code, \
              scope_key, value_number, unit) \
          SELECT $1, $2, b.id, b.param_code, b.scope_key, b.value_number, b.unit FROM app.business_parameter b \
@@ -1442,7 +1444,8 @@ async fn a_later_pb_01_change_never_changes_an_already_locked_registration() {
     .bind(wrong_lock)
     .execute(&w.owner)
     .await
-    .unwrap();
+    .expect_err("salinan PB-01 berlingkup lain ditolak database (TD-2805)");
+    assert_pb01_scope_rejected(&err);
     for bad in [&missing, &wrong] {
         let r = w.terms(bad).await;
         assert_eq!((r.status, rc(&r).as_str()), (503, "9003"), "{}", r.body);
@@ -1515,12 +1518,13 @@ async fn payment_options_after_payment_show_the_locked_pb_01_never_the_current_v
         waiting.start - Duration::hours(current_hours)
     );
 
-    // Salinan hilang (riwayat punya nilai pada waktu kunci), salinan berlingkup lain (lab untuk pesanan klinik), dan
-    // harga dikunci sebelum ada PB-01: 200 dengan aturan pembatalan null, tanpa jatuh ke nilai sekarang atau riwayat.
+    // Salinan hilang (riwayat punya nilai pada waktu kunci), salinan berlingkup lain (lab untuk pesanan klinik; ditolak
+    // database sejak TD-2805, sehingga tanpa salinan), dan harga dikunci sebelum ada PB-01: 200 dengan aturan
+    // pembatalan null, tanpa jatuh ke nilai sekarang atau riwayat.
     let missing = w.order_with(start, Fate::Confirmed, None, false).await;
     let wrong = w.order_with(start, Fate::Confirmed, None, false).await;
     let (wrong_lock, _) = w.lock_of(wrong.id).await;
-    sqlx::query(
+    let err = sqlx::query(
         "INSERT INTO app.order_parameter_snapshot (id, order_price_lock_id, business_parameter_id, param_code, \
              scope_key, value_number, unit) \
          SELECT $1, $2, b.id, b.param_code, b.scope_key, b.value_number, b.unit FROM app.business_parameter b \
@@ -1531,7 +1535,8 @@ async fn payment_options_after_payment_show_the_locked_pb_01_never_the_current_v
     .bind(wrong_lock)
     .execute(&w.owner)
     .await
-    .unwrap();
+    .expect_err("salinan PB-01 berlingkup lain ditolak database (TD-2805)");
+    assert_pb01_scope_rejected(&err);
     let before_any = w
         .order_locked_at(start, Fate::Confirmed, Some(now() - Duration::days(3_650)))
         .await;
@@ -1543,6 +1548,20 @@ async fn payment_options_after_payment_show_the_locked_pb_01_never_the_current_v
         assert_eq!(w.status(bad.id).await.0, "confirmed");
         assert_eq!(w.refund_count(bad.id).await, 0);
     }
+}
+
+/// Penolakan database atas salinan PB-01 yang lingkupnya bukan jenis pesanan harga terkunci (TD-2805, migrasi
+/// 20261229100000): `check_violation` dengan constraint bernama `ck_order_parameter_snapshot_pb01_scope`.
+fn assert_pb01_scope_rejected(err: &sqlx::Error) {
+    let db = err.as_database_error().expect("galat database");
+    assert_eq!(
+        (db.code().as_deref(), db.constraint()),
+        (
+            Some("23514"),
+            Some("ck_order_parameter_snapshot_pb01_scope")
+        ),
+        "{err}"
+    );
 }
 
 /// Pernyataan pengisian di antara penanda migrasi TD-1608.

@@ -28,7 +28,8 @@
 #      setelah diterapkan wajib ditolak checksum sqlx.
 #   4b. (F1-T21) Berkas audit lanjutan dijalankan ulang setelah migrasi dengan role salah: penjaga
 #      (util.fn_audit_role) menolak sebelum pernyataan lain; katalog tidak berubah.
-#   5. Test katalog db/test/*.sql per database; role/keanggotaan tidak berubah oleh migrasi;
+#   5. Test katalog db/test/*.sql per database (baris "-- blok-migrasi:" meneruskan blok pengisian
+#      berkas migrasi sebagai variabel psql, TD-2806); role/keanggotaan tidak berubah oleh migrasi;
 #      revocation_statements (DROP ROLE) berhasil = role dinamis tidak memiliki objek (T-04).
 # Kontainer dan direktori kerja selalu dihapus (trap). Portabel bash 3.2, tanpa `head`.
 # Pakai: bash scripts/db-migrations-check.sh [rinci]
@@ -102,7 +103,7 @@ if [ "$VERSI_AKTIF" != "$SQLX_VERSI" ]; then
 fi
 # Test per tabel database ruang_sehat (struktur khusus + perilaku role sungguhan), satu berkas per
 # task migrasi (F1-T16 dst.). Daftar eksplisit: berkas yang hilang GAGAL, tidak dilewati diam-diam.
-TEST_TABEL_APP="db/test/tabel-app-a1.sql db/test/tabel-app-a19.sql db/test/tabel-app-a2.sql db/test/tabel-app-a3.sql db/test/tabel-app-a4.sql db/test/tabel-app-a15.sql db/test/tabel-app-a16.sql db/test/tabel-app-a17.sql db/test/tabel-app-a17-salinan.sql db/test/tabel-app-a20.sql db/test/tabel-app-a22.sql db/test/tabel-app-a20-kehadiran.sql db/test/tabel-app-a22-penyelesaian.sql db/test/tabel-app-a20-ringkasan.sql db/test/tabel-app-a5.sql db/test/tabel-app-a6.sql db/test/tabel-app-a13.sql db/test/tabel-app-a32.sql db/test/tabel-app-a18.sql db/test/tabel-app-a18-keluar.sql db/test/tabel-app-a18-kesehatan.sql db/test/tabel-app-a8.sql db/test/tabel-app-a22-rekonsiliasi.sql db/test/tabel-app-a20-persetujuan-berbagi.sql db/test/tabel-app-a10-hasil-lab.sql db/test/tabel-app-a9-konsultasi.sql db/test/tabel-app-a9-konsultasi-2.sql db/test/tabel-app-a14-refund.sql"
+TEST_TABEL_APP="db/test/tabel-app-a1.sql db/test/tabel-app-a19.sql db/test/tabel-app-a2.sql db/test/tabel-app-a3.sql db/test/tabel-app-a4.sql db/test/tabel-app-a15.sql db/test/tabel-app-a16.sql db/test/tabel-app-a17.sql db/test/tabel-app-a17-salinan.sql db/test/tabel-app-a20.sql db/test/tabel-app-a22.sql db/test/tabel-app-a20-kehadiran.sql db/test/tabel-app-a22-penyelesaian.sql db/test/tabel-app-a20-ringkasan.sql db/test/tabel-app-a5.sql db/test/tabel-app-a6.sql db/test/tabel-app-a13.sql db/test/tabel-app-a32.sql db/test/tabel-app-a18.sql db/test/tabel-app-a18-keluar.sql db/test/tabel-app-a18-kesehatan.sql db/test/tabel-app-a8.sql db/test/tabel-app-a22-rekonsiliasi.sql db/test/tabel-app-a20-persetujuan-berbagi.sql db/test/tabel-app-a10-hasil-lab.sql db/test/tabel-app-a9-konsultasi.sql db/test/tabel-app-a9-konsultasi-2.sql db/test/tabel-app-a14-refund.sql db/test/tabel-app-a8-pengisian-pb01.sql"
 # Test per tabel database audit (F1-T21 dst.), dijalankan ke ruang_sehat_audit dan rme_audit.
 TEST_TABEL_AUDIT="db/test/tabel-audit-b.sql"
 for f in db/test/lib.sql db/test/katalog.sql db/test/util-app.sql db/test/kelas-app.sql \
@@ -789,11 +790,66 @@ SELECT format('DROP ROLE IF EXISTS %I', :'nama') \gexec
 SQL
 }
 
+# blok_migrasi <berkas> <penanda>: cetak teks di antara baris yang diawali "-- <penanda>-mulai" dan
+# "-- <penanda>-selesai" (TD-2806, docs/coding-standards.md §7.6). Gagal (kode 3) bila penanda tidak
+# muncul tepat sekali masing-masing atau urutannya terbalik; blok kosong diperiksa pemanggil. Penanda
+# dicocokkan persis (boleh diikuti spasi dan catatan), bukan prefiks: "-- uji-mulai-lain" bukan penanda.
+blok_migrasi() {
+  awk -v p="$2" '
+    BEGIN { m = "-- " p "-mulai"; s = "-- " p "-selesai" }
+    $0 == m || index($0, m " ") == 1 { mulai++; if (di || selesai) rusak = 1; di = 1; next }
+    $0 == s || index($0, s " ") == 1 { selesai++; if (!di) rusak = 1; di = 0; next }
+    di { print }
+    END { if (mulai != 1 || selesai != 1 || di || rusak) exit 3 }' "$1"
+}
+
+# Test negatif pemeriksa blok_migrasi dengan berkas buatan (tanpa kontainer).
+printf '%s\n' 'SELECT 0;' '-- uji-mulai (catatan)' 'SELECT 1;' '-- uji-selesai' >"$KERJA/blok-baik.sql"
+if [ "$(blok_migrasi "$KERJA/blok-baik.sql" uji)" = "SELECT 1;" ]; then
+  tandai lulus "blok_migrasi: teks di antara penanda"
+else
+  tandai gagal "blok_migrasi: teks di antara penanda salah"
+fi
+printf '%s\n' '-- uji-mulai' 'SELECT 1;' >"$KERJA/blok-tanpa-selesai.sql"
+printf '%s\n' '-- uji-mulai' 'SELECT 1;' '-- uji-selesai' '-- uji-mulai' 'SELECT 2;' '-- uji-selesai' >"$KERJA/blok-ganda.sql"
+printf '%s\n' '-- uji-selesai' 'SELECT 1;' '-- uji-mulai' >"$KERJA/blok-terbalik.sql"
+printf '%s\n' '-- uji-mulai-lain' 'SELECT 1;' '-- uji-selesai' >"$KERJA/blok-prefiks.sql"
+for f in blok-tanpa-selesai blok-ganda blok-terbalik blok-prefiks; do
+  if blok_migrasi "$KERJA/$f.sql" uji >/dev/null; then
+    tandai gagal "NEG blok_migrasi: $f diterima"
+  else
+    tandai lulus "NEG blok_migrasi: $f ditolak"
+  fi
+done
+
 # jalankan_test <database> <berkas test> [opsi psql...]: lib.sql + berkas; setiap "LULUS" dihitung.
+# Baris "-- blok-migrasi: <variabel> <berkas migrasi> <penanda>" di berkas test meneruskan blok
+# pernyataan berkas migrasi itu sebagai variabel psql (dipakai pg_temp.uji_pengisian, TD-2806).
 jalankan_test() {
-  local db="$1" file="$2" out n baris
+  local db="$1" file="$2" out n baris spes var berkas penanda lebih teks
+  local blok=() dipakai=" "
   shift 2
-  if out="$(cat db/test/lib.sql "$file" | psql_su "$db" "$@" 2>&1)"; then
+  while IFS= read -r spes; do
+    var="" berkas="" penanda="" lebih=""
+    read -r var berkas penanda lebih <<<"$spes"
+    if ! cocok "$var" -Eq '^[a-z][a-z0-9_]*$' || [ -n "$lebih" ] \
+      || ! cocok "$berkas" -Eq '^db/migrations/(app|audit|rme)/[0-9]{14}_[a-z0-9_]+\.sql$' \
+      || ! cocok "$penanda" -Eq '^[a-z0-9][a-z0-9-]*$' || [ ! -f "$berkas" ]; then
+      tandai gagal "$file: baris blok-migrasi tidak sah: $spes"
+      return 0
+    fi
+    if [[ "$dipakai" == *" $var "* ]]; then
+      tandai gagal "$file: variabel blok-migrasi $var dipakai dua kali"
+      return 0
+    fi
+    dipakai+="$var "
+    if ! teks="$(blok_migrasi "$berkas" "$penanda")" || [ -z "${teks//[[:space:]]/}" ]; then
+      tandai gagal "$file: blok $penanda di $berkas tidak ditemukan tepat sekali atau kosong"
+      return 0
+    fi
+    blok+=(-v "$var=$teks")
+  done < <(sed -n 's/^-- blok-migrasi: //p' "$file")
+  if out="$(cat db/test/lib.sql "$file" | psql_su "$db" ${blok[@]+"${blok[@]}"} "$@" 2>&1)"; then
     n=0
     while IFS= read -r baris; do
       case "$baris" in

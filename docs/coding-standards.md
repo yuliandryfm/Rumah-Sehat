@@ -686,6 +686,15 @@ Tidak ada angka cakupan standar industri yang diklaim di sini. Usulan penyusun `
 - Cakupan baris diukur dan dilaporkan di CI (alat diverifikasi Tahap 8). Angka minimum ditetapkan dari baseline reference implementation Tahap 8 Fase 1 dan **tidak boleh turun** setelahnya (ratchet).
 - Usulan titik awal untuk crate T1 (`audit`, `crypto`, `authz`, `integration-contract`): **80% baris**. Angka ini **usulan penyusun**, bukan standar, dan dikonfirmasi user di gate Tahap 5 atau disesuaikan setelah baseline Fase 1.
 
+### 7.6 Test migrasi pengisian (backfill) di `db/test`
+
+Pola TD-2806 (KEPUTUSAN-3957). Contoh lengkap: `db/test/tabel-app-a8-pengisian-pb01.sql` (migrasi 20261228620000).
+
+- **Blok asli, bukan salinan.** Pernyataan pengisian di berkas migrasi diapit penanda `-- <penanda>-mulai` dan `-- <penanda>-selesai` (satu pernyataan DML). Berkas test menulis `-- blok-migrasi: <variabel> <berkas migrasi> <penanda>`; `scripts/db-migrations-check.sh` mengambil teks di antara penanda (gagal bila penanda tidak tepat sekali atau blok kosong) dan meneruskannya sebagai variabel psql `:'<variabel>'`.
+- **Keadaan sebelum migrasi** dibangun dengan fixture baru yang belum tersentuh pengisian (database test kosong saat migrasi diterapkan). Menyingkirkan baris hasil pengisian di tabel T berpenolak lewat `session_replication_role = replica` hanya bila tidak terhindarkan, di argumen `sebelum`, dan tidak pernah di migrasi (§5.3).
+- **`pg_temp.uji_pengisian(blok, 'rs_migration', periksa, baris, sebelum)`** (`db/test/lib.sql`) menjalankan blok sebagai pemilik skema dua kali (putaran pertama `baris` baris, putaran kedua 0 = idempoten), menjalankan query `periksa` yang mengembalikan temuan, lalu membatalkan semuanya. Harapan di `periksa` ditulis tangan per baris fixture, tidak dihitung ulang dengan kueri yang sama dengan migrasi.
+- **Test negatif wajib**: minimal satu blok yang sengaja dirusak dengan `pg_temp.uji_ganti` (gagal bila teks yang dirusak tidak ditemukan tepat sekali) harus menghasilkan temuan (`pg_temp.uji_harap_temuan`), supaya pemeriksa terbukti membedakan.
+
 ---
 
 ## 8. Commit, branch, dan PR

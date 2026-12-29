@@ -339,7 +339,14 @@ export function DetailKeuanganRekanan({ csrfToken, partnerId, subPeran, klien }:
           kini={kini}
           kosong="Profil pajak belum diisi."
         />
-        {keuangan ? <FormProfilPajak simpan={(pkpBaru, npwp, b) => api.profilPajakKlinik(d.partner_id, pkpBaru, npwp, b)} onSelesai={selesai} /> : null}
+        {keuangan ? (
+          <FormProfilPajak
+            key={pajak.kini?.tax_profile_id ?? "belum-ada"}
+            berlaku={pajak.kini}
+            simpan={(pkpBaru, npwp, b) => api.profilPajakKlinik(d.partner_id, pkpBaru, npwp, b)}
+            onSelesai={selesai}
+          />
+        ) : null}
       </section>
     </Halaman>
   );
@@ -943,15 +950,26 @@ function FormBiayaRekanan({ partnerId, api, onSelesai }: { readonly partnerId: s
   );
 }
 
-/** Formulir profil pajak (klinik atau Ruang Sehat): status PKP, NPWP 16 angka bila PKP, berlaku mulai. */
+/**
+ * Formulir profil pajak (klinik atau Ruang Sehat): status PKP, NPWP 16 angka bila PKP, berlaku mulai.
+ *
+ * TD-630: status PKP terisi dari profil yang berlaku sekarang (`berlaku`), supaya perubahan dimulai dari keadaan saat
+ * ini. NPWP tidak dapat diisi ulang karena server hanya mengirim 4 digit terakhir (NPWP lengkap tidak pernah ke
+ * browser); 4 digit itu ditampilkan sebagai acuan dan NPWP diketik ulang bila PKP. Pemanggil memasang `key` dari ID
+ * profil berlaku supaya isian awal ikut berganti sesudah profil baru tersimpan.
+ */
 export function FormProfilPajak({
   simpan,
   onSelesai,
+  berlaku = null,
 }: {
   readonly simpan: (pkp: boolean, npwp: string | null, berlakuMulai: string | null) => Promise<{ readonly ok: true } | Gagal>;
   readonly onSelesai: (t: string) => void;
+  /** Profil pajak yang berlaku sekarang; `null` bila belum ada (formulir mulai dari Bukan PKP). */
+  readonly berlaku?: { readonly is_pkp: boolean; readonly npwp_last4?: string | null | undefined } | null;
 }) {
-  const [pkp, setPkp] = useState(false);
+  const [pkp, setPkp] = useState(berlaku?.is_pkp ?? false);
+  const akhirNpwp = berlaku?.is_pkp === true && berlaku.npwp_last4 !== null && berlaku.npwp_last4 !== undefined ? berlaku.npwp_last4 : null;
   const [npwp, setNpwp] = useState("");
   const [mulai, setMulai] = useState("");
   const [gi, setGi] = useState<Partial<Record<IsianPajak, string>>>({});
@@ -977,6 +995,8 @@ export function FormProfilPajak({
     }
     setNpwp("");
     setMulai("");
+    // Profil mendatang tidak mengganti profil berlaku: isian kembali ke profil berlaku (profil segera memasang ulang lewat `key`).
+    setPkp(berlaku?.is_pkp ?? false);
     onSelesai("Profil pajak tersimpan.");
   };
   return (
@@ -989,6 +1009,11 @@ export function FormProfilPajak({
       }}
     >
       <GalatAlert galat={galat} judul="Profil pajak belum tersimpan" />
+      <p className="bo-sub">
+        {berlaku === null
+          ? "Belum ada profil pajak yang berlaku. Isi status PKP lalu simpan."
+          : `Terisi dari profil yang berlaku sekarang: ${berlaku.is_pkp ? `PKP${akhirNpwp === null ? "" : ` · NPWP •••• ${akhirNpwp}`}` : "Bukan PKP"}.`}
+      </p>
       <Checkbox label="Pengusaha Kena Pajak (PKP)" checked={pkp} onChange={(e) => { setPkp(e.target.checked); }} />
       <div className="bo-grid-2">
         <TextField
@@ -998,7 +1023,11 @@ export function FormProfilPajak({
           value={npwp}
           maxLength={24}
           onChange={(e) => { setNpwp(e.target.value); }}
-          hint="16 angka. Setelah tersimpan hanya 4 digit terakhir yang tampil."
+          hint={
+            pkp && akhirNpwp !== null
+              ? `Ketik ulang 16 angka NPWP. NPWP berlaku berakhiran ${akhirNpwp}; nomor lengkap tidak pernah ditampilkan.`
+              : "16 angka. Setelah tersimpan hanya 4 digit terakhir yang tampil."
+          }
           {...(gi.npwp === undefined ? {} : { error: gi.npwp })}
         />
         <BerlakuMulai nilai={mulai} onUbah={setMulai} galat={gi.effective_from} />

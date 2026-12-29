@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_obligation_status_event (id, partner_obligation_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id) VALUES ($1, $2, 1, NULL, 'open', 'rs_admin', $3, $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1668817ed864f8f1251582b21c1be69091b1d04c78ffee3792ba93bc72649fb2"
+}

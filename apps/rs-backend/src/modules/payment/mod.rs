@@ -31,6 +31,10 @@
 //! dan Perlu dicek, proses ulang, pencatatan transfer manual dengan rujukan bukti, dan penandaan kewajiban rekanan
 //! Selesai (US-808 AC2, AC4, AC5).
 //!
+//! TD-2740 (sisa TD-1800, TD-2780; keputusan owner P1/P2 2026-12-28): koreksi kewajiban rekanan
+//! (`obligation_correction*`): pembalikan langsung kewajiban Terbuka, pengajuan pembalikan kewajiban Selesai oleh
+//! Keuangan yang diputuskan Super Admin lain, dan satu kewajiban pengganti per kewajiban yang dibalik.
+//!
 //! US-811 AC1 dan AC3 (bagian pasien): laporan transaksi pasien Keuangan, ringkasan, dan ekspor CSV beraudit E-12
 //! (`transaction_report*`); hanya membaca, memakai `ordering::api` untuk pesanan dan harga terkunci.
 
@@ -51,6 +55,9 @@ mod gateway;
 mod http;
 mod json_text;
 mod notification_job;
+mod obligation_correction;
+mod obligation_correction_http;
+mod obligation_correction_repo;
 mod patient_payment;
 mod patient_payment_config;
 mod patient_payment_expiry;
@@ -91,6 +98,7 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
     fee_http::router()
         .merge(refund_queue_http::router())
         .merge(refund_finance_http::router())
+        .merge(obligation_correction_http::router())
         .merge(transaction_report_http::router())
 }
 
