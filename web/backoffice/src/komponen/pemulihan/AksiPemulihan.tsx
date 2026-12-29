@@ -8,7 +8,7 @@ import { bolehBatalkan, type DetailPemulihan } from "../../lib/pemulihan/model.t
 import { AksiLayananPelanggan } from "./AksiLayananPelanggan.tsx";
 import { AksiVerifikator } from "./AksiVerifikator.tsx";
 import { KonfirmasiAksi } from "./KonfirmasiAksi.tsx";
-import { PesanGalat } from "./PesanGalat.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface AksiPemulihanProps {
   readonly detail: DetailPemulihan;

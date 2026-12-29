@@ -17,6 +17,7 @@ import {
 } from "../../lib/katalog/model.ts";
 import { DialogAlasan } from "../cms/DialogAlasan.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface PanelLayananRekananProps {
   readonly csrfToken: string;
@@ -173,7 +174,7 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
       }
     >
 
-      {galatMuat === null ? null : <Alert variant="danger" title="Data tidak dapat dimuat">{galatMuat.pesan}</Alert>}
+      {galatMuat === null ? null : <Alert variant="danger" title="Data tidak dapat dimuat"><PesanGalat galat={galatMuat} /></Alert>}
       {rekanan === null && galatMuat === null ? <Skeleton lines={3} /> : null}
       {rekanan === null ? null : rekanan.length === 0 ? (
         <Alert variant="info" title="Belum ada rekanan">
@@ -203,7 +204,7 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
       )}
 
       {info === null ? null : <Alert variant="success" title="Berhasil">{info}</Alert>}
-      {galatAksi === null ? null : <Alert variant="danger" title="Tidak dapat diproses">{galatAksi.pesan}</Alert>}
+      {galatAksi === null ? null : <Alert variant="danger" title="Tidak dapat diproses"><PesanGalat galat={galatAksi} /></Alert>}
 
       {terpilih === null || terpilih.margin_configured ? null : (
         <Alert variant="warning" title="Rekanan belum tampil di katalog HR">

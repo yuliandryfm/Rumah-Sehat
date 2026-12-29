@@ -17,7 +17,7 @@ import {
   type NamaIsianCatat,
 } from "../../lib/pemulihan/model.ts";
 import { GrupPilihan } from "./GrupPilihan.tsx";
-import { PesanGalat } from "./PesanGalat.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface FormCatatPermintaanProps {
   readonly api: KlienPemulihan;

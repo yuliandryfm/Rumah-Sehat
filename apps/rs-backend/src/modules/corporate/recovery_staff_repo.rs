@@ -70,6 +70,9 @@ pub(super) struct StaffQueueStatsRow {
     /// Baru atau diambil, menunggu Layanan Pelanggan (catat, ambil, verifikasi).
     pub(super) intake: i64,
     pub(super) intake_oldest: Option<OffsetDateTime>,
+    /// Hanya `new` (belum diambil; isi tab "Baru"), bagian dari `intake`.
+    pub(super) fresh: i64,
+    pub(super) fresh_oldest: Option<OffsetDateTime>,
     /// Terverifikasi, menunggu keputusan Verifikator.
     pub(super) approval: i64,
     pub(super) approval_oldest: Option<OffsetDateTime>,
@@ -81,6 +84,8 @@ pub(super) async fn staff_queue_stats(pool: &PgPool) -> Result<StaffQueueStatsRo
         StaffQueueStatsRow,
         r#"SELECT (count(*) FILTER (WHERE s.status IN ('new', 'awaiting_verification')))::bigint AS "intake!",
                   min(s.updated_at) FILTER (WHERE s.status IN ('new', 'awaiting_verification')) AS intake_oldest,
+                  (count(*) FILTER (WHERE s.status = 'new'))::bigint AS "fresh!",
+                  min(s.updated_at) FILTER (WHERE s.status = 'new') AS fresh_oldest,
                   (count(*) FILTER (WHERE s.status = 'verified'))::bigint AS "approval!",
                   min(s.updated_at) FILTER (WHERE s.status = 'verified') AS approval_oldest
            FROM app.corporate_access_recovery_request_state s

@@ -9,6 +9,7 @@ import { buatKlienPenyelesaian, type DetailCatatan, type Gagal, type KlienPenyel
 import { labelJenisKasus, labelPersetujuan, labelPihak, periksaTeks } from "../../lib/penyelesaian/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { IsianBukti, IsianTeks } from "./bersama.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DetailCatatanPenyelesaianProps {
   readonly csrfToken: string;
@@ -106,7 +107,7 @@ export function DetailCatatanPenyelesaian({ csrfToken, noteId, baru, klien }: De
           <Card loading aria-label="Memuat catatan" />
         ) : (
           <Alert variant="danger" title="Catatan gagal dimuat">
-            {galatMuat.pesan}
+            <PesanGalat galat={galatMuat} />
           </Alert>
         )}
       </Halaman>
@@ -136,7 +137,7 @@ export function DetailCatatanPenyelesaian({ csrfToken, noteId, baru, klien }: De
       )}
       {galat === null ? null : (
         <Alert variant="danger" title="Permintaan tidak diproses">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       <dl className="bo-dl">

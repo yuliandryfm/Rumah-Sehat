@@ -37,8 +37,8 @@ impl SexDto {
     }
 }
 
-/// Simpan profil (US-105 AC1, AC1a, AC1b). Penggantian penuh: `phone` yang tidak dikirim atau `null`
-/// mengosongkan nomor HP. Perubahan NIK bukan lewat sini (US-106).
+/// Simpan profil (US-105 AC1, AC1a, AC1b). Nama, tanggal lahir, dan jenis kelamin diganti penuh. Nomor HP tidak
+/// diubah lewat sini (KEPUTUSAN-752 satu nomor): `phone` boleh tidak dikirim. Perubahan NIK bukan lewat sini (US-106).
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct UpdateProfileRequest {
@@ -50,8 +50,10 @@ pub(super) struct UpdateProfileRequest {
     #[schema(example = "1990-01-31", format = Date)]
     pub(super) birth_date: String,
     pub(super) sex: SexDto,
-    /// Spasi dan tanda hubung dibuang; awalan `+62` atau `0`; 8-13 digit setelah kode negara; disimpan
-    /// sebagai `+62...`.
+    /// Hanya baca (KEPUTUSAN-752 satu nomor, TD-460): nomor HP profil adalah nomor WhatsApp terverifikasi untuk masuk
+    /// dan disalin otomatis sesudah nomor itu diikat (aktivasi atau pemulihan nomor). Tidak dikirim atau `null` = tidak
+    /// berubah (tidak lagi mengosongkan). Dikirim = harus nomor yang sama dengan `phone` di profil (bentuk ketikan
+    /// apa pun, mis. `0812...` atau `+62812...`); nomor lain atau tidak valid = `422` field `phone` kode `read_only`.
     #[schema(example = "0812-3456-7890", nullable)]
     pub(super) phone: Option<String>,
 }
@@ -127,6 +129,9 @@ pub(super) struct ProfileDto {
     #[schema(example = "1990-01-31", format = Date)]
     pub(super) birth_date: String,
     pub(super) sex: SexDto,
+    /// Nomor HP, hanya baca: nomor WhatsApp terverifikasi untuk masuk, disalin otomatis sesudah nomor itu diikat di
+    /// aktivasi atau pemulihan nomor (KEPUTUSAN-752 satu nomor). `null` sampai salinan pertama selesai (beberapa detik
+    /// sesudah aktivasi).
     #[schema(example = "+6281234567890", nullable)]
     pub(super) phone: Option<String>,
     /// Email akun, hanya baca (US-105, wireframe a03). Tidak diubah lewat `PUT /profile`; penggantian lewat alur

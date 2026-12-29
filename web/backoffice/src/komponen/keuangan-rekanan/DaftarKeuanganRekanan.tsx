@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { buatKlienKeuanganRekanan, type Gagal, type KlienKeuanganRekanan, type RingkasanRekanan } from "../../lib/keuangan-rekanan/klien.ts";
 import { labelPerjanjian, labelPkp } from "../../lib/keuangan-rekanan/model.ts";
 import { Halaman, UbinKaca } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DaftarKeuanganRekananProps {
   readonly csrfToken: string;
@@ -64,7 +65,7 @@ export function DaftarKeuanganRekanan({ csrfToken, klien }: DaftarKeuanganRekana
       </div>
       {galat === null ? null : (
         <Alert variant="danger" title="Daftar rekanan gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {tampil === null && galat === null ? (

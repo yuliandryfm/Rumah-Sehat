@@ -19,6 +19,7 @@ import {
 } from "../../lib/keluhan/model.ts";
 import { LayarTanpaAksesKeluhan } from "./LayarTanpaAksesKeluhan.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DetailKeluhanProps {
   readonly csrfToken: string;
@@ -104,7 +105,7 @@ export function DetailKeluhan({ csrfToken, ticketId, klien }: DetailKeluhanProps
     return (
       <Halaman judul="Tiket keluhan">
         <Alert variant="danger" title="Tiket gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
         <Link href="/keluhan" className="rs-btn rs-btn--text">
           Kembali ke antrean
@@ -195,7 +196,7 @@ export function DetailKeluhan({ csrfToken, ticketId, klien }: DetailKeluhanProps
       {info === null ? null : <Alert variant="success" title={info} />}
       {galatAksi === null ? null : (
         <Alert variant={galatAksi.status === 409 ? "warning" : "danger"} title="Tindakan gagal">
-          {galatAksi.pesan}
+          <PesanGalat galat={galatAksi} />
         </Alert>
       )}
       <dl className="bo-dl">

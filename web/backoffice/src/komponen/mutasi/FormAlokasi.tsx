@@ -10,6 +10,7 @@ import { buatKlienMutasi, type DetailMutasi, type Gagal, type InvoiceTerbuka, ty
 import { nilaiBaris, pengirimCocok, uraiRupiah, type HasilBaris } from "../../lib/mutasi/model.ts";
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface FormAlokasiProps {
   readonly csrfToken: string;
@@ -111,7 +112,7 @@ export function FormAlokasi({ csrfToken, entryId, klien, onTersimpan, kunci }: F
       <Card loading aria-label="Memuat mutasi" />
     ) : (
       <Alert variant="danger" title="Mutasi gagal dimuat">
-        {galatMuat.pesan}
+        <PesanGalat galat={galatMuat} />
       </Alert>
     );
   }
@@ -349,7 +350,7 @@ export function FormAlokasi({ csrfToken, entryId, klien, onTersimpan, kunci }: F
       ) : null}
       {galat === null ? null : (
         <Alert variant="danger" title="Alokasi belum tersimpan">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       <div className="bo-kaki-alokasi">

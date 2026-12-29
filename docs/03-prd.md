@@ -594,7 +594,7 @@ Rujukan: BR-103, BR-104, BR-107 `[SRC-15]` · Audit: E-13
 Sebagai pasien, saya ingin mengisi dan mengubah data diri, agar data layanan dan pengiriman saya benar.
 Rujukan: BR-002 · Audit: E-10 (perubahan data identitas)
 
-- AC1. Given pasien membuka profil, When ia mengisi nama, tanggal lahir, jenis kelamin, nomor HP, email, dan alamat, Then data tersimpan.
+- AC1. Given pasien membuka profil, When ia mengisi nama, tanggal lahir, jenis kelamin, email, dan alamat, Then data tersimpan. Nomor HP profil tidak diisi di sini: nomor itu disalin dari nomor WhatsApp terverifikasi dan hanya tampil (AC1a, KEPUTUSAN-752 `[USER]`, TD-460).
 - AC1a. **Aturan validasi profil.** Field wajib mengikuti kolom `NOT NULL` data dictionary A2.1–A2.3. Setiap pelanggaran ditolak dengan `4220001` dan pesan per field (KU-01) `[KEPUTUSAN-194]` (T-12):
 
   | Field | Wajib | Aturan |
@@ -602,7 +602,7 @@ Rujukan: BR-002 · Audit: E-10 (perubahan data identitas)
   | Nama lengkap | Ya | 1–100 karakter setelah spasi di awal dan akhir dipangkas; tidak boleh hanya spasi; huruf (aksara apa pun), spasi, titik, koma, apostrof, dan tanda hubung |
   | Tanggal lahir | Ya | Tanggal sah; tidak di masa depan (tanggal WIB); tidak lebih dari 120 tahun sebelum hari ini; usia minimum mengikuti AC1b |
   | Jenis kelamin | Ya | Laki-laki atau Perempuan |
-  | Nomor HP (profil) | Tidak | Spasi dan tanda hubung dibuang; awalan "+62" atau "0"; disimpan dalam bentuk +62; 8–13 digit setelah kode negara. Kepemilikan nomor tidak diverifikasi |
+  | Nomor HP (profil) | Tidak | Spasi dan tanda hubung dibuang; awalan "+62" atau "0"; disimpan dalam bentuk +62; 8–13 digit setelah kode negara. Kepemilikan nomor tidak diverifikasi. **Sejak CR-048 (KEPUTUSAN-752 `[USER]` satu nomor, TD-460):** nomor HP profil adalah nomor WhatsApp terverifikasi untuk masuk, disalin otomatis sesudah nomor itu diikat (aktivasi atau pemulihan nomor) dan tidak diubah lewat simpan profil; mengirim nomor lain ditolak per field (`read_only`) |
   | Alamat: nama penerima, nomor HP penerima, alamat lengkap, provinsi, kota | Ya | Nama penerima seperti aturan nama; nomor HP seperti aturan di atas; alamat lengkap 5–500 karakter; provinsi dan kota berupa teks 2–100 karakter sampai sistem kode wilayah ditetapkan |
   | Alamat: label, kode pos, patokan | Tidak | Label ≤ 30 karakter; kode pos hanya angka; patokan ≤ 200 karakter |
   | Alamat utama | — | Tepat satu alamat utama per pasien |
@@ -2075,6 +2075,7 @@ Rujukan: BR-143, US-901, US-902 `[UP-87]` · Audit: E-05, E-12 (pola US-902)
 - AC2. (negatif) Given HR, perusahaan, atau akun pasien lain, When membuka hasil, Then ditolak (KU-03).
 - AC3. Given hasil untuk peserta yang belum tertaut, When diterima, Then ditolak `409` `3225`; klinik mengirim ulang setelah peserta menautkan undangannya `[USER]` (PT-71 butir hasil, 2026-12-28).
 - AC4. Given hasil tersedia, When akan dirilis ke akun tertaut, Then hasil hanya dirilis bila kehadiran peserta tercatat dengan konfirmasi identitas di lokasi layanan (cara pencocokan: centang eksplisit "Identitas dicocokkan" oleh klinik atau Layanan Pelanggan, `identity_confirmed` `[USER]` PT-66 butir cara konfirmasi, 2026-12-28; pencatat mengikuti PT-64); bila tidak, hasil ditahan dan Layanan Pelanggan menindaklanjuti `[UP-87]` `[USER] C21-P4`.
+- Catatan (peserta dihapus atau dianonimkan dari pesanan): hasil yang sudah dirilis tetap tampil di akun pasien peserta; yang dicabut hanya kaitan perusahaan dan akses HR, dan data hasil tidak dimusnahkan karena penghapusan itu `[USER]` (jawaban B, Telegram 2026-12-29, TD-2704). Hasil yang masih ditahan saat peserta dihapus tetap ditahan karena kehadiran tidak dapat dicatat lagi; tidak dirilis tanpa pencocokan identitas (PT-66 `[USER]`), Layanan Pelanggan menindaklanjuti manual (KEPUTUSAN-3964).
 
 #### US-1916 Pengelolaan perusahaan di backoffice
 

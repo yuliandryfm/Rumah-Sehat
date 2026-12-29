@@ -16,6 +16,7 @@ import {
   type JenisKelamin,
   type KlienPerbaikan,
 } from "../../lib/hak-subjek/perbaikan.ts";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface PerbaikanDataSubjekProps {
   readonly csrfToken: string;
@@ -92,7 +93,7 @@ export function PerbaikanDataSubjek({ csrfToken, requestId, subjekPemilik, onKon
         </p>
         {galat === null ? null : (
           <Alert variant={galat.status === 409 ? "warning" : "danger"} title="Data diri gagal dibuka">
-            {galat.pesan}
+            <PesanGalat galat={galat} />
           </Alert>
         )}
         <div className="bo-aksi">
@@ -155,7 +156,7 @@ export function PerbaikanDataSubjek({ csrfToken, requestId, subjekPemilik, onKon
       {info === null ? null : <Alert variant="success" title={info} />}
       {galat === null ? null : (
         <Alert variant={galat.status === 409 ? "warning" : "danger"} title="Perbaikan gagal disimpan">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {awal.identity_status === "approved" ? (

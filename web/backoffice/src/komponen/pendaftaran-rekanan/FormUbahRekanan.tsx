@@ -20,6 +20,7 @@ import {
 } from "../../lib/pendaftaran-rekanan/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { BagianDataRekanan } from "./BagianDataRekanan.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface FormUbahRekananProps {
   readonly csrfToken: string;
@@ -160,7 +161,7 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
           <Card loading aria-label="Memuat data rekanan" />
         ) : (
           <Alert variant="danger" title="Data rekanan gagal dimuat">
-            {galatMuat.pesan}
+            <PesanGalat galat={galatMuat} />
           </Alert>
         )}
       </Halaman>
@@ -272,7 +273,9 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
         <div ref={ringkasan} tabIndex={-1} className="bo-fokus-ringkas">
           {info?.jenis === "galat" ? (
             <Alert variant="danger" title={berubah ? "Data rekanan sudah berubah" : "Perubahan belum tersimpan"}>
-              <p>{info.g.pesan}</p>
+              <div>
+                <PesanGalat galat={info.g} />
+              </div>
               {berubah ? (
                 <div>
                   <Button variant="secondary" type="button" onClick={() => void muat().then(() => { setInfo(null); })}>

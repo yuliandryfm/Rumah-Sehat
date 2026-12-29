@@ -15,6 +15,7 @@ import {
 } from "../../lib/keluhan/model.ts";
 import { LayarTanpaAksesKeluhan } from "./LayarTanpaAksesKeluhan.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface AntreanKeluhanProps {
   readonly csrfToken: string;
@@ -89,7 +90,7 @@ export function AntreanKeluhan({ csrfToken, klien }: AntreanKeluhanProps) {
       </div>
       {galat === null ? null : (
         <Alert variant="danger" title="Antrean gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {item === null && galat === null ? (

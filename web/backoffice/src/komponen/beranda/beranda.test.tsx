@@ -199,6 +199,36 @@ describe("muatData: endpoint sesuai sub-peran (gagal-tertutup)", () => {
     expect((await muatData(klien({ ringkasanAntrean: () => ok(ringkasan(5) as never) }), ["Verifikator"])).pemulihanDiambil).toBeUndefined();
   });
 
+  test("bo33: antrean corporate_access_recovery_new = jumlah persis dan tertua tab Baru; selisih intake persis walau daftar has_more", async () => {
+    const pemulihan = (n: number) => Array.from({ length: n }, (_, i) => ({ request_id: `r-${String(i)}`, corporate_legal_name: `PT Sintetis ${String(i)}`, created_at: "2027-03-01T05:20:00Z" })) as never[];
+    const ringkasan = {
+      as_of: "2027-03-01T07:05:00Z",
+      queues: [
+        { queue: "corporate_access_recovery_intake", waiting_count: 31, oldest_waiting_since: "2027-02-27T04:20:00Z" },
+        { queue: "corporate_access_recovery_new", waiting_count: 26, oldest_waiting_since: "2027-02-28T04:20:00Z" },
+        { queue: "corporate_access_recovery_approval", waiting_count: 9, oldest_waiting_since: "2027-03-01T06:20:00Z" },
+      ],
+    };
+    const dasar = { ringkasanAntrean: () => ok(ringkasan as never), pemulihan: () => ok({ items: pemulihan(20), hasMore: true }) };
+    const lp = await muatData(klien(dasar), ["Layanan Pelanggan"], () => SEKARANG);
+    expect(labelJumlah(lp.pemulihan ?? { items: [], hasMore: false })).toBe("26");
+    expect(lp.pemulihan?.tertua).toBe("2027-02-28T04:20:00Z"); // tertua `new`, bukan tertua intake
+    expect(lp.pemulihanDiambil).toBe(5);
+    expect(lp.asOfServer).toBe(Date.parse("2027-03-01T07:05:00Z"));
+    // Negatif: Verifikator (tab Terverifikasi) tetap memakai antrean approval, tidak memakai `new` dan tanpa selisih.
+    const v = await muatData(klien(dasar), ["Verifikator"]);
+    expect(v.pemulihan?.total).toBe(9);
+    expect(v.pemulihanDiambil).toBeUndefined();
+    // Negatif: snapshot tidak serentak (new > intake) dijepit ke 0, bukan negatif.
+    const miring = { as_of: ringkasan.as_of, queues: [{ ...ringkasan.queues[0], waiting_count: 3 }, ringkasan.queues[1]] };
+    expect((await muatData(klien({ ...dasar, ringkasanAntrean: () => ok(miring as never) }), ["Layanan Pelanggan"])).pemulihanDiambil).toBe(0);
+    // Negatif: ringkasan gagal atau as_of tidak sah = tanpa as_of server (kartu kembali ke jam peramban), tanpa angka karangan.
+    const gagalR = await muatData(klien({ ...dasar, ringkasanAntrean: gagal }), ["Layanan Pelanggan"]);
+    expect(gagalR.asOfServer).toBeUndefined();
+    expect(labelJumlah(gagalR.pemulihan ?? { items: [], hasMore: false })).toBe("20+");
+    expect((await muatData(klien({ ...dasar, ringkasanAntrean: () => ok({ ...ringkasan, as_of: "bukan-waktu" } as never) }), ["Layanan Pelanggan"])).asOfServer).toBeUndefined();
+  });
+
   test("TD-596: waktu 'Data diperbarui' dari as_of server; tanpa ringkasan, ringkasan gagal, atau as_of tidak sah = jam peramban", async () => {
     const d = await muatData(klien({ ringkasanAntrean: () => ok({ as_of: "2027-03-01T07:05:00Z", queues: [] } as never) }), ["Verifikator"], () => SEKARANG);
     expect(d.waktuData).toBe(Date.parse("2027-03-01T07:05:00Z"));
@@ -356,7 +386,7 @@ describe("Beranda staf", () => {
     expect(document.querySelector(".bo-sebaran__atas")?.textContent).toBe("20+pekerjaan menunggu di 3 antrean Anda");
   });
 
-  test("TD-596: kartu Pemulihan akses HR Layanan Pelanggan = isi tab Baru, permintaan yang sudah diambil disebut terpisah; jam dari as_of server", async () => {
+  test("TD-596 (cadangan API tanpa antrean new): kartu Pemulihan akses HR Layanan Pelanggan = isi tab Baru, permintaan yang sudah diambil disebut terpisah; jam dari as_of server", async () => {
     const butir = [
       { request_id: "r-1", corporate_legal_name: "PT Sintetis Satu", created_at: "2027-03-01T05:20:00Z" },
       { request_id: "r-2", corporate_legal_name: "PT Sintetis Dua", created_at: "2027-03-01T06:20:00Z" },
@@ -367,11 +397,33 @@ describe("Beranda staf", () => {
     await waitFor(() => {
       expect(kartu.querySelector(".bo-q__besar")?.textContent).toBe("2permintaan");
     });
-    // Terlama dari butir tab Baru (2 j), bukan dari intake (1 hari) yang memuat permintaan berstatus lain.
-    expect(kartu.querySelector(".bo-q__lama")?.textContent).toBe("Terlama 2 j 00 m · tab Baru · 3 lagi di tab Menunggu verifikasi");
+    // Terlama dari butir tab Baru, bukan dari intake (1 hari) yang memuat permintaan berstatus lain; dasar lama tunggu =
+    // as_of server 06.05 UTC (bo33), jadi butir 05.20 UTC = 45 menit (jam peramban 07.20 UTC akan memberi 2 j).
+    expect(kartu.querySelector(".bo-q__lama")?.textContent).toBe("Terlama 0 j 45 m · tab Baru · 3 lagi di tab Menunggu verifikasi");
     expect(document.querySelector(".bo-sebaran__atas")?.textContent).toBe("2pekerjaan menunggu di antrean Anda");
     // Jam server 06.05 UTC = 13.05 WIB, bukan jam peramban.
     expect(screen.getByText("13.05 WIB")).toBeDefined();
+  });
+
+  test("bo33: kartu Pemulihan akses HR memakai antrean corporate_access_recovery_new: jumlah persis (bukan '20+') dan Terlama terhadap as_of server", async () => {
+    const butir = Array.from({ length: 20 }, (_, i) => ({ request_id: `r-${String(i)}`, corporate_legal_name: `PT Sintetis ${String(i)}`, created_at: "2027-03-01T03:05:00Z" })) as never[];
+    const ringkasan = {
+      as_of: "2027-03-01T06:05:00Z",
+      queues: [
+        { queue: "corporate_access_recovery_intake", waiting_count: 31, oldest_waiting_since: "2027-02-27T06:05:00Z" },
+        { queue: "corporate_access_recovery_new", waiting_count: 26, oldest_waiting_since: "2027-03-01T03:05:00Z" },
+        { queue: "corporate_access_recovery_approval", waiting_count: 2, oldest_waiting_since: "2027-03-01T05:05:00Z" },
+      ],
+    };
+    pasang(["Layanan Pelanggan"], klien({ ringkasanAntrean: () => ok(ringkasan as never), pemulihan: () => ok({ items: butir, hasMore: true }) }));
+    const kartu = await screen.findByRole("region", { name: "Pemulihan akses HR" });
+    await waitFor(() => {
+      expect(kartu.querySelector(".bo-q__besar")?.textContent).toBe("26permintaan");
+    });
+    // 06.05 - 03.05 UTC = 3 j terhadap as_of; jam peramban (07.20 UTC) akan memberi 4 j 15 m. Selisih 31 - 26 = 5.
+    expect(kartu.querySelector(".bo-q__lama")?.textContent).toBe("Terlama 3 j 00 m · tab Baru · 5 lagi di tab Menunggu verifikasi");
+    expect(within(kartu).getAllByRole("listitem")[0]?.textContent).toContain("3 j 00 m");
+    expect(document.querySelector(".bo-sebaran__atas")?.textContent).toBe("26pekerjaan menunggu di antrean Anda");
   });
 
   test("Keuangan: kartu Persetujuan (diajukan oleh Anda, pembalik) dan Keuangan dari ringkasan mutasi", async () => {

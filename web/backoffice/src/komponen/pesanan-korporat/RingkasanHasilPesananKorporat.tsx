@@ -13,6 +13,7 @@ import {
 } from "../../lib/pesanan-korporat/klien.ts";
 import { labelKesimpulanHasil, PILIHAN_KESIMPULAN_HASIL } from "../../lib/pesanan-korporat/model.ts";
 import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 /** Batas catatan per permintaan (server: 1-50). */
 const MAKS_PER_KIRIM = 50;
@@ -156,7 +157,7 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId, versiKehadiran
   if (galat !== null && daftar === null) {
     return (
       <Alert variant="danger" title="Peserta untuk ringkasan hasil gagal dimuat">
-        {galat.pesan}
+        <PesanGalat galat={galat} />
       </Alert>
     );
   }
@@ -206,7 +207,7 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId, versiKehadiran
           )}
           {galatSimpan === null ? null : (
             <Alert variant="danger" title="Ringkasan tidak tersimpan">
-              {galatSimpan.pesan}
+              <PesanGalat galat={galatSimpan} />
             </Alert>
           )}
           {butir.length === 0 ? (

@@ -27,6 +27,7 @@ import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { useFokusPanelDetail } from "../useFokusPanelDetail.ts";
 import { useAntrean } from "../PenyediaAntrean.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface PanelPerusahaanProps {
   readonly csrfToken: string;
@@ -299,7 +300,7 @@ export function PanelPerusahaan({ csrfToken, klien }: PanelPerusahaanProps) {
       {info === null ? null : <Alert variant="success" title={info} />}
       {galat === null ? null : (
         <Alert variant="danger" title="Antrean gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       <div className="bo-verif">
@@ -468,7 +469,7 @@ export function PanelPerusahaan({ csrfToken, klien }: PanelPerusahaanProps) {
             )}
             {galatPanel === null ? null : (
               <Alert variant={konflik ? "warning" : "danger"} title={konflik ? "Pengajuan sudah diputuskan" : "Tindakan gagal"}>
-                {galatPanel.pesan}
+                <PesanGalat galat={galatPanel} />
               </Alert>
             )}
             {detail === null ? null : sudahDiputuskan ? (

@@ -8,6 +8,7 @@ import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { FormProfilPajak } from "./DetailKeuanganRekanan.tsx";
 import { TarifPpn } from "./TarifPpn.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface PengaturanPajakProps {
   readonly csrfToken: string;
@@ -68,7 +69,7 @@ export function PengaturanPajak({ csrfToken, klien }: PengaturanPajakProps) {
       )}
       {galat === null ? null : (
         <Alert variant="danger" title="Pengaturan pajak gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {d === null ? (
@@ -220,7 +221,7 @@ function FormPerlakuanBiaya({ api, onSelesai }: { readonly api: KlienKeuanganRek
     >
       {galat === null ? null : (
         <Alert variant="danger" title="Perlakuan belum tersimpan">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       <div className="bo-grid-2">

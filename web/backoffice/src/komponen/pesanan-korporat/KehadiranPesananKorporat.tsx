@@ -14,6 +14,7 @@ import {
 } from "../../lib/pesanan-korporat/klien.ts";
 import { labelPencatatKehadiran, labelStatusKehadiran } from "../../lib/pesanan-korporat/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 /** Batas catatan per permintaan (server: 1-100). */
 const MAKS_PER_KIRIM = 100;
@@ -184,7 +185,7 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
   if (galat !== null && daftar === null) {
     return (
       <Alert variant="danger" title="Kehadiran gagal dimuat">
-        {galat.pesan}
+        <PesanGalat galat={galat} />
       </Alert>
     );
   }
@@ -218,7 +219,7 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
           )}
           {galatSimpan === null ? null : (
             <Alert variant="danger" title="Kehadiran tidak tersimpan">
-              {galatSimpan.status === 422 ? "Isian kehadiran tidak diterima. Muat ulang halaman, periksa pilihan, lalu simpan lagi." : galatSimpan.pesan}
+              {galatSimpan.status === 422 ? "Isian kehadiran tidak diterima. Muat ulang halaman, periksa pilihan, lalu simpan lagi." : <PesanGalat galat={galatSimpan} />}
             </Alert>
           )}
           {ditolak.length === 0 ? null : (

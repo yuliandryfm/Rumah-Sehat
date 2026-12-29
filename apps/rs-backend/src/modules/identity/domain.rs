@@ -282,6 +282,12 @@ pub fn map_event(kind: &str, error: Option<&str>, credential: Option<&str>) -> O
     })
 }
 
+/// `credential_type` event `UPDATE_CREDENTIAL` saat `rs-wa-enroll` mengikat nomor WhatsApp terverifikasi
+/// (`EnrollEvents.CREDENTIAL_TYPE` di provider `rs-wa-otp`).
+pub const WA_PHONE_CREDENTIAL_TYPE: &str = "rs-wa-phone";
+/// Nama aksi E-04 pengikatan nomor WhatsApp (dipakai pengambil event untuk niat `sync_wa_phone`, KEPUTUSAN-752).
+pub const WA_PHONE_BOUND_ACTION: &str = "wa_phone_bound";
+
 fn credential_action(credential: Option<&str>, removed: bool) -> &'static str {
     match (credential, removed) {
         (Some("password"), false) => "password_changed",
@@ -290,6 +296,9 @@ fn credential_action(credential: Option<&str>, removed: bool) -> &'static str {
         (Some("otp"), true) => "otp_removed",
         (Some("recovery-authn-codes"), false) => "recovery_codes_created",
         (Some("recovery-authn-codes"), true) => "recovery_codes_removed",
+        // Pengikatan nomor WhatsApp oleh `rs-wa-enroll` (`EnrollEvents.CREDENTIAL_TYPE`, ADR-032; KEPUTUSAN-752: pemicu
+        // salin nomor ke profil pasien).
+        (Some(WA_PHONE_CREDENTIAL_TYPE), false) => WA_PHONE_BOUND_ACTION,
         (_, false) => "credential_updated",
         (_, true) => "credential_removed",
     }
@@ -443,6 +452,15 @@ mod tests {
         assert_eq!(
             m("REMOVE_CREDENTIAL", None, Some("otp")),
             Some((EventCode::E04, "otp_removed", None))
+        );
+        // KEPUTUSAN-752: pengikatan nomor WhatsApp punya aksi sendiri; galat pengikatan tetap aksi itu dengan alasan.
+        assert_eq!(
+            m("UPDATE_CREDENTIAL", None, Some("rs-wa-phone")),
+            Some((EventCode::E04, "wa_phone_bound", None))
+        );
+        assert_eq!(
+            m("REMOVE_CREDENTIAL", None, Some("rs-wa-phone")),
+            Some((EventCode::E04, "credential_removed", None))
         );
         assert_eq!(
             m("UPDATE_CREDENTIAL", None, Some("webauthn")),

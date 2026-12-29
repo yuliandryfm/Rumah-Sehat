@@ -24,6 +24,7 @@ import {
 } from "../../lib/hak-subjek/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { LayarTanpaAksesHakSubjek } from "./LayarTanpaAksesHakSubjek.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface AntreanHakSubjekProps {
   readonly csrfToken: string;
@@ -296,7 +297,7 @@ export function AntreanHakSubjek({ csrfToken, klien }: AntreanHakSubjekProps) {
 
       {galat === null ? null : (
         <Alert variant="danger" title="Antrean gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {item === null && galat === null ? (

@@ -1,6 +1,7 @@
 import { createBackofficeClient, RC, bacaData, bacaItems, type BackofficeComponents } from "@rs/api-client";
 import { galat, BASIS_BFF, type Gagal, type Hasil, type OpsiKlien } from "../verifikasi/klien.ts";
 import type { JenisLayanan, JenisPaket, LayananRekanan, PerlakuanPpn, RekananPilihan } from "./model.ts";
+import { PESAN_SESI_BERAKHIR } from "../sesi.ts";
 
 export type { Gagal, Hasil };
 
@@ -30,7 +31,7 @@ const PESAN_KODE: Record<string, string> = {
 };
 
 const PESAN_STATUS: Record<number, string> = {
-  401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
+  401: PESAN_SESI_BERAKHIR,
   403: "Hanya Super Admin yang dapat mengelola layanan dan harga rekanan.",
   404: "Rekanan atau jenis layanan tidak ditemukan. Muat ulang halaman.",
   422: "Isian tidak valid. Periksa isian lalu coba lagi.",

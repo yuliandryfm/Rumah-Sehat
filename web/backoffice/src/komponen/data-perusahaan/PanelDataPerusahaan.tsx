@@ -23,6 +23,7 @@ import { Halaman } from "../Halaman.tsx";
 import { useFokusPanelDetail } from "../useFokusPanelDetail.ts";
 import { DokumenView } from "../perusahaan/PanelPerusahaan.tsx";
 import { FormTetapkanSuperAdmin } from "./FormTetapkanSuperAdmin.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface PanelDataPerusahaanProps {
   readonly csrfToken: string;
@@ -222,7 +223,7 @@ export function PanelDataPerusahaan({ csrfToken, klien }: PanelDataPerusahaanPro
       {info === null ? null : <Alert variant="success" title={info} />}
       {galat === null ? null : (
         <Alert variant="danger" title="Antrean gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       <div className="bo-verif">
@@ -389,7 +390,7 @@ export function PanelDataPerusahaan({ csrfToken, klien }: PanelDataPerusahaanPro
             )}
             {galatPanel === null ? null : (
               <Alert variant={konflik ? "warning" : "danger"} title={konflik ? "Pengajuan sudah diputuskan" : "Tindakan gagal"}>
-                {galatPanel.pesan}
+                <PesanGalat galat={galatPanel} />
               </Alert>
             )}
             {bisaMemutuskan ? (

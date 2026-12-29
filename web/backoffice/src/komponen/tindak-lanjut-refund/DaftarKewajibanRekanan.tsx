@@ -15,6 +15,7 @@ import {
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { DialogTandaiLunas } from "./DialogTindakLanjut.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DaftarKewajibanRekananProps {
   readonly csrfToken: string;
@@ -98,7 +99,7 @@ export function DaftarKewajibanRekanan({ csrfToken, klien }: DaftarKewajibanReka
       </div>
       {galat === null ? null : (
         <Alert variant="danger" title="Daftar kewajiban gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {item === null && galat === null ? (

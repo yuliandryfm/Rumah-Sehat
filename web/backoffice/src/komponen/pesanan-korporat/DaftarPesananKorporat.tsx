@@ -18,6 +18,7 @@ import {
 } from "../../lib/pesanan-korporat/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DaftarPesananKorporatProps {
   readonly csrfToken: string;
@@ -161,7 +162,7 @@ export function DaftarPesananKorporat({ csrfToken, jedaCari = JEDA_CARI_BAWAAN, 
       </form>
       {galat === null ? null : (
         <Alert variant="danger" title="Daftar pesanan gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {perluTindakLanjut > 0 ? (

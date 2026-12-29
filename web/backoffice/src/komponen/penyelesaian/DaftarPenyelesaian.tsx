@@ -8,6 +8,7 @@ import { formatWib } from "../../lib/keluhan/model.ts";
 import { buatKlienPenyelesaian, type Catatan, type Gagal, type Kasus, type KlienPenyelesaian } from "../../lib/penyelesaian/klien.ts";
 import { labelJenisKasus, labelPenilaian, labelPersetujuan, labelPihak } from "../../lib/penyelesaian/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DaftarPenyelesaianProps {
   readonly csrfToken: string;
@@ -57,7 +58,7 @@ export function DaftarPenyelesaian({ csrfToken, klien }: DaftarPenyelesaianProps
     >
       {galat === null ? null : (
         <Alert variant="danger" title="Data gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       <section aria-labelledby="judul-kasus" className="bo-bagian">

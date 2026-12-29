@@ -9,6 +9,7 @@ import { formatRupiah } from "../../lib/katalog/model.ts";
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
 import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DaftarInvoiceKorporatProps {
   readonly csrfToken: string;
@@ -128,7 +129,7 @@ export function DaftarInvoiceKorporat({ csrfToken, klien, status }: DaftarInvoic
       )}
       {galat === null ? null : (
         <Alert variant="danger" title="Daftar invoice gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {pilihan === null ? null : (
@@ -173,7 +174,7 @@ export function DaftarInvoiceKorporat({ csrfToken, klien, status }: DaftarInvoic
           </div>
           {galatAksi === null ? null : (
             <Alert variant="danger" title="Invoice tidak dapat diganti">
-              {galatAksi.pesan}
+              <PesanGalat galat={galatAksi} />
             </Alert>
           )}
         </KonfirmasiAksi>

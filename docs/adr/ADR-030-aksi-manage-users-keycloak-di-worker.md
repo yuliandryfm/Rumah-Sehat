@@ -1,6 +1,7 @@
 # ADR-030: Aksi Keycloak Admin REST yang membutuhkan `manage-users` hanya dijalankan proses `worker`, lewat niat dan job outbox dengan daftar jenis tertutup
 
 Status: **Diterima** (2026-11-22, `[USER]` Telegram "A"; `[KEPUTUSAN-302]`). Satu butir menunggu keputusan user: butir 4, jalur password pada pendaftaran mandiri (pasien US-101, HR US-1901). Lihat bagian "Butir yang menunggu keputusan user". Usulan revisi butir 3 (penghapusan pengguna Keycloak berkredensial untuk pendaftaran pasien kedaluwarsa) berstatus **Diusulkan**, bukan Diterima (bagian "Usulan revisi butir 3", P30-3).
+Catatan 2026-12-28: **amandemen KEPUTUSAN-752/TD-460** (bagian "Amandemen 2026-12-28", jenis job `idp_sync_wa_phone` tujuan `wa_phone_sync`, hanya GET; tanpa peran Keycloak baru): **Diterima** 2026-12-29 sesudah code review, review DBA, dan review keamanan T1 LULUS (KEPUTUSAN-3965). Butir 1–11 tidak diubah.
 Catatan 2026-12-14: **usulan amandemen US-207** (bagian "Amandemen 2026-12-14", jenis job `idp_enable_user` tujuan `account_reactivation`, dan pencabutan sesi `account_deactivated` di `idp_disable_user`; tanpa peran Keycloak baru): **Diusulkan**, menunggu keputusan orkestrator dan review keamanan T1. Butir 1–11 tidak diubah.
 Catatan 2026-12-13: **diamandemen US-110 bagian pasien** (bagian "Amandemen 2026-12-13", jenis job `idp_list_sessions`, `idp_end_session`, dan tujuan `user_request` untuk `idp_end_other_sessions`; tanpa peran Keycloak baru): Diterima sebagai keputusan teknis orkestrator, menunggu review keamanan T1 di gate. Butir 1–11 tidak diubah.
 Catatan 2026-12-07: **usulan amandemen F1-T57** (bagian "Amandemen 2026-12-07", jenis job `idp_update_email` dan lanjutannya `idp_end_other_sessions` untuk ubah email pasien US-105 AC4): **Diusulkan, menunggu review keamanan T1**. Butir 1–11 tidak diubah. Revisi sesudah review pertama (keamanan BLOKIR-1, DBA B1) dan keputusan pemilik 2026-12-07 15:49 UTC (pemberitahuan sebelum perubahan, masa tenang 72 jam) ada di bagian yang sama.
@@ -545,6 +546,28 @@ Status: **Diusulkan** (developer US-207 AC5, 2026-12-14), menunggu keputusan ork
 
 **Catatan deploy.** Worker versi baru di-deploy bersamaan atau lebih dulu dari `api`, supaya niat realm `admin` tidak diproses worker lama (TD-1964).
 
+## Amandemen 2026-12-28 (KEPUTUSAN-752 satu nomor, TD-460): jenis job `idp_sync_wa_phone`
+
+**Status: Diterima** 2026-12-29 (KEPUTUSAN-3965; code review, DBA, dan keamanan T1 LULUS). Butir 1–11 tidak diubah; tanpa peran Keycloak baru.
+
+**Masalah.** KEPUTUSAN-752 `[USER]`: nomor WhatsApp pasien yang dipakai masuk juga nomor HP profil, dan mengganti nomor itu harus lewat kode verifikasi. Nomor terverifikasi hanya ada di atribut Keycloak `rs_wa_phone` (diikat `rs-wa-enroll` saat aktivasi atau pemulihan nomor). Proses `api` tidak memanggil Keycloak (butir 1) dan event Keycloak tidak membawa nomor (ADR-032 butir 5).
+
+**Keputusan.**
+
+| Jenis job | Panggilan | Prasyarat | Kuasa tambahan bila `api` diretas |
+| --- | --- | --- | --- |
+| `idp_sync_wa_phone` (operasi `sync_wa_phone`, tujuan `wa_phone_sync`, realm `pasien` saja, tanpa niat asal) | Satu `GET users/{id}` (hanya baca). Atribut `rs_wa_phone` tepat satu nilai bentuk simpan `+62...` (KEPUTUSAN-756) ditulis ke `patient.phone` di transaksi hasil, hanya bila berbeda, dengan event E-10 `profile_phone_synced` (nama field `phone` saja). `rs_wa_phone_pending` tidak pernah dibaca | Akun pasien belum dihapus, status `pending_activation` atau `active`, punya `idp_subject`. Tanpa nomor sah = ditolak `wa_phone_missing`, profil tidak berubah | Tidak ada: niat hanya memicu GET pengguna akun itu sendiri dan menyalin nilai Keycloak ke kolom yang sudah dapat ditulis `rs_app` |
+
+Niat dicatat pengambil event (`identity/jobs.rs`) di transaksi event `UPDATE_CREDENTIAL` `credential_type=rs-wa-phone` yang sukses untuk akun pasien realm `pasien` (aksi audit E-04 baru `wa_phone_bound`); event diputar ulang tidak mencatat niat kedua (tanda terima duplikat). Simpan profil (`PUT /patient/v1/profile`) tidak lagi mengubah nomor HP: tidak dikirim/`null` = tetap, nomor sama = diterima, nomor lain = `422` field `phone` kode `read_only`.
+
+**Skema** (migrasi `20261229200000_identity_wa_phone_sync.sql`): CHECK operasi menambah `sync_wa_phone`, CHECK tujuan menambah pasangan `sync_wa_phone` → `wa_phone_sync`, CHECK tujuan-realm menambah `wa_phone_sync` → `pasien`. CHECK niat asal tidak berubah.
+
+**Peta izin.** `idp_sync_wa_phone` tidak memancarkan admin event (hanya GET). Paling banyak 1 panggilan per job, di bawah `MAX_ADMIN_CALLS_PER_JOB`.
+
+**Catatan deploy.** Worker versi baru di-deploy bersamaan atau lebih dulu dari pengambil event versi baru (keduanya proses `worker`, satu rilis); job `idp_sync_wa_phone` untuk worker lama digagalkan penyapu jenis tak dikenal tanpa panggilan Keycloak, dan niatnya tetap `pending` sampai rekonsiliasi.
+
+**Risiko sisa.** (1) Akun yang mengikat nomor sebelum rilis ini tidak punya niat; profilnya terisi saat pengikatan berikutnya (pra go-live hanya data demo). (2) Bila pemulihan nomor dan salinan berjalan berselang, salinan membaca nilai Keycloak saat job berjalan, jadi hasil akhirnya nomor terbaru selama job salinan untuk akun yang sama tidak berjalan paralel di dua instans worker; urutan antar-instans menjadi TD-2846 (review DBA dan keamanan p28). (3) Salinan tetap berjalan saat pemrosesan dibatasi (KEPUTUSAN-3966).
+
 ## Riwayat revisi
 
 | Tanggal | Revisi | Sumber |
@@ -562,3 +585,5 @@ Status: **Diusulkan** (developer US-207 AC5, 2026-12-14), menunggu keputusan ork
 | 2026-12-14 | Revisi usulan sesudah review keamanan T1 pertama (tetap **Diusulkan**): `idp_disable_user` PUT dulu lalu GET sesi + pencabutan lalu logout; `idp_enable_user` mencabut dan me-logout sisa sesi sebelum PUT, pembalik juga mencabut dan me-logout, dan akun yang sudah tidak aktif saat job mulai dinonaktifkan kembali bila pengguna masih `enabled`; `api` menolak aktifkan kembali kecuali niat `disable_user` terbaru `succeeded`, dengan jalan keluar "nonaktifkan lagi"; peta izin diperbarui | Review keamanan T1 US-207 BLOKIR-1, BLOKIR-2, catatan 1–4 |
 | 2026-12-14 | **Diusulkan** (belum Diterima): amandemen 2026-12-14b US-207 AC5, tujuan `patient_factor_reset` untuk `idp_reset_wa_factor`/`idp_send_wa_reenroll` realm `pasien`, alur dua langkah (permintaan Layanan Pelanggan → tautan 60 menit ke email akun → niat), batas harian reset per realm. Penyimpangan "faktor lama berhenti saat tautan dibuka, sebelum password" menunggu keputusan pemilik | Developer US-207 AC5; KEPUTUSAN-665 `[USER]`, KEPUTUSAN-204, backlog B48-T7 |
 | 2026-12-25 | Amandemen (bagian "Amandemen 2026-12-25"): tujuan `user_request` untuk job sesi juga di realm `admin` (US-110 Back Office). Keputusan teknis orkestrator; review DBA migrasi 20261225430000 LULUS; review keamanan T1 di gate | KEPUTUSAN-3020–3024 |
+| 2026-12-29 | **Diterima** (KEPUTUSAN-3965) sesudah code review, DBA, dan keamanan T1 LULUS: amandemen 2026-12-28 | KEPUTUSAN-752 `[USER]`, TD-460 |
+| 2026-12-28 | **Diusulkan**: amandemen jenis job `idp_sync_wa_phone` (tujuan `wa_phone_sync`, realm `pasien`, hanya GET) untuk menyalin nomor WhatsApp terverifikasi ke nomor HP profil; niat dicatat pengambil event saat `UPDATE_CREDENTIAL` `rs-wa-phone`. Tanpa peran Keycloak baru. Menunggu keputusan orkestrator dan review keamanan T1 | KEPUTUSAN-752 `[USER]`, TD-460 |

@@ -1105,25 +1105,55 @@ pub(super) async fn update_owner_profile(
 }
 
 /// Mengubah nomor HP profil (`None` = dikosongkan).
-pub(super) async fn update_patient_phone(
+/// Hasil salin nomor WhatsApp terverifikasi ke `patient.phone` (KEPUTUSAN-752).
+pub(super) struct SyncedPhone {
+    pub(super) care_recipient_id: Uuid,
+}
+
+/// Menyalin nomor WhatsApp terverifikasi ke `patient.phone` pasien milik `account_id` (KEPUTUSAN-752, TD-460), di
+/// transaksi pemanggil (worker IdP). Hanya bila nomornya berbeda (`IS DISTINCT FROM`): nomor sama = `None` tanpa
+/// tulisan. Aktor sistem (`updated_by` NULL, pola `soft_delete_patient_of_account`). Pasien atau penerima layanan
+/// pemilik yang terhapus = `None`.
+pub(super) async fn sync_owner_phone(
     conn: &mut PgConnection,
-    patient_id: Uuid,
-    phone: Option<&str>,
-    updated_by: Uuid,
-) -> Result<(), RepoError> {
+    account_id: Uuid,
+    phone: &str,
+) -> Result<Option<SyncedPhone>, RepoError> {
+    // Baris pasien dikunci dulu (urutan sama dengan simpan profil, `lock_own_profile`), lalu ditulis hanya bila
+    // berbeda; pasien tanpa penerima layanan pemilik yang aktif, atau yang sudah dianonimkan, tidak ditulis (tidak ada
+    // objek audit; profil anonim tidak boleh menerima nomor asli lagi, review DBA p28).
+    let Some(row) = sqlx::query!(
+        r#"SELECT p.id AS patient_id, p.phone, cr.id AS care_recipient_id
+             FROM app.patient p
+             JOIN app.care_recipient cr
+               ON cr.patient_id = p.id AND cr.is_account_owner AND cr.deleted_at IS NULL
+            WHERE p.account_id = $1 AND p.deleted_at IS NULL AND p.anonymized_at IS NULL
+            FOR UPDATE OF p"#,
+        account_id,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_db)?
+    else {
+        return Ok(None);
+    };
+    if row.phone.as_deref() == Some(phone) {
+        return Ok(None);
+    }
     let n = sqlx::query!(
-        "UPDATE app.patient SET phone = $2, updated_at = now(), updated_by = $3 \
-         WHERE id = $1 AND deleted_at IS NULL",
-        patient_id,
+        "UPDATE app.patient SET phone = $2, updated_at = now(), updated_by = NULL \
+          WHERE id = $1 AND deleted_at IS NULL AND anonymized_at IS NULL",
+        row.patient_id,
         phone,
-        updated_by,
     )
     .execute(conn)
     .await
     .map_err(map_db)?
     .rows_affected();
     if n == 1 {
-        Ok(())
+        Ok(Some(SyncedPhone {
+            care_recipient_id: row.care_recipient_id,
+        }))
     } else {
         Err(RepoError::Database)
     }

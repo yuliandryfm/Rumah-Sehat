@@ -1,5 +1,6 @@
 import { createBackofficeClient, RC, bacaData, bacaGalat, bacaHalaman, type BackofficeComponents } from "@rs/api-client";
 import type { AlasanCabut, AlasanTolak, AngkaAntrean, DetailPermintaan, ItemPermintaan, JenisPermintaan, KelompokStatus, TandaBatas } from "./model.ts";
+import { PESAN_SESI_BERAKHIR } from "../sesi.ts";
 
 type S = BackofficeComponents["schemas"];
 
@@ -24,7 +25,7 @@ const PESAN_KODE: Record<string, string> = {
 };
 
 const PESAN_STATUS: Record<number, string> = {
-  401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
+  401: PESAN_SESI_BERAKHIR,
   403: "Akun Anda tidak memiliki sub-peran Petugas PDP.",
   404: "Permintaan tidak ditemukan.",
   409: PESAN_STATUS_BERUBAH,

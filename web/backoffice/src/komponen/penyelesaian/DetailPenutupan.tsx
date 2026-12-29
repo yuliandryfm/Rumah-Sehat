@@ -8,6 +8,7 @@ import { labelStatusPesanan } from "../../lib/mutasi/model.ts";
 import { buatKlienPenyelesaian, type DetailPenutupan as Detail, type Gagal, type KlienPenyelesaian } from "../../lib/penyelesaian/klien.ts";
 import { labelPersetujuan } from "../../lib/penyelesaian/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DetailPenutupanProps {
   readonly csrfToken: string;
@@ -74,7 +75,7 @@ export function DetailPenutupan({ csrfToken, closureId, baru, klien }: DetailPen
           <Card loading aria-label="Memuat pengajuan" />
         ) : (
           <Alert variant="danger" title="Pengajuan gagal dimuat">
-            {galatMuat.pesan}
+            <PesanGalat galat={galatMuat} />
           </Alert>
         )}
       </Halaman>
@@ -104,7 +105,7 @@ export function DetailPenutupan({ csrfToken, closureId, baru, klien }: DetailPen
       )}
       {galat === null ? null : (
         <Alert variant="danger" title="Keputusan tidak diproses">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {berubah ? (

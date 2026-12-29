@@ -1,6 +1,7 @@
 import { RC, bacaDaftar, bacaData, bacaGalat, bacaHalaman, createBackofficeClient, type BackofficeComponents, type HalamanApi } from "@rs/api-client";
 import { BASIS_BFF } from "../verifikasi/klien.ts";
 import type { AlasanTolakRekening, JenisBiaya, JenisBiayaRekanan, PerlakuanPajak } from "./model.ts";
+import { PESAN_SESI_BERAKHIR } from "../sesi.ts";
 
 type S = BackofficeComponents["schemas"];
 
@@ -50,7 +51,7 @@ const PESAN_KODE: Record<string, string> = {
 };
 
 const PESAN_STATUS: Record<number, string> = {
-  401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
+  401: PESAN_SESI_BERAKHIR,
   403: "Menu ini hanya untuk sub-peran Keuangan atau Verifikator sesuai tugasnya.",
   404: "Data tidak ditemukan.",
   413: "Ukuran berkas melebihi batas.",

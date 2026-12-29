@@ -827,7 +827,8 @@ export interface paths {
         /**
          * Hasil lab pemeriksaan korporat (MCU dari perusahaan) milik akun pemanggil sebagai peserta (US-1915 AC1, AC4): hanya
          *     peserta yang tertaut ke akun ini lewat undangan, dan hanya setelah klinik atau Layanan Pelanggan mencatat peserta
-         *     hadir dengan identitas dicocokkan di lokasi layanan. Hasil yang belum memenuhi syarat itu tidak tampil. Hasil terbaru
+         *     hadir dengan identitas dicocokkan di lokasi layanan. Hasil yang belum memenuhi syarat itu tidak tampil. Hasil yang
+         *     sudah tampil tetap tampil walau peserta kemudian dihapus atau dianonimkan dari pesanan perusahaan. Hasil terbaru
          *     lebih dulu, masing-masing dengan semua versinya; tanpa nilai hasil. Nilai dan PDF dibuka lewat
          *     `GET /patient/v1/lab-result-versions/{version_id}` dan `POST .../download-url`. Berpaginasi kursor per hasil.
          */
@@ -4052,7 +4053,12 @@ export interface components {
              *     (US-105 AC3).
              */
             identity_status: components["schemas"]["IdentityStatusDto"];
-            /** @example +6281234567890 */
+            /**
+             * @description Nomor HP, hanya baca: nomor WhatsApp terverifikasi untuk masuk, disalin otomatis sesudah nomor itu diikat di
+             *     aktivasi atau pemulihan nomor (KEPUTUSAN-752 satu nomor). `null` sampai salinan pertama selesai (beberapa detik
+             *     sesudah aktivasi).
+             * @example +6281234567890
+             */
             phone?: string | null;
             sex: components["schemas"]["SexDto"];
         };
@@ -4678,8 +4684,8 @@ export interface components {
             sex: components["schemas"]["SexDto"];
         };
         /**
-         * @description Simpan profil (US-105 AC1, AC1a, AC1b). Penggantian penuh: `phone` yang tidak dikirim atau `null`
-         *     mengosongkan nomor HP. Perubahan NIK bukan lewat sini (US-106).
+         * @description Simpan profil (US-105 AC1, AC1a, AC1b). Nama, tanggal lahir, dan jenis kelamin diganti penuh. Nomor HP tidak
+         *     diubah lewat sini (KEPUTUSAN-752 satu nomor): `phone` boleh tidak dikirim. Perubahan NIK bukan lewat sini (US-106).
          */
         UpdateProfileRequest: {
             /**
@@ -4695,8 +4701,10 @@ export interface components {
              */
             full_name: string;
             /**
-             * @description Spasi dan tanda hubung dibuang; awalan `+62` atau `0`; 8-13 digit setelah kode negara; disimpan
-             *     sebagai `+62...`.
+             * @description Hanya baca (KEPUTUSAN-752 satu nomor, TD-460): nomor HP profil adalah nomor WhatsApp terverifikasi untuk masuk
+             *     dan disalin otomatis sesudah nomor itu diikat (aktivasi atau pemulihan nomor). Tidak dikirim atau `null` = tidak
+             *     berubah (tidak lagi mengosongkan). Dikirim = harus nomor yang sama dengan `phone` di profil (bentuk ketikan
+             *     apa pun, mis. `0812...` atau `+62812...`); nomor lain atau tidak valid = `422` field `phone` kode `read_only`.
              * @example 0812-3456-7890
              */
             phone?: string | null;

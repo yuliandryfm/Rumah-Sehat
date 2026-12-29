@@ -53,8 +53,10 @@
 
 use super::admin_service::{self, ActivationError};
 use super::corporate_hr_service;
-use super::domain::{IdpRealm, InvalidEvent, KcEvent, Mapped, RawEvent};
+use super::domain::{IdpRealm, InvalidEvent, KcEvent, Mapped, RawEvent, WA_PHONE_BOUND_ACTION};
 use super::health_worker_activation;
+use super::idp_domain::{IdpJobKind, IntentPurpose};
+use super::idp_service::{IntentActor, IntentRequest, record_intent};
 use super::keycloak::{KeycloakClient, KeycloakError};
 use super::registration;
 use super::repo::{self, AccountRef};
@@ -214,6 +216,7 @@ enum TxWork {
     Db(sqlx::Error),
     Audit(AuditErrorKind),
     Revocation,
+    Intent,
 }
 
 impl fmt::Display for TxWork {
@@ -223,6 +226,7 @@ impl fmt::Display for TxWork {
             Self::Db(_) => f.write_str("database"),
             Self::Audit(k) => write!(f, "audit {k:?}"),
             Self::Revocation => f.write_str("pencabutan sesi"),
+            Self::Intent => f.write_str("niat IdP"),
         }
     }
 }
@@ -485,6 +489,8 @@ async fn record(ctx: &RecordCtx<'_>, ev: KcEvent) -> Result<RecordOutcome, PullE
     let subject = ev.user_id.clone();
     // occurred_at = waktu event di server Keycloak (ADR-009 butir 6), bukan waktu pengambilan.
     let at = FixedClock::new(ev.time);
+    // Jam niat `sync_wa_phone` (job jatuh tempo sekarang); dimiliki closure transaksi (`'static`).
+    let intent_clock = FixedClock::new(now);
     let result = audit::in_audited_tx(pool, &at, move |conn| {
         Box::pin(async move {
             if !repo::insert_receipt(conn, realm, ev.id, ev.time)
@@ -566,6 +572,33 @@ async fn record(ctx: &RecordCtx<'_>, ev: KcEvent) -> Result<RecordOutcome, PullE
                         return Err(TxWork::Audit(AuditErrorKind::InvalidCode));
                     }
                 }
+            }
+            // KEPUTUSAN-752 satu nomor (TD-460; usulan amandemen ADR-030 2026-12-28): `rs-wa-enroll` mengikat nomor
+            // WhatsApp terverifikasi pasien (aktivasi atau pemulihan). Event tidak membawa nomor (ADR-032 butir 5), jadi
+            // niat `sync_wa_phone` dicatat di transaksi yang sama; worker IdP membaca nomor dari Keycloak dan menyalinnya
+            // ke nomor HP profil. Event yang diputar ulang tidak sampai sini (tanda terima duplikat), jadi tepat satu
+            // niat per event pengikatan.
+            if let Some(a) = account
+                .as_ref()
+                .filter(|a| a.account_type == "patient" && realm == IdpRealm::Pasien)
+                && mapped.action == WA_PHONE_BOUND_ACTION
+                && mapped.failure.is_none()
+            {
+                record_intent(
+                    conn,
+                    &IntentRequest {
+                        account_id: a.id,
+                        realm: IdpRealm::Pasien,
+                        kind: IdpJobKind::SyncWaPhone,
+                        purpose: IntentPurpose::WaPhoneSync,
+                        origin_intent_id: None,
+                        actor: IntentActor::SYSTEM,
+                        correlation_id: correlation,
+                    },
+                    &intent_clock,
+                )
+                .await
+                .map_err(|_| TxWork::Intent)?;
             }
             // US-202 B2 (TD-715): login pertama yang berhasil di realm `nakes` (tautan aktivasi sudah dipakai: email
             // terverifikasi, password dan nomor WhatsApp ada) mengaktifkan akun tenaga kesehatan yang menunggu, dengan
@@ -651,7 +684,7 @@ async fn record(ctx: &RecordCtx<'_>, ev: KcEvent) -> Result<RecordOutcome, PullE
         Err(AuditedTxError::Work(TxWork::Duplicate)) => Ok(RecordOutcome::Duplicate),
         Err(AuditedTxError::Work(TxWork::Db(e))) => Err(db_err(&e)),
         Err(AuditedTxError::Work(TxWork::Audit(k))) => Err(PullError::Audit(k)),
-        Err(AuditedTxError::Work(TxWork::Revocation)) => {
+        Err(AuditedTxError::Work(TxWork::Revocation | TxWork::Intent)) => {
             Err(PullError::Database { sqlstate: None })
         }
         Err(AuditedTxError::Audit(e)) => Err(PullError::Audit(e.kind())),

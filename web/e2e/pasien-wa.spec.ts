@@ -103,6 +103,16 @@ test("Login PKCE dengan password dan kode WhatsApp, profil, logout, token ditola
   expect(data.confirmation_status).toBe("unconfirmed");
   expect(sql(E2E.dbSuperuser(), "SELECT status FROM app.account WHERE id = :'akun'", { akun: accountId })).toBe("active");
 
+  // KEPUTUSAN-752 satu nomor (TD-460): event pengikatan nomor dari Keycloak sungguhan → niat `sync_wa_phone` → worker
+  // IdP menyalin `rs_wa_phone` terverifikasi menjadi nomor HP profil.
+  let nomorProfil: unknown = null;
+  for (let i = 0; i < 60 && nomorProfil !== pasien.nomorWa; i++) {
+    const r = await api("GET", "/patient/v1/profile", t.access);
+    nomorProfil = (JSON.parse(r.teks) as { data: { phone: string | null } }).data.phone;
+    if (nomorProfil !== pasien.nomorWa) await jeda(1_000);
+  }
+  expect(nomorProfil, "nomor HP profil = nomor WhatsApp terverifikasi").toBe(pasien.nomorWa);
+
   // Logout seperti aplikasi (end session dengan refresh token).
   const keluar = await fetch(oidc("logout"), {
     method: "POST",

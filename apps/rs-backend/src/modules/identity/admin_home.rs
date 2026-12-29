@@ -89,6 +89,9 @@ pub(super) enum QueueKind {
     CorporateVerification,
     /// Pemulihan akses HR baru atau sudah diambil, menunggu Layanan Pelanggan.
     AccessRecoveryIntake,
+    /// Pemulihan akses HR baru (`new` saja, belum diambil): isi tab "Baru" (TD-596), bagian dari
+    /// [`Self::AccessRecoveryIntake`].
+    AccessRecoveryNew,
     /// Pemulihan akses HR terverifikasi, menunggu keputusan Verifikator.
     AccessRecoveryApproval,
     /// Persetujuan orang kedua Keuangan (US-1910 AC6).
@@ -104,6 +107,7 @@ impl QueueKind {
             Self::IdentityVerification => AdminApp::PatientApp,
             Self::CorporateVerification
             | Self::AccessRecoveryIntake
+            | Self::AccessRecoveryNew
             | Self::AccessRecoveryApproval => AdminApp::CorporateWeb,
             Self::FinanceApproval => AdminApp::General,
             Self::PartnerIntegrationDisrupted => AdminApp::PartnerPortal,
@@ -221,7 +225,7 @@ fn corporate_days(rows: Vec<StaffDecisionDayCount>) -> impl Iterator<Item = (i32
 }
 
 /// Antrean yang boleh dilihat pemanggil, urutan tetap: verifikasi identitas, verifikasi perusahaan, pemulihan akses
-/// (tahap Layanan Pelanggan, tahap Verifikator), persetujuan Keuangan, integrasi rekanan Terganggu.
+/// (tahap Layanan Pelanggan, bagian `new` saja, tahap Verifikator), persetujuan Keuangan, integrasi rekanan Terganggu.
 pub(super) async fn work_queues(
     pool: &PgPool,
     clock: &dyn Clock,
@@ -261,6 +265,11 @@ pub(super) async fn work_queues(
             kind: QueueKind::AccessRecoveryIntake,
             waiting: s.intake.waiting,
             oldest_since: s.intake.oldest_since,
+        });
+        queues.push(QueueView {
+            kind: QueueKind::AccessRecoveryNew,
+            waiting: s.fresh.waiting,
+            oldest_since: s.fresh.oldest_since,
         });
         queues.push(QueueView {
             kind: QueueKind::AccessRecoveryApproval,
@@ -369,6 +378,7 @@ mod tests {
         );
         for k in [
             QueueKind::AccessRecoveryIntake,
+            QueueKind::AccessRecoveryNew,
             QueueKind::AccessRecoveryApproval,
         ] {
             assert_eq!(

@@ -20,6 +20,8 @@ import {
 } from "../../lib/admin/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { DialogBatalkanUndangan, DialogNonaktifkanAdmin, DialogTambahAdmin, DialogUbahAplikasi } from "./DialogAkunAdmin.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
+import type { GalatTampil } from "../../lib/sesi.ts";
 
 export interface PanelKelolaAdminProps {
   readonly csrfToken: string;
@@ -70,7 +72,7 @@ function FormUbah({
   const [dipilih, setDipilih] = useState<readonly KodeSubPeran[]>(akun.sub_roles);
   const [nik, setNik] = useState("");
   const [galat, setGalat] = useState<GalatForm>({});
-  const [galatServer, setGalatServer] = useState<string | null>(null);
+  const [galatServer, setGalatServer] = useState<GalatTampil | null>(null);
   const [kirim, setKirim] = useState(false);
   const butuhNik = perluNik(akun.sub_roles, dipilih);
   const catatan = catatanPemberitahuan(akun.sub_roles, dipilih);
@@ -95,7 +97,7 @@ function FormUbah({
     if (r.ok) {
       onSelesai(`Sub-peran ${akun.full_name} diperbarui.`);
     } else {
-      setGalatServer(r.pesan);
+      setGalatServer(r);
     }
   };
 
@@ -142,7 +144,7 @@ function FormUbah({
       ) : null}
       {galatServer === null ? null : (
         <Alert variant="danger" title="Sub-peran tidak diubah">
-          {galatServer}
+          <PesanGalat galat={galatServer} />
         </Alert>
       )}
       <div className="bo-aksi">
@@ -227,7 +229,9 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
       {muat.s === "memuat" ? <p role="status">Memuat daftar admin...</p> : null}
       {muat.s === "gagal" ? (
         <Alert variant="danger" title="Daftar admin tidak dapat dimuat">
-          <p>{muat.g.pesan}</p>
+          <div>
+            <PesanGalat galat={muat.g} />
+          </div>
           <Button
             variant="secondary"
             onClick={() => {

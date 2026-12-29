@@ -11,6 +11,7 @@ import type {
   PerusahaanRingkas,
   SlotUnggah,
 } from "./model.ts";
+import { PESAN_SESI_BERAKHIR } from "../sesi.ts";
 
 export type { Gagal, Hasil };
 
@@ -29,7 +30,7 @@ const PESAN_KODE: Record<string, string> = {
 };
 
 const PESAN_STATUS: Record<number, string> = {
-  401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
+  401: PESAN_SESI_BERAKHIR,
   403: "Akun Anda tidak memiliki sub-peran Verifikator.",
   404: "Data tidak ditemukan. Muat ulang lalu coba lagi.",
   413: "Ukuran berkas melebihi batas. Foto JPG atau PNG paling besar 5 MiB, PDF paling besar 10 MiB.",

@@ -11,6 +11,7 @@ import type {
   KeputusanPerusahaan,
   PerusahaanDibuat,
 } from "./model.ts";
+import { PESAN_SESI_BERAKHIR } from "../sesi.ts";
 
 type SlotUnggah = BackofficeComponents["schemas"]["CorporateUploadSlotDto"];
 
@@ -56,7 +57,7 @@ const PESAN_KODE: Record<string, string> = {
 };
 
 const PESAN_STATUS: Record<number, string> = {
-  401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
+  401: PESAN_SESI_BERAKHIR,
   403: "Akun Anda tidak memiliki sub-peran Verifikator.",
   404: "Perusahaan atau dokumen tidak ditemukan.",
   413: "Ukuran berkas melebihi batas. Foto JPG atau PNG paling besar 5 MiB, PDF paling besar 10 MiB.",

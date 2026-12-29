@@ -14,6 +14,7 @@ import {
   type JenisDokumen,
   type KolomForm,
 } from "../../lib/perusahaan/model.ts";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface FormBuatPerusahaanProps {
   readonly api: KlienPerusahaan;
@@ -222,7 +223,7 @@ export function FormBuatPerusahaan({ api, onGalatAkses, onSelesai, onBatal }: Fo
       </fieldset>
       {galat === null ? null : (
         <Alert variant="danger" title="Perusahaan tidak dapat dibuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       <div className="bo-aksi">

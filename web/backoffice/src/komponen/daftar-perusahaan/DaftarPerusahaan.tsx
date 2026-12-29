@@ -27,6 +27,7 @@ import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { PesananInvoicePerusahaan } from "./PesananInvoicePerusahaan.tsx";
 import { MEDIA_PANEL_DI_BAWAH, useFokusPanelDetail } from "../useFokusPanelDetail.ts";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DaftarPerusahaanProps {
   readonly csrfToken: string;
@@ -316,7 +317,7 @@ export function DaftarPerusahaan({ csrfToken, klien }: DaftarPerusahaanProps) {
       </form>
       {galat === null ? null : (
         <Alert variant="danger" title="Daftar perusahaan gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       <div className="bo-verif">
@@ -413,7 +414,7 @@ export function DaftarPerusahaan({ csrfToken, klien }: DaftarPerusahaanProps) {
             {memuatHr ? <Card loading aria-label="Memuat anggota HR" /> : null}
             {galatPanel === null ? null : (
               <Alert variant="danger" title="Anggota HR gagal dimuat">
-                {galatPanel.pesan}
+                <PesanGalat galat={galatPanel} />
               </Alert>
             )}
             {hr === null ? null : hr.members.length === 0 ? (
@@ -552,7 +553,7 @@ export function DaftarPerusahaan({ csrfToken, klien }: DaftarPerusahaanProps) {
         >
           {galatAksi === null ? null : (
             <Alert variant="danger" title="Status belum diubah">
-              {galatAksi.pesan}
+              <PesanGalat galat={galatAksi} />
             </Alert>
           )}
           <div className="rs-field">

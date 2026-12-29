@@ -13,8 +13,16 @@
 //! KEPUTUSAN-1792) berstatus `attended` DAN `identity_confirmed` (klinik pelaksana atau Layanan Pelanggan menyatakan
 //! identitas peserta sudah dicocokkan di lokasi layanan). Diperiksa setiap kali dibaca: koreksi kehadiran menjadi Tidak
 //! hadir atau tanpa konfirmasi identitas menahan kembali hasil pada permintaan berikutnya. Cara pencocokan = centang
-//! eksplisit `identity_confirmed` oleh klinik atau CS (`[USER]` PT-66, 2026-12-28). Baris snapshot peserta yang dihapus atau dianonimkan (KEPUTUSAN-3106) =
-//! tidak dirilis dan tidak menerima hasil baru.
+//! eksplisit `identity_confirmed` oleh klinik atau CS (`[USER]` PT-66, 2026-12-28).
+//!
+//! **Peserta dihapus atau dianonimkan dari pesanan (KEPUTUSAN-3106; `[USER]` jawaban B Telegram 2026-12-29, TD-2704):**
+//! hasil yang sudah dirilis TETAP tampil di akun pasien tertaut; yang dicabut hanya kaitan perusahaan dan akses HR
+//! (ringkasan HR menutup peserta itu di `result_summary.rs`; HR tidak pernah punya jalur baca hasil lengkap). Karena itu
+//! pembacaan pasien ([`participant_result_access`], [`released_participants_of_account`]) TIDAK memeriksa penanda
+//! `deleted_at`/`anonymized_at` baris snapshot, dan tidak ada yang memusnahkan DEK wadah `lab_result` karena
+//! penghapusan peserta. Penerimaan dari rekanan ([`partner_result_target`], [`lock_partner_result_target`]) tetap
+//! menolak peserta itu (hasil baru maupun koreksi), dan kehadirannya tidak dapat dicatat lagi (`attendance.rs`), jadi
+//! hasil yang masih DITAHAN saat peserta dihapus tetap ditahan (KEPUTUSAN-3964).
 //!
 //! **Peserta belum tertaut (AC3, `[USER]` PT-71, 2026-12-28):** hasil dari rekanan DITOLAK (`409` `3225`, tanpa efek;
 //! data tetap di sistem klinik), tidak disimpan untuk orang tanpa akun.
@@ -73,7 +81,8 @@ pub struct PartnerResultTarget {
 pub struct ParticipantResultAccess {
     /// Tepat satu akun pasien tertaut; `None` = belum tertaut atau tertaut ganda.
     pub owner: Option<LinkedParticipantAccount>,
-    /// Baris snapshot masih aktif dan kehadiran berlaku Hadir dengan konfirmasi identitas.
+    /// Kehadiran berlaku Hadir dengan konfirmasi identitas. Penanda hapus/anonim baris snapshot tidak menahan hasil yang
+    /// sudah dirilis (`[USER]` jawaban B, 2026-12-29).
     pub released: bool,
 }
 
@@ -254,7 +263,8 @@ pub async fn lock_partner_result_target(
 }
 
 /// Pemilik dan status rilis hasil peserta `participant_id` pesanan `order_id` milik `client_id` (pembacaan pasien,
-/// US-1915 AC1-AC2, AC4). Baris snapshot yang dihapus atau dianonimkan = tidak dirilis.
+/// US-1915 AC1-AC2, AC4). Baris snapshot yang dihapus atau dianonimkan tetap mengikuti syarat kehadiran yang sama:
+/// hasil yang sudah dirilis tetap milik akun tertaut (`[USER]` jawaban B, 2026-12-29).
 pub async fn participant_result_access(
     pool: &PgPool,
     client_id: Uuid,
@@ -277,31 +287,18 @@ pub async fn participant_result_access_in_tx(
     order_id: Uuid,
     participant_id: Uuid,
 ) -> Result<ParticipantResultAccess, ParticipantResultError> {
-    let active = sqlx::query_scalar!(
-        r#"SELECT EXISTS (
-             SELECT 1 FROM app.corporate_order_participant p
-              WHERE p.corporate_order_id = $1 AND p.corporate_participant_id = $2 AND p.corporate_client_id = $3
-                AND p.deleted_at IS NULL AND p.anonymized_at IS NULL
-           ) AS "active!""#,
-        order_id,
-        participant_id,
-        client_id,
-    )
-    .fetch_one(&mut *conn)
-    .await
-    .map_err(|e| ParticipantResultError::from(db_error(e)))?;
     let owner = unique_link(&mut *conn, client_id, order_id, participant_id).await?;
     let confirmed =
         identity_confirmed_attendance(&mut *conn, client_id, order_id, participant_id).await?;
     Ok(ParticipantResultAccess {
         owner,
-        released: active && confirmed,
+        released: confirmed,
     })
 }
 
 /// Semua peserta yang hasilnya dirilis ke akun pasien `account_id` (US-1915 AC1, AC4): tertaut hanya ke akun ini
-/// (penautan ganda dikecualikan), baris snapshot aktif, kehadiran berlaku Hadir dengan konfirmasi identitas. Urutan
-/// stabil (pesanan, peserta).
+/// (penautan ganda dikecualikan), kehadiran berlaku Hadir dengan konfirmasi identitas, termasuk peserta yang baris
+/// snapshotnya sudah dihapus atau dianonimkan (`[USER]` jawaban B, 2026-12-29). Urutan stabil (pesanan, peserta).
 pub async fn released_participants_of_account(
     pool: &PgPool,
     account_id: Uuid,
@@ -324,7 +321,6 @@ pub async fn released_participants_of_account(
            LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = p.corporate_order_id
            LEFT JOIN app.corporate_order_number n ON n.corporate_order_id = p.corporate_order_id
            WHERE r.account_id = $1 AND r.decision = 'accepted' AND r.care_recipient_id IS NOT NULL
-             AND p.deleted_at IS NULL AND p.anonymized_at IS NULL
              AND a.status = 'attended' AND a.identity_confirmed
              AND NOT EXISTS (SELECT 1 FROM app.corporate_order_attendance x
                               WHERE x.previous_id = a.id AND x.corporate_order_id = a.corporate_order_id

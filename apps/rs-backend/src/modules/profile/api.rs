@@ -167,6 +167,18 @@ pub async fn abandon_patient_of_account(
     })
 }
 
+/// Salin nomor WhatsApp terverifikasi pasien milik `account_id` ke nomor HP profil (KEPUTUSAN-752 satu nomor, TD-460),
+/// di transaksi hasil worker IdP. `Some(event)` = nomor berubah dan event E-10 wajib dicatat pemanggil di transaksi
+/// yang sama; `None` = nomor sama atau pasien tidak ada (tanpa tulisan).
+pub async fn sync_owner_phone_in_tx(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    phone: &phone_id::LoginPhone,
+    context: &audit::AuditContext,
+) -> Result<Option<audit::AuditEvent>, ProfileError> {
+    profile_service::sync_owner_phone_in_tx(conn, account_id, phone.expose(), context).await
+}
+
 /// Pemilik penerima layanan `care_recipient_id` (`patient.account_id`, `is_account_owner`). `None` bila
 /// penerima layanan atau pasiennya tidak ada atau terhapus (ADR-003).
 pub async fn care_recipient_owner(

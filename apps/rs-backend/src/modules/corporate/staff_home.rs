@@ -9,7 +9,7 @@
 //! | Angka | Sub-peran (sama dengan rute) |
 //! | --- | --- |
 //! | Antrean verifikasi perusahaan, keputusan verifikasi perusahaan | Verifikator (`policy::verifier`) |
-//! | Antrean pemulihan akses HR (tahap Layanan Pelanggan dan tahap Verifikator) | Layanan Pelanggan, Verifikator (`policy::recovery_staff`) |
+//! | Antrean pemulihan akses HR (tahap Layanan Pelanggan, bagian `new` saja, dan tahap Verifikator) | Layanan Pelanggan, Verifikator (`policy::recovery_staff`) |
 //! | Keputusan pemulihan akses HR (setujui, tolak, tutup penyalahgunaan) | Verifikator (`policy::verifier`) |
 //! | Antrean dan keputusan persetujuan Keuangan | Keuangan, Super Admin (`policy::finance_payment_approvals`) |
 //!
@@ -37,6 +37,8 @@ pub struct StaffQueueStats {
 pub struct AccessRecoveryQueueStats {
     /// Baru atau sudah diambil: menunggu Layanan Pelanggan (ambil, verifikasi J1/J3).
     pub intake: StaffQueueStats,
+    /// Hanya berstatus `new` (belum diambil Layanan Pelanggan; isi tab "Baru"), bagian dari `intake` (TD-596).
+    pub fresh: StaffQueueStats,
     /// Terverifikasi: menunggu keputusan Verifikator.
     pub approval: StaffQueueStats,
 }
@@ -90,6 +92,10 @@ pub async fn access_recovery_queue_stats(
         intake: StaffQueueStats {
             waiting: r.intake,
             oldest_since: r.intake_oldest,
+        },
+        fresh: StaffQueueStats {
+            waiting: r.fresh,
+            oldest_since: r.fresh_oldest,
         },
         approval: StaffQueueStats {
             waiting: r.approval,

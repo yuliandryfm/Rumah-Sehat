@@ -135,6 +135,20 @@ INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_c
 SELECT gen_random_uuid(), o, '00000000-0000-7000-8000-0000000a6f11', '00000000-0000-7000-8000-0000000a6f61', 'Peserta Hadir 61',
        'hadir-61@contoh.invalid', DATE '1990-01-01'
   FROM unnest(ARRAY['00000000-0000-7000-8000-0000000a6f54', '00000000-0000-7000-8000-0000000a6f55']::uuid[]) o;
+-- O6 (TD-2816, TD-2817): Terjadwal TANPA jadwal awal dan tanpa revisi (data rusak yang tidak dapat dibuat lewat API);
+-- app.fn_co_effective_schedule tidak mengembalikan baris dan penjaga wajib menolak dengan galat hari layanan.
+INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, location_kind, participant_count) VALUES
+  ('00000000-0000-7000-8000-0000000a6f5a', '00000000-0000-7000-8000-0000000a6f01', '00000000-0000-7000-8000-0000000a6f11', '00000000-0000-7000-8000-0000000a6f41', '00000000-0000-7000-8000-0000000a6f21', 'partner_site', 5);
+INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+SELECT gen_random_uuid(), '00000000-0000-7000-8000-0000000a6f5a', v, f, t, a, CASE WHEN a = 'corporate_admin' THEN '00000000-0000-7000-8000-0000000a6f01'::uuid
+                                              WHEN a = 'rs_admin' THEN '00000000-0000-7000-8000-0000000a6f02'::uuid END, gen_random_uuid()
+  FROM unnest(ARRAY[1, 2, 3], ARRAY[NULL, 'awaiting_payment', 'paid_awaiting_schedule'],
+              ARRAY['awaiting_payment', 'paid_awaiting_schedule', 'scheduled'],
+              ARRAY['corporate_admin', 'system', 'rs_admin']) z(v, f, t, a);
+INSERT INTO app.corporate_order_state (corporate_order_id, status, version, corporate_client_id) VALUES
+  ('00000000-0000-7000-8000-0000000a6f5a', 'scheduled', 3, '00000000-0000-7000-8000-0000000a6f11');
+INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, email, birth_date) VALUES
+  (gen_random_uuid(), '00000000-0000-7000-8000-0000000a6f5a', '00000000-0000-7000-8000-0000000a6f11', '00000000-0000-7000-8000-0000000a6f61', 'Peserta Hadir 61', 'hadir-61@contoh.invalid', DATE '1990-01-01');
 SET LOCAL session_replication_role = origin;
 
 SELECT pg_temp.uji_boleh('A20 US-1912: Layanan Pelanggan mencatat hadir (baris pertama) sejak hari layanan', 'rs_api',
@@ -167,6 +181,24 @@ SELECT pg_temp.uji_tolak('A20 NEG KEPUTUSAN-1791: jadwal dimundurkan tiga hari l
 SELECT pg_temp.uji_tolak('A20 NEG KEPUTUSAN-1791: jadwal dimundurkan menolak pencatatan rekanan pelaksana', 'rs_api',
   'INSERT INTO app.corporate_order_attendance (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, partner_id, correlation_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a6f55'', ''00000000-0000-7000-8000-0000000a6f61'', ''00000000-0000-7000-8000-0000000a6f11'', ''absent'', ''partner'', ''00000000-0000-7000-8000-0000000a6f21'', gen_random_uuid())',
   '23514', 'ck_co_attendance_service_day');
+SELECT pg_temp.uji_tolak('A20 NEG TD-2816: pesanan Terjadwal tanpa jadwal awal dan tanpa revisi (Back Office)', 'rs_api',
+  'INSERT INTO app.corporate_order_attendance (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, recorded_by, correlation_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a6f5a'', ''00000000-0000-7000-8000-0000000a6f61'', ''00000000-0000-7000-8000-0000000a6f11'', ''attended'', ''backoffice'', ''00000000-0000-7000-8000-0000000a6f02'', gen_random_uuid())',
+  '23514', 'ck_co_attendance_service_day');
+SELECT pg_temp.uji_tolak('A20 NEG TD-2816: pesanan Terjadwal tanpa jadwal awal dan tanpa revisi (rekanan pelaksana)', 'rs_api',
+  'INSERT INTO app.corporate_order_attendance (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, partner_id, correlation_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a6f5a'', ''00000000-0000-7000-8000-0000000a6f61'', ''00000000-0000-7000-8000-0000000a6f11'', ''absent'', ''partner'', ''00000000-0000-7000-8000-0000000a6f21'', gen_random_uuid())',
+  '23514', 'ck_co_attendance_service_day');
+SELECT pg_temp.uji_boleh('A20 TD-2817: fungsi jadwal berlaku O1 = jadwal awal (revisi 0)', 'rs_api',
+  'SELECT 1 FROM app.fn_co_effective_schedule(''00000000-0000-7000-8000-0000000a6f51'', ''00000000-0000-7000-8000-0000000a6f11'') WHERE revision = 0', 1);
+SELECT pg_temp.uji_boleh('A20 TD-2817: fungsi jadwal berlaku O4 = revisi terakhir (2, kemarin), bukan revisi 1 atau jadwal awal', 'rs_api',
+  'SELECT 1 FROM app.fn_co_effective_schedule(''00000000-0000-7000-8000-0000000a6f54'', ''00000000-0000-7000-8000-0000000a6f11'') WHERE revision = 2 AND starts_at < now()', 1);
+SELECT pg_temp.uji_boleh('A20 TD-2817: fungsi jadwal berlaku O5 = revisi 1 (tiga hari lagi)', 'rs_api',
+  'SELECT 1 FROM app.fn_co_effective_schedule(''00000000-0000-7000-8000-0000000a6f55'', ''00000000-0000-7000-8000-0000000a6f11'') WHERE revision = 1 AND starts_at > now()', 1);
+SELECT pg_temp.uji_boleh('A20 NEG TD-2816: fungsi jadwal berlaku O6 tanpa jadwal awal dan tanpa revisi = tanpa baris', 'rs_api',
+  'SELECT 1 FROM app.fn_co_effective_schedule(''00000000-0000-7000-8000-0000000a6f5a'', ''00000000-0000-7000-8000-0000000a6f11'')', 0);
+SELECT pg_temp.uji_boleh('A20 NEG ADR-028: fungsi jadwal berlaku dengan perusahaan lain = tanpa baris (O4)', 'rs_api',
+  'SELECT 1 FROM app.fn_co_effective_schedule(''00000000-0000-7000-8000-0000000a6f54'', ''00000000-0000-7000-8000-0000000a6f12'')', 0);
+SELECT pg_temp.uji_tolak('A20 NEG TD-2817: role tanpa hak EXECUTE (pekerja privasi) memanggil fungsi jadwal berlaku', 'rs_privacy_worker_login',
+  'SELECT 1 FROM app.fn_co_effective_schedule(''00000000-0000-7000-8000-0000000a6f51'', ''00000000-0000-7000-8000-0000000a6f11'')', '42501', 'permission denied for function fn_co_effective_schedule');
 SELECT pg_temp.uji_tolak('A20 NEG US-1912: pelaku tidak sesuai sumber (Back Office tanpa akun)', 'rs_api',
   'INSERT INTO app.corporate_order_attendance (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, partner_id, previous_id, correlation_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a6f51'', ''00000000-0000-7000-8000-0000000a6f61'', ''00000000-0000-7000-8000-0000000a6f11'', ''attended'', ''backoffice'', ''00000000-0000-7000-8000-0000000a6f21'', ''00000000-0000-7000-8000-0000000a6f72'', gen_random_uuid())',
   '23514', 'ck_co_attendance_source');

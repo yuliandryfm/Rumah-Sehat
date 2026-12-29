@@ -8,6 +8,7 @@ import { labelJenis, statusRekanan, type StatusRekanan } from "../../lib/pendaft
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman, UbinKaca } from "../Halaman.tsx";
 import { SyaratTampil } from "./SyaratTampil.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DaftarPendaftaranRekananProps {
   readonly csrfToken: string;
@@ -94,7 +95,7 @@ export function DaftarPendaftaranRekanan({ csrfToken, klien }: DaftarPendaftaran
       </div>
       {galat === null ? null : (
         <Alert variant="danger" title="Daftar rekanan gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {tampil === null && galat === null ? (

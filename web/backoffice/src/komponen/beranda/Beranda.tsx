@@ -385,7 +385,10 @@ export function Beranda({ sekarang, aplikasi }: { sekarang?: () => number; aplik
   if (data.pemulihan !== undefined) {
     const r = data.pemulihan;
     const items = r?.items ?? [];
-    const lama = terlama(items.map((i) => ({ waktu: i.created_at })), t, r?.tertua);
+    // bo33: lama tunggu kartu ini dihitung terhadap `as_of` server (waktu angka dihitung), bukan jam peramban, supaya
+    // "Terlama" dan baris sejalan dengan jumlah persis dan jam "Data diperbarui"; jam peramban hanya bila tanpa `as_of`.
+    const tp = data.asOfServer ?? t;
+    const lama = terlama(items.map((i) => ({ waktu: i.created_at })), tp, r?.tertua);
     if (r !== null) {
       bagian.push({ label: "Pemulihan akses HR", nilai: nilaiJumlah(r), tampil: labelJumlah(r), kelas: "bo-w3" });
       adaLebih ||= r.hasMore && r.total === undefined;
@@ -414,7 +417,7 @@ export function Beranda({ sekarang, aplikasi }: { sekarang?: () => number; aplik
             )}
           </>
         }
-        baris={items.slice(0, 3).map((i) => ({ kunci: i.request_id, nama: i.corporate_legal_name, nilai: formatLama(menitSejak(i.created_at, t)) }))}
+        baris={items.slice(0, 3).map((i) => ({ kunci: i.request_id, nama: i.corporate_legal_name, nilai: formatLama(menitSejak(i.created_at, tp)) }))}
         href="/pemulihan-akses"
         utama={kartu.length === 0}
       />,

@@ -20,6 +20,7 @@ import {
 import { LayarTanpaAksesAudit } from "./LayarTanpaAksesAudit.tsx";
 import { Halaman } from "../Halaman.tsx";
 import { useFokusPanelDetail } from "../useFokusPanelDetail.ts";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface PanelAuditLogProps {
   readonly csrfToken: string;
@@ -453,7 +454,7 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
       ) : null}
       {galatHak === null ? null : (
         <Alert variant="warning" title="Hak ekspor belum dapat diperiksa">
-          {galatHak.pesan} Tombol Ekspor CSV tampil setelah hak ekspor akun Anda terkonfirmasi.
+          <PesanGalat galat={galatHak}> Tombol Ekspor CSV tampil setelah hak ekspor akun Anda terkonfirmasi.</PesanGalat>
           <div className="bo-aksi bo-aksi--peringatan">
             <Button type="button" variant="secondary" loading={memeriksaHak} onClick={() => void periksaHak()}>
               Periksa lagi
@@ -463,7 +464,7 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
       )}
       {galatEkspor === null ? null : (
         <Alert variant="danger" title="Ekspor gagal">
-          {galatEkspor.pesan}
+          <PesanGalat galat={galatEkspor} />
         </Alert>
       )}
       {berhasilEkspor ? (
@@ -473,7 +474,7 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
       ) : null}
       {galat === null ? null : (
         <Alert variant="danger" title="Audit log gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {/* Tanpa detail terbuka tabel memakai seluruh lebar (TD-651); kolom detail hanya ada saat sebuah event dibuka. */}
@@ -558,7 +559,7 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
             {detail === null && galatPanel === null ? <Card loading aria-label="Memuat detail" /> : null}
             {galatPanel === null ? null : (
               <Alert variant="danger" title="Detail gagal dimuat">
-                {galatPanel.pesan}
+                <PesanGalat galat={galatPanel} />
               </Alert>
             )}
             {detail === null ? (

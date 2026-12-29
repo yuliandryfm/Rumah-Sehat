@@ -25,6 +25,8 @@ import { formatTanggal, hariIniWib } from "../../lib/pendaftaran-rekanan/model.t
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { SyaratPersetujuan } from "./SyaratPersetujuan.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
+import type { GalatTampil } from "../../lib/sesi.ts";
 
 export interface DetailVerifikasiNakesProps {
   readonly csrfToken: string;
@@ -51,17 +53,17 @@ export function DetailVerifikasiNakes({ csrfToken, healthWorkerId, klien }: Deta
   const [galatDok, setGalatDok] = useState<Gagal | null>(null);
   const [isian, setIsian] = useState<IsianAfiliasi>(KOSONG);
   const [galatIsian, setGalatIsian] = useState<GalatAfiliasi>({});
-  const [galatAfiliasi, setGalatAfiliasi] = useState<string | null>(null);
+  const [galatAfiliasi, setGalatAfiliasi] = useState<GalatTampil | null>(null);
   const [afiliasiTersimpan, setAfiliasiTersimpan] = useState(false);
   const [ubahAfiliasi, setUbahAfiliasi] = useState(false);
   /** Aksi yang sedang berjalan: "afiliasi", "setujui", atau "tolak". */
   const [proses, setProses] = useState<string | null>(null);
-  const [galatKeputusan, setGalatKeputusan] = useState<string | null>(null);
+  const [galatKeputusan, setGalatKeputusan] = useState<GalatTampil | null>(null);
   const [setujuBuka, setSetujuBuka] = useState(false);
   const [tolakBuka, setTolakBuka] = useState(false);
   const [kodeAlasan, setKodeAlasan] = useState("");
   const [galatAlasan, setGalatAlasan] = useState<string | null>(null);
-  const [galatDialog, setGalatDialog] = useState<string | null>(null);
+  const [galatDialog, setGalatDialog] = useState<GalatTampil | null>(null);
 
   const muat = useCallback(async () => {
     const h = await api.detail(healthWorkerId);
@@ -108,7 +110,7 @@ export function DetailVerifikasiNakes({ csrfToken, healthWorkerId, klien }: Deta
       if (e.field === "confirmed_on" || e.field === "confirmation_method" || e.field === "clinic_officer_name") per[e.field] = e.message;
     }
     setGalatIsian(per);
-    if (Object.keys(per).length === 0) setGalatAfiliasi(h.pesan);
+    if (Object.keys(per).length === 0) setGalatAfiliasi(h);
     if (perluMuatUlang(h)) await muat();
   };
 
@@ -126,11 +128,11 @@ export function DetailVerifikasiNakes({ csrfToken, healthWorkerId, klien }: Deta
     }
     if (perluMuatUlang(h)) {
       setSetujuBuka(false);
-      setGalatKeputusan(h.pesan);
+      setGalatKeputusan(h);
       await muat();
       return;
     }
-    setGalatDialog(h.pesan);
+    setGalatDialog(h);
   };
 
   const tolak = async () => {
@@ -151,12 +153,12 @@ export function DetailVerifikasiNakes({ csrfToken, healthWorkerId, klien }: Deta
     }
     if (perluMuatUlang(h)) {
       setTolakBuka(false);
-      setGalatKeputusan(h.pesan);
+      setGalatKeputusan(h);
       await muat();
       return;
     }
     const isianAlasan = h.isian.find((e) => e.field === "reason_code");
-    if (isianAlasan === undefined) setGalatDialog(h.pesan);
+    if (isianAlasan === undefined) setGalatDialog(h);
     else setGalatAlasan(isianAlasan.message);
   };
 
@@ -173,7 +175,7 @@ export function DetailVerifikasiNakes({ csrfToken, healthWorkerId, klien }: Deta
           <Card loading aria-label="Memuat pengajuan" />
         ) : (
           <Alert variant="danger" title="Pengajuan gagal dimuat">
-            {galat.pesan}
+            <PesanGalat galat={galat} />
           </Alert>
         )}
       </Halaman>
@@ -212,7 +214,7 @@ export function DetailVerifikasiNakes({ csrfToken, healthWorkerId, klien }: Deta
     >
       {galatKeputusan === null ? null : (
         <Alert variant="warning" title="Keputusan tidak tersimpan">
-          {galatKeputusan}
+          <PesanGalat galat={galatKeputusan} />
         </Alert>
       )}
       {d.verification_status === "approved" ? (
@@ -263,7 +265,7 @@ export function DetailVerifikasiNakes({ csrfToken, healthWorkerId, klien }: Deta
         ) : null}
         {galatDok === null ? null : (
           <Alert variant="danger" title="Berkas gagal dibuka">
-            {galatDok.pesan}
+            <PesanGalat galat={galatDok} />
           </Alert>
         )}
         {d.licenses.length === 0 ? (
@@ -348,7 +350,7 @@ export function DetailVerifikasiNakes({ csrfToken, healthWorkerId, klien }: Deta
           >
             {galatAfiliasi === null ? null : (
               <Alert variant="danger" title="Konfirmasi tidak tersimpan">
-                {galatAfiliasi}
+                <PesanGalat galat={galatAfiliasi} />
               </Alert>
             )}
             <div className="bo-grid-2">
@@ -458,7 +460,7 @@ export function DetailVerifikasiNakes({ csrfToken, healthWorkerId, klien }: Deta
       >
         {galatDialog === null ? null : (
           <Alert variant="danger" title="Belum dapat disetujui">
-            {galatDialog}
+            <PesanGalat galat={galatDialog} />
           </Alert>
         )}
       </Dialog>
@@ -483,7 +485,7 @@ export function DetailVerifikasiNakes({ csrfToken, healthWorkerId, klien }: Deta
       >
         {galatDialog === null ? null : (
           <Alert variant="danger" title="Keputusan tidak tersimpan">
-            {galatDialog}
+            <PesanGalat galat={galatDialog} />
           </Alert>
         )}
         <div className="rs-field">

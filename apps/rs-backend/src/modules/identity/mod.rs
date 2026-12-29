@@ -48,6 +48,10 @@
 //!   email akun; pembukaan tautan tanpa login mencatat niat `reset_wa_factor` tujuan `patient_factor_reset` (worker
 //!   IdP lalu `send_wa_reenroll`, tautan `rs-wa-enroll` mode pemulihan yang mewajibkan password saat ini).
 //!
+//! - KEPUTUSAN-752 satu nomor (TD-460; usulan amandemen ADR-030 2026-12-28): event `UPDATE_CREDENTIAL`
+//!   `credential_type=rs-wa-phone` pasien (pengambil event, `jobs`) mencatat niat `sync_wa_phone`; worker IdP membaca
+//!   `rs_wa_phone` terverifikasi (satu GET) dan menyalinnya ke nomor HP profil lewat `profile::api`.
+//!
 //! Endpoint HTTP lain modul ini (registrasi, keluar, kelola akun admin) menyusul di task masing-masing.
 
 mod admin_domain;

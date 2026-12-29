@@ -24,6 +24,7 @@ import {
 import { DataDiperbarui, Halaman, UbinKaca } from "../Halaman.tsx";
 import { useAntrean } from "../PenyediaAntrean.tsx";
 import { LayarTanpaAksesVerifikator } from "./LayarTanpaAksesVerifikator.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface PanelVerifikasiProps {
   readonly csrfToken: string;
@@ -270,7 +271,7 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
       {info === null ? null : <Alert variant="success" title={info} />}
       {galat === null ? null : (
         <Alert variant="danger" title="Antrean gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
     </>
@@ -407,7 +408,7 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
                           : "Tindakan gagal"
                   }
                 >
-                  {galatPanel.pesan}
+                  <PesanGalat galat={galatPanel} />
                 </Alert>
               </section>
             )}

@@ -1,6 +1,7 @@
 import { createBackofficeClient, RC, bacaData, bacaGalat, bacaHalaman, pesanPerIsian } from "@rs/api-client";
 import { BASIS_BFF, type OpsiKlien } from "../verifikasi/klien.ts";
 import { TEKS, type AlasanTolak, type BadanCatat, type BadanVerifikasi, type DetailPemulihan, type DokumenUrl, type ItemPemulihan, type Saringan } from "./model.ts";
+import { PESAN_SESI_BERAKHIR } from "../sesi.ts";
 
 export interface Gagal {
   readonly ok: false;
@@ -26,7 +27,7 @@ const PESAN_KODE: Record<string, string> = {
 };
 
 const PESAN_STATUS: Record<number, string> = {
-  401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
+  401: PESAN_SESI_BERAKHIR,
   403: TEKS.tanpaAkses,
   404: TEKS.tidakDitemukan,
   422: "Isian tidak valid. Periksa isian lalu coba lagi.",

@@ -869,7 +869,7 @@ fn rfc3339(t: OffsetDateTime) -> String {
 
 // ----- test -----
 
-// trace: CR-055 (angka antrean persis per antrean yang boleh dilihat sub-peran)
+// trace: CR-055 (angka antrean persis per antrean yang boleh dilihat sub-peran), TD-596 (antrean pemulihan `new` saja)
 #[tokio::test]
 async fn work_queue_summary_counts_every_waiting_item_per_visible_queue() {
     let _serial = SERIAL.lock().await;
@@ -904,14 +904,13 @@ async fn work_queue_summary_counts_every_waiting_item_per_visible_queue() {
 
     let oldest_recovery = ancient();
     recovery_request(&w.app, oldest_recovery, &[]).await;
+    // Sudah diambil Layanan Pelanggan sebelum permintaan `new` terlama: masuk tahap Layanan Pelanggan (`intake`), tetapi
+    // bukan antrean `new` (tab "Baru", TD-596), sehingga "terlama" kedua antrean berbeda.
+    let oldest_taken = oldest_recovery - Duration::days(400);
     recovery_request(
         &w.app,
-        datetime!(2026-11-01 00:00 UTC),
-        &[(
-            "awaiting_verification",
-            cs.id,
-            datetime!(2026-11-01 01:00 UTC),
-        )],
+        oldest_taken - Duration::hours(1),
+        &[("awaiting_verification", cs.id, oldest_taken)],
     )
     .await;
     // Ditolak: bukan antrean.
@@ -934,6 +933,7 @@ async fn work_queue_summary_counts_every_waiting_item_per_visible_queue() {
     assert_eq!(delta("identity_verification"), 2);
     assert_eq!(delta("corporate_verification"), 1);
     assert_eq!(delta("corporate_access_recovery_intake"), 2);
+    assert_eq!(delta("corporate_access_recovery_new"), 1);
     assert_eq!(delta("corporate_access_recovery_approval"), 0);
     assert_eq!(delta("finance_approval"), 2);
     let oldest = |code: &str| queue(&after, code)["oldest_waiting_since"].clone();
@@ -947,6 +947,10 @@ async fn work_queue_summary_counts_every_waiting_item_per_visible_queue() {
     );
     assert_eq!(
         oldest("corporate_access_recovery_intake"),
+        json!(rfc3339(oldest_taken))
+    );
+    assert_eq!(
+        oldest("corporate_access_recovery_new"),
         json!(rfc3339(oldest_recovery))
     );
     assert_eq!(oldest("finance_approval"), json!(rfc3339(oldest_finance)));
@@ -960,6 +964,7 @@ async fn work_queue_summary_counts_every_waiting_item_per_visible_queue() {
             "identity_verification",
             "corporate_verification",
             "corporate_access_recovery_intake",
+            "corporate_access_recovery_new",
             "corporate_access_recovery_approval",
             "finance_approval",
             "partner_integration_disrupted"
@@ -971,6 +976,7 @@ async fn work_queue_summary_counts_every_waiting_item_per_visible_queue() {
             "identity_verification",
             "corporate_verification",
             "corporate_access_recovery_intake",
+            "corporate_access_recovery_new",
             "corporate_access_recovery_approval",
             "partner_integration_disrupted"
         ]
@@ -979,6 +985,7 @@ async fn work_queue_summary_counts_every_waiting_item_per_visible_queue() {
         queue_codes(&w.get(&cs, QUEUES).await),
         [
             "corporate_access_recovery_intake",
+            "corporate_access_recovery_new",
             "corporate_access_recovery_approval"
         ]
     );
@@ -1182,6 +1189,7 @@ async fn endpoints_require_the_route_app_and_home_summaries_follow_held_apps() {
         [
             "corporate_verification",
             "corporate_access_recovery_intake",
+            "corporate_access_recovery_new",
             "corporate_access_recovery_approval"
         ]
     );
@@ -1189,7 +1197,15 @@ async fn endpoints_require_the_route_app_and_home_summaries_follow_held_apps() {
     let verifier_partner = w.staff_with_apps(&["verifier"], &["partner_portal"]).await;
     let q = w.get(&verifier_partner, QUEUES).await;
     assert_eq!(queue_codes(&q), ["partner_integration_disrupted"]);
-    // Keuangan tanpa Umum: tidak ada antrean Persetujuan Keuangan dan tidak ada jenis keputusan.
+    // NEGATIF TD-596: Layanan Pelanggan tanpa Web Korporat tidak menerima antrean pemulihan mana pun (termasuk `new`).
+    let cs_patient = w
+        .staff_with_apps(&["customer_service"], &["patient_app"])
+        .await;
+    let q = w.get(&cs_patient, QUEUES).await;
+    assert!(queue_codes(&q).is_empty(), "{q}");
+    // Keuangan tanpa Umum: tidak ada antrean Persetujuan Keuangan dan tidak ada jenis keputusan. NEGATIF TD-596:
+    // Web Korporat saja tidak cukup untuk antrean pemulihan (`new` dan lainnya) tanpa sub-peran Layanan Pelanggan atau
+    // Verifikator.
     let q = w.get(&finance_corporate, QUEUES).await;
     assert!(queue_codes(&q).is_empty(), "{q}");
     let d = w.get(&finance_corporate, DECISIONS).await;

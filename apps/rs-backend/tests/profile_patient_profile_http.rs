@@ -141,7 +141,7 @@ fn code(r: &Resp) -> String {
 }
 
 fn profile_body(name: &str, birth: &str) -> Value {
-    json!({ "full_name": name, "birth_date": birth, "sex": "female", "phone": "0812-3456-7890" })
+    json!({ "full_name": name, "birth_date": birth, "sex": "female" })
 }
 
 fn confirm_body(name: &str, birth: &str) -> Value {
@@ -279,7 +279,7 @@ async fn profile_is_read_saved_and_unchanged_save_writes_no_event() {
     assert_eq!(d["full_name"], "Budi Santoso");
     assert_eq!(d["birth_date"], "1990-01-31");
     assert_eq!(d["sex"], "female");
-    assert_eq!(d["phone"], "+6281234567890");
+    assert_eq!(d["phone"], Value::Null); // KEPUTUSAN-752: nomor HP hanya dari nomor WhatsApp terverifikasi
     assert_eq!(d["identity_status"], "not_uploaded");
 
     // E-10 hanya memuat nama field yang berubah, tanpa nilai data pribadi.
@@ -292,7 +292,7 @@ async fn profile_is_read_saved_and_unchanged_save_writes_no_event() {
     let body = &saved[0].event.body;
     let mut changed = body.changed_fields.clone().unwrap();
     changed.sort();
-    assert_eq!(changed, ["birth_date", "full_name", "phone"]); // jenis kelamin sama dengan awal
+    assert_eq!(changed, ["birth_date", "full_name"]); // jenis kelamin sama dengan awal
     assert_eq!(body.outcome, "success");
     assert_eq!(body.actor_account_id, Some(p.account_id));
     assert!(body.source_ip.is_some());
@@ -316,18 +316,111 @@ async fn profile_is_read_saved_and_unchanged_save_writes_no_event() {
         .count();
     assert_eq!(n, 1);
 
-    // Nomor HP kosong mengosongkan (US-105 AC1a: opsional).
+    common::assert_sukses("GET", "/patient/v1/profile");
+    common::assert_sukses("PUT", "/patient/v1/profile");
+}
+
+async fn patient_phone(pool: &PgPool, account_id: Uuid) -> Option<String> {
+    sqlx::query_scalar::<_, Option<String>>("SELECT phone FROM app.patient WHERE account_id = $1")
+        .bind(account_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+// trace: KEPUTUSAN-752 satu nomor, TD-460 (positif lalu NEGATIF): nomor HP profil hanya baca lewat simpan profil.
+// Tidak dikirim atau `null` = tidak berubah (tidak lagi mengosongkan); nomor yang sama dalam bentuk ketikan lain
+// diterima tanpa event; nomor lain, nomor tak valid, atau nomor saat profil belum punya nomor = 422 field `phone` kode
+// `read_only`, tanpa efek (nama yang ikut dikirim juga tidak tersimpan) dan tanpa memantulkan nilai.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn profile_phone_is_read_only_and_follows_the_whatsapp_number() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let p = new_patient(f.pool()).await;
+    let t = f.token(&p);
+    let cr = p.owner_care_recipient_id;
+    let body = |name: &str, phone: Option<&str>| {
+        let mut b = json!({ "full_name": name, "birth_date": "1990-01-31", "sex": "female" });
+        if let Some(ph) = phone {
+            b["phone"] = json!(ph);
+        }
+        b
+    };
+    let read_only = |r: &Resp| {
+        assert_eq!((r.status, code(r).as_str()), (422, "1001"), "{}", r.body);
+        let errors = r.json()["metadata"]["errors"].clone();
+        assert_eq!(errors.as_array().unwrap().len(), 1, "{errors}");
+        assert_eq!(errors[0]["field"], "phone");
+        assert_eq!(errors[0]["code"], "read_only");
+    };
+
+    // Profil belum punya nomor: nomor apa pun ditolak (bukan cara mengisi nomor).
     let r = f
         .send(
             "PUT",
             PROFILE,
             &t,
-            Some(&json!({ "full_name": "Budi Santoso", "birth_date": "1990-01-31", "sex": "female" })),
+            Some(&body("Nama Baru", Some("081299990001"))),
         )
         .await;
-    assert_eq!(r.json()["data"]["phone"], Value::Null, "{}", r.body);
-    common::assert_sukses("GET", "/patient/v1/profile");
-    common::assert_sukses("PUT", "/patient/v1/profile");
+    read_only(&r);
+    assert!(!r.body.contains("99990001"), "{}", r.body);
+    assert_eq!(patient_phone(f.pool(), p.account_id).await, None);
+
+    // Nomor terverifikasi sudah disalin worker IdP (diwakili langsung di basis data).
+    sqlx::query("UPDATE app.patient SET phone = '+6281299990001' WHERE account_id = $1")
+        .bind(p.account_id)
+        .execute(f.pool())
+        .await
+        .unwrap();
+    let r = f.send("GET", PROFILE, &t, None).await;
+    assert_eq!(r.json()["data"]["phone"], "+6281299990001");
+
+    // Tidak dikirim, null, atau nomor sama dalam bentuk ketikan lain: diterima, nomor tetap.
+    for phone in [
+        None,
+        Some("0812-9999-0001"),
+        Some("62 812 9999 0001"),
+        Some("+6281299990001"),
+    ] {
+        let r = f
+            .send("PUT", PROFILE, &t, Some(&body("Budi Santoso", phone)))
+            .await;
+        assert_eq!(r.status, 200, "{phone:?}: {}", r.body);
+        assert_eq!(r.json()["data"]["phone"], "+6281299990001", "{phone:?}");
+    }
+    let mut null_body = body("Budi Santoso", None);
+    null_body["phone"] = Value::Null;
+    let r = f.send("PUT", PROFILE, &t, Some(&null_body)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["phone"], "+6281299990001");
+    let changed: Vec<String> = audit_events("e_10", cr)
+        .await
+        .iter()
+        .filter(|e| e.event.body.action_name == "profile_updated")
+        .flat_map(|e| e.event.body.changed_fields.clone().unwrap_or_default())
+        .collect();
+    assert!(!changed.iter().any(|c| c == "phone"), "{changed:?}");
+
+    // NEGATIF: nomor lain dan nomor tak valid ditolak tanpa efek, nama yang ikut dikirim tidak tersimpan.
+    for phone in ["081299990002", "12345", "+620812999900011"] {
+        let r = f
+            .send(
+                "PUT",
+                PROFILE,
+                &t,
+                Some(&body("Nama Tidak Tersimpan", Some(phone))),
+            )
+            .await;
+        read_only(&r);
+        assert!(!r.body.contains(phone), "{}", r.body);
+    }
+    assert_eq!(
+        patient_phone(f.pool(), p.account_id).await.as_deref(),
+        Some("+6281299990001")
+    );
+    let r = f.send("GET", PROFILE, &t, None).await;
+    assert_eq!(r.json()["data"]["full_name"], "Budi Santoso");
 }
 
 async fn account_email(pool: &PgPool, account_id: Uuid) -> String {
@@ -414,7 +507,7 @@ async fn profile_validation_rejects_each_field_without_side_effects() {
         .iter()
         .map(|e| e["field"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(fields, ["full_name", "birth_date", "phone"]);
+    assert_eq!(fields, ["full_name", "birth_date"]);
     assert!(!r.body.contains("Budi1@"), "nilai tidak dipantulkan");
 
     // Batas usia minimum (nilai uji 17 tahun) dan batas 120 tahun, relatif terhadap hari ini WIB.
@@ -533,7 +626,7 @@ async fn name_or_birth_date_change_returns_approved_identity_to_pending() {
             "PUT",
             PROFILE,
             &t,
-            Some(&json!({ "full_name": "Pasien Sintetis", "birth_date": "1990-01-01", "sex": "male", "phone": "081200000001" })),
+            Some(&json!({ "full_name": "Pasien Sintetis", "birth_date": "1990-01-01", "sex": "male" })),
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.body);
@@ -546,7 +639,7 @@ async fn name_or_birth_date_change_returns_approved_identity_to_pending() {
             "PUT",
             PROFILE,
             &t,
-            Some(&json!({ "full_name": "Pasien Berganti Nama", "birth_date": "1990-01-01", "sex": "male", "phone": "081200000001" })),
+            Some(&json!({ "full_name": "Pasien Berganti Nama", "birth_date": "1990-01-01", "sex": "male" })),
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.body);
@@ -593,7 +686,7 @@ async fn name_or_birth_date_change_returns_approved_identity_to_pending() {
             "PUT",
             PROFILE,
             &t,
-            Some(&json!({ "full_name": "Pasien Berganti Nama Lagi", "birth_date": "1990-01-01", "sex": "male", "phone": "081200000001" })),
+            Some(&json!({ "full_name": "Pasien Berganti Nama Lagi", "birth_date": "1990-01-01", "sex": "male" })),
         )
         .await;
     assert_eq!(r.json()["data"]["identity_status"], "pending");

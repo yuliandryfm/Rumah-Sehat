@@ -10,6 +10,7 @@ import { buatKlienPenyelesaian, type Gagal, type KlienPenyelesaian } from "../..
 import { JENIS_KASUS, PIHAK_TERKAIT, periksaTeks, saranJenisKasus, type JenisKasus, type PihakTerkait } from "../../lib/penyelesaian/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { IsianBukti, IsianTeks } from "./bersama.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 /** Isian awal dari antrean kasus (query string halaman); semua opsional. */
 export interface AwalCatatan {
@@ -119,7 +120,7 @@ export function FormCatatPenyelesaian({ csrfToken, awal, klien, onTersimpan }: F
       >
         {galat === null ? null : (
           <Alert variant="danger" title="Catatan belum tersimpan">
-            {galat.pesan}
+            <PesanGalat galat={galat} />
           </Alert>
         )}
         <Alert variant="info" title="Perlu persetujuan Keuangan lain">

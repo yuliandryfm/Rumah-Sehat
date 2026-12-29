@@ -37,6 +37,7 @@ import {
 import { Halaman } from "../Halaman.tsx";
 import { LayarTanpaAksesHakSubjek } from "./LayarTanpaAksesHakSubjek.tsx";
 import { PerbaikanDataSubjek } from "./PerbaikanDataSubjek.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DetailHakSubjekProps {
   readonly csrfToken: string;
@@ -136,7 +137,7 @@ export function DetailHakSubjek({ csrfToken, requestId, klien, bukaUrl, klienPer
     return (
       <Halaman judul="Permintaan hak subjek data" remah={<Remah />}>
         <Alert variant="danger" title="Permintaan gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
         <Link href="/hak-subjek" className="rs-btn rs-btn--text">
           Kembali ke antrean
@@ -289,7 +290,7 @@ export function DetailHakSubjek({ csrfToken, requestId, klien, bukaUrl, klienPer
       {info === null ? null : <Alert variant="success" title={info} />}
       {galatAksi === null ? null : (
         <Alert variant={galatAksi.status === 409 ? "warning" : "danger"} title="Tindakan gagal">
-          {galatAksi.pesan}
+          <PesanGalat galat={galatAksi} />
         </Alert>
       )}
       <PeringatanBatas d={d} />

@@ -9,6 +9,7 @@ import { labelPemicu, labelPenyedia, ringkasTingkat, ruteRekonsiliasi } from "..
 import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { BatasRekonsiliasi } from "./BatasRekonsiliasi.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DaftarRekonsiliasiProps {
   readonly csrfToken: string;
@@ -75,7 +76,7 @@ export function DaftarRekonsiliasi({ csrfToken, klien, buka }: DaftarRekonsilias
     >
       {galatAksi === null ? null : (
         <Alert variant={galatAksi.kode === null ? "danger" : "warning"} title="Rekonsiliasi tidak dijalankan">
-          {galatAksi.pesan}
+          <PesanGalat galat={galatAksi} />
         </Alert>
       )}
       {simulasi ? (
@@ -86,7 +87,7 @@ export function DaftarRekonsiliasi({ csrfToken, klien, buka }: DaftarRekonsilias
       <BatasRekonsiliasi jurnal={terakhir?.journal_matching_available ?? false} split={terakhir?.split_report_available ?? false} />
       {galat === null ? null : (
         <Alert variant="danger" title="Daftar rekonsiliasi gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {item === null && galat === null ? (

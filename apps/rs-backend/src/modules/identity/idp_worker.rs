@@ -179,6 +179,9 @@ enum Finish {
         request_id: Uuid,
         sessions: Vec<KcSessionDetail>,
     },
+    /// Nomor WhatsApp terverifikasi terbaca (`idp_sync_wa_phone`, KEPUTUSAN-752): disalin ke nomor HP profil di
+    /// transaksi hasil. `Debug` [`LoginPhone`] hanya empat digit terakhir.
+    WaPhoneRead(LoginPhone),
 }
 
 /// Hasil `idp_update_email` untuk transaksi hasil. Alamat tidak pernah ke `Debug` atau log.
@@ -542,6 +545,7 @@ impl IdpWorker {
             IdpJobKind::ListSessions => self.list_sessions(&intent, &kc).await.map(Step::Finish),
             IdpJobKind::EndSession => self.end_session(&intent, &kc).await.map(Step::Finish),
             IdpJobKind::EnableUser => self.enable_user(&intent, &kc).await.map(Step::Finish),
+            IdpJobKind::SyncWaPhone => self.sync_wa_phone(&intent, &kc).await.map(Step::Finish),
         };
         match stepped {
             Ok(Step::Finish(finish)) => self.finish(&intent, &lease, finish).await,
@@ -1660,6 +1664,36 @@ impl IdpWorker {
         }
     }
 
+    /// `idp_sync_wa_phone` (KEPUTUSAN-752 satu nomor, TD-460): satu `GET users/{id}` (hanya baca), lalu nomor
+    /// `rs_wa_phone` terverifikasi disalin ke nomor HP profil di transaksi hasil. Akun harus pasien yang belum dihapus,
+    /// berstatus `pending_activation` (event pengikatan saat aktivasi datang sebelum event `LOGIN` yang mengaktifkan)
+    /// atau `active`, dan punya `idp_subject`. Pengguna nonaktif tetap dibaca (nomor tetap faktor masuknya). Tanpa
+    /// tepat satu nomor bentuk simpan = ditolak, profil tidak diubah.
+    async fn sync_wa_phone(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+    ) -> Result<Finish, &'static str> {
+        if i.account_deleted
+            || !matches!(i.account_status.as_str(), "pending_activation" | "active")
+        {
+            return Ok(Finish::Rejected(Refusal::AccountState));
+        }
+        let Some(subject) = i.idp_subject.as_deref() else {
+            return Ok(Finish::Rejected(Refusal::AccountState));
+        };
+        match kc.user_full(i.realm, subject).await {
+            Ok(Some(user)) => Ok(match user.verified_wa_phone() {
+                Some(phone) => Finish::WaPhoneRead(phone),
+                None => Finish::Rejected(Refusal::WaPhoneMissing),
+            }),
+            Ok(None) | Err(KeycloakError::NotFound) => {
+                Ok(Finish::Rejected(Refusal::IdpUserMissing))
+            }
+            Err(e) => Err(transient_code(e)),
+        }
+    }
+
     /// `idp_end_session` (US-110 AC2, AC5): sesi sasaran harus ada di `GET users/{id}/sessions` pengguna akun niat
     /// (kepemilikan diperiksa terhadap Keycloak, bukan hanya database yang dapat ditulis `api`). Tidak ada = niat ditolak
     /// tanpa panggilan tulis. Ada = pencabutan dicatat ulang (idempoten) lalu `DELETE sessions/{id}`.
@@ -2161,7 +2195,7 @@ async fn write_result(
                     e.change(FieldChange::changed("idp_sessions"))
                 }
                 IdpJobKind::ListSessions => e.change(FieldChange::changed("session_list")),
-                IdpJobKind::CreateUser | IdpJobKind::UpdateEmail => e,
+                IdpJobKind::CreateUser | IdpJobKind::UpdateEmail | IdpJobKind::SyncWaPhone => e,
             };
             if i.kind == IdpJobKind::ResetWaFactor {
                 // Niat `send_wa_reenroll` (asal = niat ini) beserta jobnya di transaksi hasil yang sama (§3.2 "Hasil").
@@ -2216,6 +2250,26 @@ async fn write_result(
                 )?
                 .change(FieldChange::changed("session_list")),
             );
+            None
+        }
+        Finish::WaPhoneRead(phone) => {
+            transition(conn, i, IntentStatus::Succeeded, None).await?;
+            let ctx = AuditContext::new(i.correlation, Source::component(SourceComponent::Worker));
+            let synced = profile::sync_owner_phone_in_tx(conn, i.account_id, &phone, &ctx)
+                .await
+                .map_err(|_| Work::Db)?;
+            // Event hasil job: nama field nomor saja, ditandai hanya bila profil benar-benar berubah (ADR-005).
+            let mut e = base_event(
+                i,
+                tenant,
+                success_action(i.kind, i.purpose),
+                Outcome::success(),
+            )?;
+            if synced.is_some() {
+                e = e.change(FieldChange::changed(WA_PHONE_AUDIT_FIELD));
+            }
+            events.push(e);
+            events.extend(synced);
             None
         }
         Finish::EmailDiverged(confirmation_id) => {
@@ -2519,6 +2573,7 @@ fn success_action(kind: IdpJobKind, purpose: IntentPurpose) -> &'static str {
         IdpJobKind::ListSessions => "session_list_built",
         IdpJobKind::EndSession => "session_ended",
         IdpJobKind::EnableUser => "idp_user_enabled",
+        IdpJobKind::SyncWaPhone => "wa_phone_synced",
     }
 }
 
@@ -2540,6 +2595,7 @@ fn failure_action(kind: IdpJobKind, purpose: IntentPurpose) -> &'static str {
         IdpJobKind::ListSessions => "session_list_failed",
         IdpJobKind::EndSession => "session_end_refused",
         IdpJobKind::EnableUser => "idp_user_enable_failed",
+        IdpJobKind::SyncWaPhone => "wa_phone_sync_refused",
     }
 }
 
@@ -2608,9 +2664,9 @@ mod realm_gate_tests {
         }
     }
 
-    /// Salinan apa adanya `valid_combination` worker sebelum migrasi 20261225430000 (commit 8c56d501^,
-    /// `idp_domain.rs`): `user_request` termasuk tujuan pasien, jadi hanya realm `pasien`.
-    fn before_admin_sessions(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRealm) -> bool {
+    /// Salinan `valid_combination` worker sebelum migrasi 20261229200000 (tip 94454844, `idp_domain.rs`): belum ada
+    /// `sync_wa_phone`/`wa_phone_sync`; `user_request` di realm `pasien` dan `admin` (migrasi 20261225430000).
+    fn previous_worker(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRealm) -> bool {
         use IdpJobKind as K;
         use IntentPurpose as P;
         let pair = match kind {
@@ -2638,6 +2694,7 @@ mod realm_gate_tests {
             K::UpdateEmail => purpose == P::EmailChange,
             K::EndOtherSessions => matches!(purpose, P::EmailChange | P::UserRequest),
             K::ListSessions | K::EndSession => purpose == P::UserRequest,
+            K::SyncWaPhone => false,
         };
         let hr = matches!(
             purpose,
@@ -2648,13 +2705,14 @@ mod realm_gate_tests {
             P::PatientSelfRegistration
                 | P::RegistrationExpiry
                 | P::EmailChange
-                | P::UserRequest
                 | P::PatientFactorReset
         );
+        let own_sessions = purpose == P::UserRequest;
         let admin = matches!(purpose, P::AdminInvitation | P::AdminInvitationCancellation);
         let health_worker = purpose == P::HealthWorkerSelfRegistration;
         pair && (!hr || realm == IdpRealm::Korporat)
             && (!patient || realm == IdpRealm::Pasien)
+            && (!own_sessions || matches!(realm, IdpRealm::Pasien | IdpRealm::Admin))
             && (!admin || realm == IdpRealm::Admin)
             && (!health_worker || realm == IdpRealm::Nakes)
     }
@@ -2714,19 +2772,19 @@ mod realm_gate_tests {
         }
     }
 
-    // trace: TD-1964: satu-satunya kombinasi yang dapat dibuat `api` sekarang tetapi tidak dikenal worker versi sebelum
-    // migrasi 20261225430000 adalah niat sesi `user_request` realm `admin`, dan worker versi itu menolaknya lewat jalur
-    // yang sama dengan test di atas (InvalidIntent, terminal). Bila rilis berikutnya menambah kombinasi, test ini merah:
-    // perbarui `before_admin_sessions` ke aturan versi sebelumnya dan ikuti urutan deploy "worker IdP lebih dulu" di
-    // docs/05-stack.md (checklist deploy).
+    // trace: TD-1964, TD-460: satu-satunya kombinasi yang dapat dibuat sekarang tetapi tidak dikenal worker versi sebelum
+    // migrasi 20261229200000 adalah niat `sync_wa_phone` (`wa_phone_sync`, realm `pasien`); job `idp_sync_wa_phone` untuk
+    // worker versi itu digagalkan penyapu jenis tak dikenal tanpa panggilan Keycloak. Bila rilis berikutnya menambah
+    // kombinasi, test ini merah: perbarui `previous_worker` ke aturan versi sebelumnya dan ikuti urutan deploy "worker
+    // IdP lebih dulu" di docs/05-stack.md (checklist deploy).
     #[test]
-    fn only_admin_session_intents_are_new_since_previous_worker() {
+    fn only_wa_phone_sync_intents_are_new_since_previous_worker() {
         let mut new_combinations = Vec::new();
         for kind in IdpJobKind::ALL {
             for purpose in IntentPurpose::ALL {
                 for realm in REALMS {
                     let now = valid_combination(kind, purpose, realm);
-                    let before = before_admin_sessions(kind, purpose, realm);
+                    let before = previous_worker(kind, purpose, realm);
                     assert!(!before || now, "{kind:?} {purpose:?} {realm:?} dicabut");
                     if now && !before {
                         new_combinations.push((kind, purpose, realm));
@@ -2734,10 +2792,13 @@ mod realm_gate_tests {
                 }
             }
         }
-        let expected: Vec<_> = SESSION_KINDS
-            .into_iter()
-            .map(|k| (k, IntentPurpose::UserRequest, IdpRealm::Admin))
-            .collect();
-        assert_eq!(new_combinations, expected);
+        assert_eq!(
+            new_combinations,
+            vec![(
+                IdpJobKind::SyncWaPhone,
+                IntentPurpose::WaPhoneSync,
+                IdpRealm::Pasien
+            )]
+        );
     }
 }

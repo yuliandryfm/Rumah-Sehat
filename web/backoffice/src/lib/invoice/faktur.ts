@@ -1,5 +1,6 @@
 import { RC, bacaData, bacaGalat, createBackofficeClient, type BackofficeComponents } from "@rs/api-client";
 import { BASIS_BFF, type OpsiKlien } from "../verifikasi/klien.ts";
+import { PESAN_SESI_BERAKHIR } from "../sesi.ts";
 
 type S = BackofficeComponents["schemas"];
 
@@ -34,7 +35,7 @@ const PESAN_KONFLIK: Record<AksiFaktur, string> = {
 };
 
 const PESAN_STATUS: Record<number, string> = {
-  401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
+  401: PESAN_SESI_BERAKHIR,
   403: "Nomor faktur pajak hanya dapat dicatat sub-peran Keuangan.",
   404: "Invoice atau nomor faktur pajak tidak ditemukan. Muat ulang halaman.",
   422: "Isian tidak valid. Periksa isian yang ditandai.",

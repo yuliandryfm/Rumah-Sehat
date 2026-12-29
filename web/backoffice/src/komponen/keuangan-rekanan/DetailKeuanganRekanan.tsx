@@ -41,6 +41,7 @@ import { Halaman } from "../Halaman.tsx";
 import { PilihAlasan } from "../mutasi/bersama.tsx";
 import { RiwayatJadwal, type BarisJadwal } from "./RiwayatJadwal.tsx";
 import { useAntrean } from "../PenyediaAntrean.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DetailKeuanganRekananProps {
   readonly csrfToken: string;
@@ -85,7 +86,7 @@ function petakanIsian<K extends string>(
 function GalatAlert({ galat, judul }: { readonly galat: Gagal | null; readonly judul: string }) {
   return galat === null ? null : (
     <Alert variant="danger" title={judul}>
-      {galat.pesan}
+      <PesanGalat galat={galat} />
     </Alert>
   );
 }

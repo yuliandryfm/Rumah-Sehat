@@ -1,6 +1,7 @@
 import { createBackofficeClient, RC, bacaData, bacaGalat, bacaItems } from "@rs/api-client";
 import { BASIS_BFF, type Gagal, type Hasil, type OpsiKlien } from "../verifikasi/klien.ts";
 import type { AkunAdmin, KodeAplikasiAdmin, KodeSubPeran } from "./model.ts";
+import { PESAN_SESI_BERAKHIR } from "../sesi.ts";
 
 export type { Gagal, Hasil };
 
@@ -24,7 +25,7 @@ const PESAN_APLIKASI: Record<string, string> = {
 };
 
 const PESAN_STATUS: Record<number, string> = {
-  401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
+  401: PESAN_SESI_BERAKHIR,
   403: "Akun Anda bukan Super Admin, jadi tidak dapat mengelola akun admin.",
   404: "Akun admin tidak ditemukan.",
   422: "Isian tidak valid. Periksa isian lalu coba lagi.",

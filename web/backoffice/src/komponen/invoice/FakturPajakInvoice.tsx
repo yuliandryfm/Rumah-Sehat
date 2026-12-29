@@ -7,6 +7,7 @@ import { buatKlienFaktur, POLA_NOMOR_FAKTUR, type FakturPajak, type GagalFaktur,
 import { hariIniWib } from "../../lib/mutasi/model.ts";
 import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
 import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface FakturPajakInvoiceProps {
   readonly csrfToken: string;
@@ -113,7 +114,7 @@ export function FakturPajakInvoice({ csrfToken, invoiceId, statusInvoice, faktur
       )}
       {galat === null ? null : (
         <Alert variant="danger" title={galat.kode === RC.fakturPajakMasihBerlaku ? "Masih ada nomor yang berlaku" : "Belum tersimpan"}>
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {berlaku === null ? null : (

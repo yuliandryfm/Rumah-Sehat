@@ -34798,6 +34798,7 @@
           "identity_verification",
           "corporate_verification",
           "corporate_access_recovery_intake",
+          "corporate_access_recovery_new",
           "corporate_access_recovery_approval",
           "finance_approval",
           "partner_integration_disrupted"
@@ -34851,7 +34852,7 @@
             "items": {
               "$ref": "#/components/schemas/StaffWorkQueueDto"
             },
-            "description": "Antrean yang boleh dilihat pemanggil, urutan tetap: verifikasi identitas, verifikasi perusahaan, pemulihan akses\n(tahap Layanan Pelanggan, tahap Verifikator), persetujuan Keuangan."
+            "description": "Antrean yang boleh dilihat pemanggil, urutan tetap: verifikasi identitas, verifikasi perusahaan, pemulihan akses\n(tahap Layanan Pelanggan, bagian `new` saja, tahap Verifikator), persetujuan Keuangan, integrasi rekanan Terganggu."
           }
         }
       },

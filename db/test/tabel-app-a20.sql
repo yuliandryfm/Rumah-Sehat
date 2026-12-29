@@ -3103,6 +3103,24 @@ SELECT pg_temp.uji_nol('A20 KEPUTUSAN-1791: komentar kelas T, hak persis rs_app 
           FROM pg_proc p WHERE p.oid = 'app.fn_co_schedule_change_guard()'::regprocedure
            AND (p.prosecdef OR has_function_privilege('public', p.oid, 'EXECUTE'))));
 
+-- TD-2817 (migrasi 20261229300000): fungsi bersama jadwal berlaku dipakai tiga penjaga dan gerbang aplikasi. Perilaku
+-- (revisi 0/terakhir, tanpa baris, tenant lain, role tanpa EXECUTE) diuji di tabel-app-a20-kehadiran.sql.
+SELECT pg_temp.uji_nol('A20 TD-2817: app.fn_co_effective_schedule sql STABLE SECURITY INVOKER, search_path tetap, milik rs_migration, EXECUTE hanya rs_app, hasil persis',
+  ARRAY(SELECT format('atribut: %s', x)
+          FROM (SELECT concat_ws(' ', l.lanname, p.provolatile, p.prosecdef, p.proretset, pg_get_userbyid(p.proowner),
+                                 array_to_string(p.proconfig, ';'), pg_get_function_result(p.oid)) AS x
+                  FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
+                 WHERE p.oid = 'app.fn_co_effective_schedule(uuid, uuid)'::regprocedure) a
+         WHERE a.x IS DISTINCT FROM
+           'sql s f t rs_migration search_path=pg_catalog, pg_temp TABLE(revision integer, starts_at timestamp with time zone, time_zone text)'
+        UNION ALL
+        SELECT format('hak: %s', coalesce(h.k, '<kosong>'))
+          FROM (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                                  ',' ORDER BY 1) AS k
+                  FROM pg_proc p, aclexplode(p.proacl) x
+                 WHERE p.oid = 'app.fn_co_effective_schedule(uuid, uuid)'::regprocedure AND x.grantee <> p.proowner) h
+         WHERE h.k IS DISTINCT FROM 'rs_app:EXECUTE'));
+
 BEGIN;
 SET LOCAL ROLE rs_migration;
 INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name) VALUES

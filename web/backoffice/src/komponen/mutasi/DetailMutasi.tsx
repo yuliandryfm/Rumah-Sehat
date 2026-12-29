@@ -11,6 +11,7 @@ import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
 import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
 import { Penanda, PenandaMutasi, PilihAlasan } from "./bersama.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DetailMutasiProps {
   readonly csrfToken: string;
@@ -72,7 +73,7 @@ export function DetailMutasi({ csrfToken, entryId, baru = false, klien, bukaUrl 
       <Card loading aria-label="Memuat mutasi" />
     ) : (
       <Alert variant="danger" title="Mutasi gagal dimuat">
-        {galat.pesan}
+        <PesanGalat galat={galat} />
       </Alert>
     );
   }
@@ -173,7 +174,7 @@ export function DetailMutasi({ csrfToken, entryId, baru = false, klien, bukaUrl 
       )}
       {galatAksi !== null && pembalik === null ? (
         <Alert variant="danger" title="Permintaan tidak dapat diproses">
-          {galatAksi.pesan}
+          <PesanGalat galat={galatAksi} />
         </Alert>
       ) : null}
       <div className="bo-ringkas">
@@ -231,7 +232,7 @@ export function DetailMutasi({ csrfToken, entryId, baru = false, klien, bukaUrl 
           />
           {galatAksi === null ? null : (
             <Alert variant="danger" title="Pembalik tidak dapat dikirim">
-              {galatAksi.pesan}
+              <PesanGalat galat={galatAksi} />
             </Alert>
           )}
         </KonfirmasiAksi>

@@ -1,5 +1,6 @@
 import { createBackofficeClient, RC, bacaData, bacaGalat, bacaHalaman, type BackofficeComponents } from "@rs/api-client";
 import type { DetailKeluhan, ItemKeluhan, StatusTiket } from "./model.ts";
+import { PESAN_SESI_BERAKHIR } from "../sesi.ts";
 
 type S = BackofficeComponents["schemas"];
 
@@ -21,7 +22,7 @@ const PESAN_KODE: Record<string, string> = {
 };
 
 const PESAN_STATUS: Record<number, string> = {
-  401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
+  401: PESAN_SESI_BERAKHIR,
   403: "Akun Anda tidak memiliki sub-peran Layanan Pelanggan.",
   404: "Tiket tidak ditemukan.",
   409: "Tiket sudah Selesai, atau statusnya baru saja berubah. Muat ulang tiket lalu coba lagi.",

@@ -7,6 +7,7 @@ import { buatKlienIntegrasi, type Gagal, type KlienIntegrasi, type Pemantauan } 
 import { badgeIntegrasi, lamaSejak, waktuWib, type StatusIntegrasi } from "../../lib/integrasi-rekanan/model.ts";
 import { labelJenis, labelSumber } from "../../lib/pendaftaran-rekanan/model.ts";
 import { Halaman, UbinKaca } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DaftarIntegrasiRekananProps {
   readonly csrfToken: string;
@@ -102,7 +103,7 @@ export function DaftarIntegrasiRekanan({ csrfToken, klien }: DaftarIntegrasiReka
       </div>
       {galat === null ? null : (
         <Alert variant="danger" title="Pemantauan integrasi gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {tampil === null && galat === null ? (

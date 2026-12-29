@@ -876,6 +876,23 @@ SELECT pg_temp.uji_tolak('US-207 NEG enable_user dengan niat asal (23514)', 'rs_
   $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f2074', '00000000-0000-7000-8000-00000000a002', 'pasien', 'enable_user', 'account_reactivation', '00000000-0000-7000-8000-0000000f2071', '00000000-0000-7000-8000-0000000f20ff')$q$,
   '23514', 'ck_idp_provisioning_intent_origin');
 
+-- KEPUTUSAN-752/TD-460 (migrasi 20261229200000; ADR-030 amandemen 2026-12-28 Diusulkan): niat sync_wa_phone hanya
+-- bertujuan wa_phone_sync, hanya realm pasien, tanpa niat asal.
+SELECT pg_temp.uji_boleh('TD-460 rs_api INSERT niat sync_wa_phone (wa_phone_sync, pasien) tanpa niat asal', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f7521', '00000000-0000-7000-8000-00000000a002', 'pasien', 'sync_wa_phone', 'wa_phone_sync', '00000000-0000-7000-8000-0000000f75ff')$q$, 1);
+SELECT pg_temp.uji_tolak('TD-460 NEG wa_phone_sync di realm korporat (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f7522', '00000000-0000-7000-8000-00000000a010', 'korporat', 'sync_wa_phone', 'wa_phone_sync', '00000000-0000-7000-8000-0000000f75ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose_realm');
+SELECT pg_temp.uji_tolak('TD-460 NEG sync_wa_phone dengan tujuan lain (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f7523', '00000000-0000-7000-8000-00000000a002', 'pasien', 'sync_wa_phone', 'reconciliation', '00000000-0000-7000-8000-0000000f75ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose');
+SELECT pg_temp.uji_tolak('TD-460 NEG wa_phone_sync untuk operasi lain (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f7524', '00000000-0000-7000-8000-00000000a002', 'pasien', 'logout_user', 'wa_phone_sync', '00000000-0000-7000-8000-0000000f75ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose');
+SELECT pg_temp.uji_tolak('TD-460 NEG sync_wa_phone dengan niat asal (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f7525', '00000000-0000-7000-8000-00000000a002', 'pasien', 'sync_wa_phone', 'wa_phone_sync', '00000000-0000-7000-8000-0000000f7521', '00000000-0000-7000-8000-0000000f75ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_origin');
+
 -- US-207 AC5 (migrasi 20261215300000; ADR-030 amandemen 2026-12-14b Diusulkan): atur ulang verifikasi WhatsApp pasien.
 SELECT pg_temp.uji_nol('US-207 AC5 tabel atur ulang: komentar kelas O modul identitas, hak persis rs_app S,I,D (tanpa UPDATE)',
   ARRAY(SELECT format('%s: komentar %s', t, coalesce(obj_description(t::regclass, 'pg_class'), '<tidak ada>'))

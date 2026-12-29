@@ -8,6 +8,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { buatKlienMutasi, type Gagal, type KlienMutasi, type Pengaturan } from "../../lib/mutasi/klien.ts";
 import { hariIniWib, uraiRupiah } from "../../lib/mutasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface FormCatatMutasiProps {
   readonly csrfToken: string;
@@ -124,7 +125,7 @@ export function FormCatatMutasi({ csrfToken, klien, onTersimpan }: FormCatatMuta
       >
         {galat === null ? null : (
           <Alert variant="danger" title={galat.kode === RC.mutasiSudahTercatat ? "Mutasi ini sudah tercatat" : "Mutasi belum tersimpan"}>
-            {galat.pesan}
+            <PesanGalat galat={galat} />
           </Alert>
         )}
         {nonaktif ? (

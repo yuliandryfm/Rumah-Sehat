@@ -156,7 +156,8 @@ fn check_viewable(gate: &OrderGate) -> Result<(), CorporateError> {
 
 /// Pencatatan: [`check_viewable`] lalu hari layanan sudah tiba. Hari layanan menurut jadwal berlaku (revisi terakhir
 /// `corporate_order_schedule_change`, atau jadwal awal; KEPUTUSAN-1791) yang dibaca `att::order_gate`/`lock_order_gate`,
-/// aturan yang sama dengan penjaga database `fn_co_result_summary_guard` (migrasi `20261228500000`, TD-2760).
+/// lewat fungsi SQL bersama `app.fn_co_effective_schedule` yang juga dipakai penjaga database
+/// `fn_co_result_summary_guard` (migrasi `20261229300000`, TD-2817; sebelumnya `20261228500000`, TD-2760).
 fn check_recordable(gate: &OrderGate) -> Result<(), CorporateError> {
     check_viewable(gate)?;
     if gate.service_day_reached == Some(true) {
@@ -851,19 +852,11 @@ async fn insert_row(
 /// mengulang permintaan akan ditolak gerbang dengan sebab yang sama. Rantai bercabang (UQ, pencatat lain menang lebih
 /// dulu) dan CHECK lain tetap `409` `3005` (transaksi batal, coba lagi).
 fn insert_error(db: Option<(sqlx::error::ErrorKind, Option<&str>)>) -> CorporateError {
-    use sqlx::error::ErrorKind;
-    match db {
-        Some((ErrorKind::CheckViolation, Some("ck_co_result_summary_service_day"))) => {
-            CorporateError::ResultSummaryBeforeServiceDay
-        }
-        Some((ErrorKind::CheckViolation, Some("ck_co_result_summary_order_status"))) => {
-            CorporateError::ResultSummaryUnavailable
-        }
-        Some((ErrorKind::UniqueViolation | ErrorKind::CheckViolation, _)) => {
-            CorporateError::StatusConflict
-        }
-        _ => CorporateError::Database,
-    }
+    att::guard_insert_error(db, |constraint| match constraint {
+        "ck_co_result_summary_service_day" => Some(CorporateError::ResultSummaryBeforeServiceDay),
+        "ck_co_result_summary_order_status" => Some(CorporateError::ResultSummaryUnavailable),
+        _ => None,
+    })
 }
 
 fn recorded_event(

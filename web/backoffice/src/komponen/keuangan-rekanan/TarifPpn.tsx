@@ -6,6 +6,7 @@ import type { BarisTarifPpn, Gagal, KlienKeuanganRekanan } from "../../lib/keuan
 import { berlakuMulaiKeIso, persenMarginKeBp, teksPersen } from "../../lib/keuangan-rekanan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { RiwayatJadwal, type BarisJadwal } from "./RiwayatJadwal.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface TarifPpnProps {
   readonly api: KlienKeuanganRekanan;
@@ -138,7 +139,7 @@ function FormTarifPpn({ api, onSelesai }: { readonly api: KlienKeuanganRekanan; 
         <h3 className="bo-riwayat-jadwal__judul">Atur tarif PPN baru</h3>
         {galat === null ? null : (
           <Alert variant="danger" title="Tarif PPN belum tersimpan">
-            {galat.pesan}
+            <PesanGalat galat={galat} />
           </Alert>
         )}
         <div className="bo-grid-2">

@@ -1219,6 +1219,125 @@ async fn first_admin_login_activates_pending_admin_account() {
     assert!(!serde_json::to_string(&rows).unwrap().contains(ADMIN_EMAIL));
 }
 
+/// KEPUTUSAN-752 satu nomor (TD-460): event `UPDATE_CREDENTIAL` `credential_type=rs-wa-phone` sukses (rs-wa-enroll
+/// mengikat nomor WhatsApp saat aktivasi atau pemulihan) untuk akun pasien mencatat tepat satu niat `sync_wa_phone`
+/// (tujuan `wa_phone_sync`, realm `pasien`, tanpa niat asal) beserta jobnya, di transaksi event itu. NEGATIF: event
+/// gagal pengikatan, perubahan kredensial lain, dan event yang diputar ulang tidak mencatat niat; event tidak membawa
+/// nomor, jadi niat dan job juga tidak.
+#[tokio::test]
+async fn whatsapp_binding_event_records_one_phone_sync_intent_for_the_patient_only() {
+    let _serial = SERIAL.lock().await;
+    let e = env().await;
+    let bound_kc = new_id().hyphenated().to_string();
+    let failed_kc = new_id().hyphenated().to_string();
+    let otp_kc = new_id().hyphenated().to_string();
+    let email = "pasien-nomor@example.com";
+    let bound = insert_account(&e.app, "patient", "pasien", &bound_kc, email).await;
+    let failed = insert_account(&e.app, "patient", "pasien", &failed_kc, email).await;
+    let otp = insert_account(&e.app, "patient", "pasien", &otp_kc, email).await;
+    sqlx::query!(
+        "UPDATE app.account SET status = 'pending_activation' WHERE id = $1",
+        bound
+    )
+    .execute(&e.app)
+    .await
+    .unwrap();
+    let t0 = ms(NOW) - 60_000;
+    let enroll = |t: i64, kind: &str, user: &str, err: Option<&str>, credential: &str| {
+        kc_event(
+            t,
+            kind,
+            Some(user),
+            err,
+            json!({"credential_type": credential, "custom_required_action": "rs-wa-enroll",
+                   "rs_wa_enroll": "activation", "username": email}),
+        )
+    };
+    let ok = enroll(t0, "UPDATE_CREDENTIAL", &bound_kc, None, "rs-wa-phone");
+    push(&e.kc, "pasien", ok.clone());
+    // Diputar ulang (ID event sama): tanda terima duplikat, tanpa niat kedua.
+    push(&e.kc, "pasien", ok);
+    push(
+        &e.kc,
+        "pasien",
+        enroll(
+            t0 + 1,
+            "UPDATE_CREDENTIAL_ERROR",
+            &failed_kc,
+            Some("invalid_user_credentials"),
+            "rs-wa-phone",
+        ),
+    );
+    push(
+        &e.kc,
+        "pasien",
+        enroll(t0 + 2, "UPDATE_CREDENTIAL", &otp_kc, None, "otp"),
+    );
+
+    let mut l = lock().await;
+    let clock = FixedClock::new(NOW);
+    let mut puller = Puller::new(
+        options(&[IdpRealm::Pasien], 100),
+        client(e.addr, SECRET_PASIEN),
+        clock.now(),
+    );
+    puller.round(&mut l, &e.app, &clock).await.unwrap();
+    l.release().await.unwrap();
+
+    let intents = |account: Uuid| {
+        let pool = e.app.clone();
+        async move {
+            sqlx::query_as::<_, (String, String, String, Option<Uuid>)>(
+                "SELECT operation, purpose, idp_realm, origin_intent_id FROM app.idp_provisioning_intent \
+                  WHERE account_id = $1 AND operation = 'sync_wa_phone'",
+            )
+            .bind(account)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(
+        intents(bound).await,
+        vec![(
+            "sync_wa_phone".to_string(),
+            "wa_phone_sync".to_string(),
+            "pasien".to_string(),
+            None
+        )]
+    );
+    assert!(intents(failed).await.is_empty());
+    assert!(intents(otp).await.is_empty());
+    let jobs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.job j JOIN app.idp_provisioning_intent i \
+           ON j.payload->>'intent_id' = i.id::text \
+          WHERE i.account_id = $1 AND j.job_type = 'idp_sync_wa_phone'",
+    )
+    .bind(bound)
+    .fetch_one(&e.app)
+    .await
+    .unwrap();
+    assert_eq!(jobs, 1);
+    let rows = outbox(&e).await;
+    let mine: Vec<&Value> = rows
+        .iter()
+        .filter(|r| r["object_id"] == bound.to_string())
+        .collect();
+    // Event sukses akun ini sekali (duplikat tidak ditulis ulang); event gagal pengikatan akun lain tetap tercatat
+    // dengan aksi yang sama dan hasil gagal, tetapi tanpa niat.
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0]["event_code"], "e_04");
+    assert_eq!(mine[0]["action_name"], "wa_phone_bound");
+    let bound_actions = by_action(&rows, "wa_phone_bound");
+    assert_eq!(bound_actions.len(), 2, "{bound_actions:?}");
+    assert!(
+        bound_actions
+            .iter()
+            .any(|r| r["object_id"] == failed.to_string() && r["outcome"] == "failure"),
+        "{bound_actions:?}"
+    );
+}
+
 /// F1-T50 (US-101 AC2, AC5): login pertama yang berhasil di realm `pasien` mengaktifkan akun pasien yang menunggu
 /// aktivasi ("email belum diverifikasi"), dengan E-10 `patient_account_activated` di transaksi yang sama dengan
 /// E-01. Login gagal, login kedua, akun nonaktif, dan akun admin dengan subjek yang sama di realm lain tidak

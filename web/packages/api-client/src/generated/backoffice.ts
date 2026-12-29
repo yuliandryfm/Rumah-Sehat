@@ -9240,7 +9240,7 @@ export interface components {
          * @description Antrean kerja (CR-055). Setiap antrean hanya dikirim ke sub-peran yang lolos kebijakan rute daftar antreannya.
          * @enum {string}
          */
-        StaffWorkQueueCode: "identity_verification" | "corporate_verification" | "corporate_access_recovery_intake" | "corporate_access_recovery_approval" | "finance_approval" | "partner_integration_disrupted";
+        StaffWorkQueueCode: "identity_verification" | "corporate_verification" | "corporate_access_recovery_intake" | "corporate_access_recovery_new" | "corporate_access_recovery_approval" | "finance_approval" | "partner_integration_disrupted";
         /** @description Satu antrean kerja. */
         StaffWorkQueueDto: {
             /**
@@ -9269,7 +9269,7 @@ export interface components {
             as_of: string;
             /**
              * @description Antrean yang boleh dilihat pemanggil, urutan tetap: verifikasi identitas, verifikasi perusahaan, pemulihan akses
-             *     (tahap Layanan Pelanggan, tahap Verifikator), persetujuan Keuangan.
+             *     (tahap Layanan Pelanggan, bagian `new` saja, tahap Verifikator), persetujuan Keuangan, integrasi rekanan Terganggu.
              */
             queues: components["schemas"]["StaffWorkQueueDto"][];
         };

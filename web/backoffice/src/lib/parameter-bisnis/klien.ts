@@ -1,5 +1,6 @@
 import { RC, bacaDaftar, bacaData, bacaGalat, createBackofficeClient, type BackofficeComponents } from "@rs/api-client";
 import { BASIS_BFF } from "../verifikasi/klien.ts";
+import { PESAN_SESI_BERAKHIR } from "../sesi.ts";
 
 type S = BackofficeComponents["schemas"];
 
@@ -28,7 +29,7 @@ const PESAN_KODE: Record<string, string> = {
 };
 
 const PESAN_STATUS: Record<number, string> = {
-  401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
+  401: PESAN_SESI_BERAKHIR,
   403: "Menu ini hanya untuk sub-peran Super Admin.",
   404: "Data tidak ditemukan.",
   422: "Isian tidak valid. Periksa isian yang ditandai.",

@@ -11,6 +11,7 @@ import { PilihAlasan } from "./bersama.tsx";
 import { Halaman } from "../Halaman.tsx";
 import { useAntrean } from "../PenyediaAntrean.tsx";
 import { useFokusPanelDetail } from "../useFokusPanelDetail.ts";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface AntreanPersetujuanProps {
   readonly csrfToken: string;
@@ -146,7 +147,7 @@ export function AntreanPersetujuan({ csrfToken, klien }: AntreanPersetujuanProps
       )}
       {galat === null ? null : (
         <Alert variant="danger" title="Antrean gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {item === null && galat === null ? (
@@ -285,7 +286,7 @@ export function AntreanPersetujuan({ csrfToken, klien }: AntreanPersetujuanProps
                   />
                   {galatAksi === null ? null : (
                     <Alert variant="danger" title="Keputusan tidak tersimpan">
-                      {galatAksi.pesan}
+                      <PesanGalat galat={galatAksi} />
                     </Alert>
                   )}
                   <div className="bo-tombol-baris">

@@ -1,6 +1,7 @@
 import { RC, bacaDaftar, bacaData, bacaGalat, createBackofficeClient, type BackofficeComponents } from "@rs/api-client";
 import { BASIS_BFF } from "../verifikasi/klien.ts";
 import type { JenisRekanan, SumberSistem } from "./model.ts";
+import { PESAN_SESI_BERAKHIR } from "../sesi.ts";
 
 type S = BackofficeComponents["schemas"];
 
@@ -30,7 +31,7 @@ const PESAN_KODE: Record<string, string> = {
 };
 
 const PESAN_STATUS: Record<number, string> = {
-  401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
+  401: PESAN_SESI_BERAKHIR,
   403: "Menu ini hanya untuk Verifikator.",
   404: "Data atau berkas unggahan tidak ditemukan. Bila berkas sudah lama dipilih, pilih ulang lalu simpan lagi.",
   413: "Ukuran berkas melebihi batas (foto 5 MB, PDF 10 MB).",

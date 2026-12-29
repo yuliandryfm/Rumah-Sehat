@@ -31,8 +31,8 @@ use super::domain::{
 };
 use super::error::ProfileError;
 use super::profile_rules::{
-    Errors, MAX_ADDRESSES, RawAddress, ValidAddress, normalize_name, normalize_phone,
-    parse_birth_date, parse_sex, requires_reverification, validate_address,
+    Errors, MAX_ADDRESSES, RawAddress, ValidAddress, normalize_name, parse_birth_date, parse_sex,
+    requires_reverification, validate_address,
 };
 use super::repo::{
     self, AddressRow, AddressWrite, EventDetails, IvrStatusStore, OwnProfile, RecipientNik,
@@ -157,6 +157,47 @@ fn code(v: &str) -> Result<Code, ProfileError> {
     Code::new(v).map_err(|_| ProfileError::Internal("audit_action"))
 }
 
+/// Kode galat field `phone` saat simpan profil mengirim nomor lain dari nomor tersimpan (KEPUTUSAN-752).
+pub(super) const PHONE_READ_ONLY_CODE: &str = "read_only";
+
+/// Bentuk simpan nomor yang dikirim klien untuk dibandingkan dengan nomor tersimpan: aturan nomor kode masuk dulu
+/// (bentuk nomor WhatsApp, ADR-032 butir 6), lalu aturan profil lama (US-105 AC1a) supaya klien lama yang mengirim
+/// ulang nomor tampilannya tetap cocok. Tidak dapat dinormalisasi = `None` (tidak pernah sama dengan nomor tersimpan).
+fn owner_phone_form(input: &str) -> Option<String> {
+    phone_id::normalize_login(input)
+        .map(|p| p.expose().to_owned())
+        .ok()
+        .or_else(|| phone_id::normalize_profile(input).ok())
+}
+
+/// Salin nomor WhatsApp terverifikasi ke nomor HP profil (KEPUTUSAN-752 satu nomor, TD-460), di transaksi worker IdP
+/// pemanggil. Nomor sama = `None` tanpa tulisan dan tanpa event. Berbeda = `patient.phone` ditulis dan event E-10
+/// `profile_phone_synced` (aktor sistem, nama field `phone` saja, tanpa nilai; ADR-005) dikembalikan untuk transaksi
+/// beraudit pemanggil. Status pemrosesan (US-1601/US-1603) tidak menahan salinan ini: nomor itu faktor masuk yang
+/// sudah ada di Keycloak, dan profil yang tertinggal justru menampilkan nomor yang tidak lagi dipakai.
+pub(super) async fn sync_owner_phone_in_tx(
+    conn: &mut sqlx::PgConnection,
+    account_id: Uuid,
+    phone: &str,
+    context: &AuditContext,
+) -> Result<Option<AuditEvent>, ProfileError> {
+    let Some(synced) = repo::sync_owner_phone(conn, account_id, phone).await? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        AuditEvent::new(
+            EventCode::E10,
+            code("profile_phone_synced")?,
+            audit::Actor::system(),
+            ObjectRef::with_uuid(&PROFILE_POLICY, synced.care_recipient_id),
+        )
+        .subject(Subject::care_recipient(synced.care_recipient_id))
+        .outcome(Outcome::success())
+        .context(context)
+        .change(FieldChange::changed("phone")),
+    ))
+}
+
 /// Profil akun pemanggil (US-105 AC1). Akun tanpa profil = `404`.
 pub(super) async fn get_profile(
     s: &super::api::IdentityServices,
@@ -188,16 +229,17 @@ pub(super) async fn update_profile(
     let full_name = errors.take(normalize_name("full_name", input.full_name, "Nama lengkap"));
     let birth_date = errors.take(parse_birth_date(input.birth_date, today_wib));
     let sex = errors.take(parse_sex(input.sex));
-    let phone = match input.phone.map(str::trim).filter(|p| !p.is_empty()) {
-        None => Some(None),
-        Some(p) => errors
-            .take(normalize_phone("phone", p, "Nomor HP"))
-            .map(Some),
-    };
+    // KEPUTUSAN-752 satu nomor (TD-460): nomor HP profil = nomor WhatsApp terverifikasi untuk masuk, disalin worker
+    // IdP dari Keycloak; tidak diubah lewat simpan profil. `phone` kosong/tidak dikirim = tidak berubah (tidak lagi
+    // mengosongkan); nomor yang sama dengan nomor tersimpan (bentuk ketikan apa pun) diterima tanpa perubahan; nomor
+    // lain ditolak `read_only` di transaksi (sesudah baris dikunci).
+    let claimed_phone = input
+        .phone
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(owner_phone_form);
     errors.into_result().map_err(ProfileError::Validation)?;
-    let (Some(full_name), Some(birth_date), Some(sex), Some(phone)) =
-        (full_name, birth_date, sex, phone)
-    else {
+    let (Some(full_name), Some(birth_date), Some(sex)) = (full_name, birth_date, sex) else {
         return Err(ProfileError::Internal("validation"));
     };
     let ip = client_ip(principal, route)?;
@@ -211,12 +253,21 @@ pub(super) async fn update_profile(
                 .await?
                 .ok_or(ProfileError::NotFound)?;
             require_processing_allowed_in_tx(conn, before.patient_id).await?;
+            if let Some(claimed) = &claimed_phone
+                && (claimed.is_none() || claimed.as_deref() != before.phone.as_deref())
+            {
+                return Err(ProfileError::Validation(vec![FieldError::new(
+                    "phone",
+                    PHONE_READ_ONLY_CODE,
+                    "Nomor HP mengikuti nomor WhatsApp untuk masuk dan tidak dapat diubah di sini",
+                )])
+                .into());
+            }
             let status = identity_status(&before)?;
             let name_changed = before.full_name != full_name;
             let birth_changed = before.birth_date != birth_date;
             let sex_changed = before.sex != sex;
-            let phone_changed = before.phone != phone;
-            if !(name_changed || birth_changed || sex_changed || phone_changed) {
+            if !(name_changed || birth_changed || sex_changed) {
                 return Err(Abort::Unchanged);
             }
             let mut changes = Vec::new();
@@ -231,15 +282,10 @@ pub(super) async fn update_profile(
                 )
                 .await?;
             }
-            if phone_changed {
-                repo::update_patient_phone(conn, before.patient_id, phone.as_deref(), account_id)
-                    .await?;
-            }
             for (changed, name) in [
                 (name_changed, "full_name"),
                 (birth_changed, "birth_date"),
                 (sex_changed, "sex"),
-                (phone_changed, "phone"),
             ] {
                 if changed {
                     changes.push(FieldChange::changed(name));

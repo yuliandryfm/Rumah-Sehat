@@ -72,11 +72,16 @@ pub enum IdpJobKind {
     /// dinonaktifkan lagi, pengguna Keycloak dinonaktifkan kembali (gagal-tertutup). Semua realm akun, tujuan
     /// `account_reactivation`, tanpa niat asal.
     EnableUser,
+    /// Salin nomor WhatsApp terverifikasi pasien ke nomor HP profil (KEPUTUSAN-752 satu nomor, TD-460; usulan
+    /// amandemen ADR-030 2026-12-28): satu `GET users/{id}` (hanya baca), atribut `rs_wa_phone` dalam bentuk simpan
+    /// ditulis ke `patient.phone` di transaksi hasil. Dicatat pengambil event saat `UPDATE_CREDENTIAL`
+    /// `credential_type=rs-wa-phone` sukses. Realm `pasien` saja, tujuan `wa_phone_sync`, tanpa niat asal.
+    SyncWaPhone,
 }
 
 impl IdpJobKind {
     /// Semua jenis.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::CreateUser,
         Self::SendActivation,
         Self::DisableUser,
@@ -90,6 +95,7 @@ impl IdpJobKind {
         Self::ListSessions,
         Self::EndSession,
         Self::EnableUser,
+        Self::SyncWaPhone,
     ];
 
     /// Awalan `job_type` yang dicadangkan untuk job IdP (jenis lain berawalan ini digagalkan penyapu).
@@ -111,6 +117,7 @@ impl IdpJobKind {
             Self::ListSessions => "idp_list_sessions",
             Self::EndSession => "idp_end_session",
             Self::EnableUser => "idp_enable_user",
+            Self::SyncWaPhone => "idp_sync_wa_phone",
         }
     }
 
@@ -135,6 +142,7 @@ impl IdpJobKind {
             Self::ListSessions => "list_sessions",
             Self::EndSession => "end_session",
             Self::EnableUser => "enable_user",
+            Self::SyncWaPhone => "sync_wa_phone",
         }
     }
 
@@ -203,11 +211,14 @@ pub enum IntentPurpose {
     /// AC5, KEPUTUSAN-204 butir 2, KEPUTUSAN-665; migrasi 20261215300000, realm `pasien` saja, hanya
     /// `reset_wa_factor` dan `send_wa_reenroll`).
     PatientFactorReset,
+    /// Salin nomor WhatsApp terverifikasi ke nomor HP profil pasien (KEPUTUSAN-752, TD-460; migrasi 20261229200000,
+    /// realm `pasien` saja, hanya `sync_wa_phone`).
+    WaPhoneSync,
 }
 
 impl IntentPurpose {
     /// Semua tujuan.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::HrSelfRegistration,
         Self::HrInvitation,
         Self::AccountDeactivation,
@@ -224,6 +235,7 @@ impl IntentPurpose {
         Self::AccountReactivation,
         Self::HealthWorkerSelfRegistration,
         Self::PatientFactorReset,
+        Self::WaPhoneSync,
     ];
 
     /// Nilai kolom `purpose`.
@@ -245,6 +257,7 @@ impl IntentPurpose {
             Self::AccountReactivation => "account_reactivation",
             Self::HealthWorkerSelfRegistration => "health_worker_self_registration",
             Self::PatientFactorReset => "patient_factor_reset",
+            Self::WaPhoneSync => "wa_phone_sync",
         }
     }
 
@@ -282,6 +295,7 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
         K::UpdateEmail => purpose == P::EmailChange,
         K::EndOtherSessions => matches!(purpose, P::EmailChange | P::UserRequest),
         K::ListSessions | K::EndSession => purpose == P::UserRequest,
+        K::SyncWaPhone => purpose == P::WaPhoneSync,
     };
     let hr = matches!(
         purpose,
@@ -289,7 +303,11 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
     );
     let patient = matches!(
         purpose,
-        P::PatientSelfRegistration | P::RegistrationExpiry | P::EmailChange | P::PatientFactorReset
+        P::PatientSelfRegistration
+            | P::RegistrationExpiry
+            | P::EmailChange
+            | P::PatientFactorReset
+            | P::WaPhoneSync
     );
     // US-110: sesi aktif pemilik akun di aplikasi pasien dan Back Office (migrasi 20261225430000).
     let own_sessions = purpose == P::UserRequest;
@@ -504,6 +522,9 @@ pub enum Refusal {
     SessionNotListed,
     /// Niat sesi aktif tanpa baris `idp_session_request` yang sah untuk akun niat (US-110).
     SessionRequestMissing,
+    /// Pengguna Keycloak tidak punya tepat satu nomor WhatsApp terverifikasi dalam bentuk simpan saat salin nomor ke
+    /// profil (KEPUTUSAN-752; misalnya faktor direset sesudah event pengikatan). Profil tidak diubah.
+    WaPhoneMissing,
 }
 
 impl Refusal {
@@ -541,6 +562,7 @@ impl Refusal {
             Self::EmailChangeAccountConflict => "email_change_account_conflict",
             Self::SessionNotListed => "session_not_listed",
             Self::SessionRequestMissing => "session_request_missing",
+            Self::WaPhoneMissing => "wa_phone_missing",
         }
     }
 
@@ -554,6 +576,7 @@ impl Refusal {
                 | Self::EmailChangeSuperseded
                 | Self::EmailChangeStale
                 | Self::SessionNotListed
+                | Self::WaPhoneMissing
         )
     }
 }
@@ -1228,6 +1251,41 @@ mod tests {
         }
     }
 
+    // trace: KEPUTUSAN-752, TD-460 (salin nomor WhatsApp: hanya sync_wa_phone, hanya realm pasien, tanpa niat asal;
+    // NEGATIF realm lain dan tujuan lain)
+    #[test]
+    fn wa_phone_sync_is_sync_wa_phone_only_in_the_patient_realm() {
+        use IdpJobKind as K;
+        let p = IntentPurpose::WaPhoneSync;
+        for k in IdpJobKind::ALL {
+            for realm in [
+                IdpRealm::Korporat,
+                IdpRealm::Pasien,
+                IdpRealm::Nakes,
+                IdpRealm::Admin,
+            ] {
+                assert_eq!(
+                    valid_combination(k, p, realm),
+                    k == K::SyncWaPhone && realm == IdpRealm::Pasien,
+                    "{k:?} {realm:?}"
+                );
+            }
+        }
+        for other in IntentPurpose::ALL {
+            if other != p {
+                assert!(
+                    !valid_combination(K::SyncWaPhone, other, IdpRealm::Pasien),
+                    "{other:?}"
+                );
+            }
+        }
+        assert!(!K::SyncWaPhone.needs_origin(p));
+        assert_eq!(K::SyncWaPhone.job_type(), "idp_sync_wa_phone");
+        assert_eq!(K::from_operation("sync_wa_phone"), Some(K::SyncWaPhone));
+        assert_eq!(IntentPurpose::parse("wa_phone_sync"), Some(p));
+        assert!(activation_plan(IdpRealm::Pasien, p).is_none());
+    }
+
     // trace: US-208 TD-653 (pembatalan undangan admin: hanya delete_orphan, hanya realm admin)
     #[test]
     fn admin_invitation_cancellation_is_admin_realm_delete_orphan_only() {
@@ -1824,6 +1882,7 @@ mod tests {
             Refusal::ResetLostUpdate,
             Refusal::ReenrollPendingMismatch,
             Refusal::WaPhonePresent,
+            Refusal::WaPhoneMissing,
             Refusal::EmailChangeNotConfirmed,
             Refusal::EmailChangeSuperseded,
             Refusal::EmailChangeStale,

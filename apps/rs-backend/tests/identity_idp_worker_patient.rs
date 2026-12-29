@@ -59,6 +59,9 @@ struct KcUser {
     creds: Vec<String>,
     /// Atribut `rs_wa_phone` terisi (nomor WhatsApp terverifikasi lewat rs-wa-enroll, CR-048 B48-T3).
     wa_phone: bool,
+    /// Nilai `rs_wa_phone` dan `rs_wa_phone_pending` apa adanya (salin nomor ke profil, KEPUTUSAN-752); `None` = pakai
+    /// `wa_phone`.
+    wa_values: Option<(Vec<String>, Vec<String>)>,
 }
 
 #[derive(Default)]
@@ -103,6 +106,7 @@ impl Kc {
             enabled: true,
             creds: Vec::new(),
             wa_phone: false,
+            wa_values: None,
         });
         id
     }
@@ -110,7 +114,10 @@ impl Kc {
 
 fn rep(u: &KcUser) -> Value {
     let mut attributes = json!({"rs_intent_id": u.attrs});
-    if u.wa_phone {
+    if let Some((verified, pending)) = &u.wa_values {
+        attributes["rs_wa_phone"] = json!(verified);
+        attributes["rs_wa_phone_pending"] = json!(pending);
+    } else if u.wa_phone {
         // Nilai tiruan (bukan nomor sungguhan); worker hanya membaca keberadaannya.
         attributes["rs_wa_phone"] = json!(["+620000000000"]);
     }
@@ -1634,4 +1641,275 @@ async fn expiry_intent_is_not_re_recorded_after_a_permanent_rejection_and_is_cap
         "batas tiga niat per akun"
     );
     assert_eq!(env.account(q.account_id).await.0, "pending_activation");
+}
+
+// ------------------------------------------------------------------ salin nomor ke profil (KEPUTUSAN-752, TD-460)
+
+impl Env {
+    async fn patient_phone(&self, account: Uuid) -> Option<String> {
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT phone FROM app.patient WHERE account_id = $1 AND deleted_at IS NULL",
+        )
+        .bind(account)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    /// Event `profile_phone_synced` di outbox untuk penerima layanan pemilik akun `account`.
+    async fn phone_synced_events(&self, account: Uuid) -> Vec<Value> {
+        let owner: Uuid = sqlx::query_scalar(
+            "SELECT c.id FROM app.care_recipient c JOIN app.patient p ON p.id = c.patient_id \
+              WHERE p.account_id = $1 AND c.is_account_owner",
+        )
+        .bind(account)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        let id = owner.hyphenated().to_string();
+        sqlx::query_scalar::<_, Value>(
+            "SELECT payload FROM app.audit_outbox ORDER BY occurred_at, id",
+        )
+        .fetch_all(&self.relay)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|p| {
+            p["object_id"].as_str() == Some(id.as_str())
+                && p["action_name"].as_str() == Some("profile_phone_synced")
+        })
+        .collect()
+    }
+
+    async fn sync_intent(&self, account: Uuid) -> Uuid {
+        self.record(
+            account,
+            IdpRealm::Pasien,
+            IdpJobKind::SyncWaPhone,
+            IntentPurpose::WaPhoneSync,
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn reason(&self, intent: Uuid) -> Option<String> {
+        self.scalar_text(
+            "SELECT reason_code FROM app.idp_provisioning_intent_status_event \
+              WHERE idp_provisioning_intent_id = $1 ORDER BY version DESC LIMIT 1",
+            intent,
+        )
+        .await
+    }
+
+    /// Job IdP yang masih antre disingkirkan supaya hanya job berikutnya yang jatuh tempo.
+    async fn cancel_queued_idp_jobs(&self) {
+        sqlx::query(
+            "UPDATE app.job SET status = 'cancelled', finished_at = now() \
+             WHERE job_type LIKE 'idp\\_%' AND status = 'queued'",
+        )
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+}
+
+/// Nomor sintetis kedua (bentuk simpan).
+const PHONE_NEW: &str = "+6281200009876";
+
+fn tail(calls: &[(String, String, Value)], from: usize) -> Vec<(String, String)> {
+    calls
+        .iter()
+        .skip(from)
+        .map(|(m, p, _)| (m.clone(), p.clone()))
+        .collect()
+}
+
+// trace: KEPUTUSAN-752 satu nomor, TD-460, US-101/US-105 (positif lalu NEGATIF): nomor WhatsApp terverifikasi Keycloak
+// disalin ke `patient.phone` dengan satu GET (tanpa panggilan tulis), event E-10 nama field saja tanpa nomor; nomor
+// sama tidak menulis ulang; nomor pending saja, bentuk tidak sah, atau nilai ganda ditolak `wa_phone_missing` tanpa
+// mengubah profil; pemulihan nomor (nomor baru) menimpa nomor lama.
+#[tokio::test]
+async fn verified_whatsapp_number_becomes_the_profile_phone_and_unverified_or_malformed_values_never_do()
+ {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let (p, kc_id) = env.provisioned_and_mailed(&email("salin-nomor")).await;
+    assert_eq!(env.patient_phone(p.account_id).await, None);
+    // Penyediaan akun sudah memanggil PUT execute-actions-email; job salin nomor diukur sesudahnya.
+    let put_setup = env.kc.count("PUT", &kc_id);
+    let delete_setup = env.kc.count("DELETE", &kc_id);
+
+    // Positif: tepat satu nomor terverifikasi.
+    env.kc.edit(&kc_id, |u| {
+        u.wa_values = Some((vec![PHONE.into()], vec![]));
+    });
+    let before = env.kc.calls().len();
+    let intent = env.sync_intent(p.account_id).await;
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert_eq!(env.intent_status(intent).await, "succeeded");
+    assert_eq!(
+        env.patient_phone(p.account_id).await.as_deref(),
+        Some(PHONE)
+    );
+    assert_eq!(
+        tail(&env.kc.calls(), before),
+        vec![("GET".to_string(), format!("{USERS}/{kc_id}"))]
+    );
+    let synced = env.phone_synced_events(p.account_id).await;
+    assert_eq!(synced.len(), 1);
+    assert_event_complete(&synced[0], "e_10");
+    let digits = &PHONE[3..];
+    for payload in sqlx::query_scalar::<_, Value>("SELECT payload FROM app.audit_outbox")
+        .fetch_all(&env.relay)
+        .await
+        .unwrap()
+    {
+        assert!(
+            !payload.to_string().contains(digits),
+            "nomor di audit: {payload}"
+        );
+    }
+
+    // Nomor sama: niat berhasil, tanpa event profil baru.
+    let again = env.sync_intent(p.account_id).await;
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert_eq!(env.intent_status(again).await, "succeeded");
+    assert_eq!(env.phone_synced_events(p.account_id).await.len(), 1);
+
+    // NEGATIF: hanya nomor pending, bentuk tidak sah, nilai ganda, kosong.
+    for (verified, pending) in [
+        (vec![], vec![PHONE_NEW.to_string()]),
+        (vec!["6281200009876".to_string()], vec![]),
+        (vec!["+62081200009876".to_string()], vec![]),
+        (vec![PHONE_NEW.to_string(), PHONE.to_string()], vec![]),
+        (vec![String::new()], vec![]),
+    ] {
+        env.kc.edit(&kc_id, |u| {
+            u.wa_values = Some((verified.clone(), pending.clone()));
+        });
+        let bad = env.sync_intent(p.account_id).await;
+        let out = env.run_next().await;
+        assert!(
+            matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, ref c) if c.as_str() == "wa_phone_missing"),
+            "{verified:?}: {out:?}"
+        );
+        assert_eq!(env.intent_status(bad).await, "rejected", "{verified:?}");
+        assert_eq!(env.reason(bad).await.as_deref(), Some("wa_phone_missing"));
+        assert_eq!(
+            env.patient_phone(p.account_id).await.as_deref(),
+            Some(PHONE)
+        );
+    }
+
+    // Pemulihan nomor: nomor baru menimpa nomor lama, satu event lagi.
+    env.kc.edit(&kc_id, |u| {
+        u.wa_values = Some((vec![PHONE_NEW.into()], vec![]));
+    });
+    env.sync_intent(p.account_id).await;
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert_eq!(
+        env.patient_phone(p.account_id).await.as_deref(),
+        Some(PHONE_NEW)
+    );
+    assert_eq!(env.phone_synced_events(p.account_id).await.len(), 2);
+    // Job salin nomor tidak pernah menulis ke Keycloak.
+    assert_eq!(env.kc.count("PUT", &kc_id), put_setup);
+    assert_eq!(env.kc.count("DELETE", &kc_id), delete_setup);
+}
+
+// trace: KEPUTUSAN-752, TD-460 (NEGATIF): akun nonaktif ditolak tanpa panggilan Keycloak dan akun tanpa pengguna
+// Keycloak ditolak, profil tidak berubah; Keycloak tidak tersedia = dicoba ulang, niat tetap `pending`; tujuan salin
+// nomor di luar realm `pasien` atau untuk operasi lain ditolak sebelum menulis apa pun.
+#[tokio::test]
+async fn phone_sync_is_refused_for_wrong_account_state_missing_user_other_realms_and_retried_when_keycloak_is_down()
+ {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let (p, kc_id) = env.provisioned_and_mailed(&email("salin-tolak")).await;
+    env.kc.edit(&kc_id, |u| {
+        u.wa_values = Some((vec![PHONE.into()], vec![]));
+    });
+
+    // Keycloak tidak tersedia: dicoba ulang, niat tetap pending, profil kosong.
+    env.kc.down.store(true, Ordering::SeqCst);
+    let intent = env.sync_intent(p.account_id).await;
+    assert!(matches!(env.run_next().await, JobOutcome::Retry(_)));
+    assert_eq!(env.intent_status(intent).await, "pending");
+    assert_eq!(env.patient_phone(p.account_id).await, None);
+    env.kc.down.store(false, Ordering::SeqCst);
+    env.cancel_queued_idp_jobs().await;
+
+    // Akun nonaktif: ditolak tanpa panggilan Keycloak.
+    sqlx::query(
+        "UPDATE app.account SET status = 'inactive', status_changed_at = now() WHERE id = $1",
+    )
+    .bind(p.account_id)
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    let before = env.kc.calls().len();
+    let inactive = env.sync_intent(p.account_id).await;
+    let out = env.run_next().await;
+    assert!(
+        matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, ref c) if c.as_str() == "account_state"),
+        "{out:?}"
+    );
+    assert_eq!(env.intent_status(inactive).await, "rejected");
+    assert_eq!(env.reason(inactive).await.as_deref(), Some("account_state"));
+    assert_eq!(env.kc.calls().len(), before);
+    assert_eq!(env.patient_phone(p.account_id).await, None);
+
+    // Akun aktif tetapi pengguna Keycloak sudah tiada.
+    sqlx::query(
+        "UPDATE app.account SET status = 'active', status_changed_at = now() WHERE id = $1",
+    )
+    .bind(p.account_id)
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    env.kc.users.lock().unwrap().retain(|u| u.id != kc_id);
+    let missing = env.sync_intent(p.account_id).await;
+    let out = env.run_next().await;
+    assert!(
+        matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, ref c) if c.as_str() == "idp_user_missing"),
+        "{out:?}"
+    );
+    assert_eq!(
+        env.reason(missing).await.as_deref(),
+        Some("idp_user_missing")
+    );
+    assert_eq!(env.patient_phone(p.account_id).await, None);
+
+    // Realm lain dan operasi lain untuk tujuan ini ditolak sebelum menulis apa pun.
+    for realm in [IdpRealm::Korporat, IdpRealm::Nakes, IdpRealm::Admin] {
+        assert!(matches!(
+            env.record(
+                p.account_id,
+                realm,
+                IdpJobKind::SyncWaPhone,
+                IntentPurpose::WaPhoneSync
+            )
+            .await,
+            Err(IntentError::InvalidIntent)
+        ));
+    }
+    for (kind, purpose) in [
+        (IdpJobKind::SyncWaPhone, IntentPurpose::Reconciliation),
+        (IdpJobKind::LogoutUser, IntentPurpose::WaPhoneSync),
+    ] {
+        assert!(matches!(
+            env.record(p.account_id, IdpRealm::Pasien, kind, purpose)
+                .await,
+            Err(IntentError::InvalidIntent)
+        ));
+    }
 }

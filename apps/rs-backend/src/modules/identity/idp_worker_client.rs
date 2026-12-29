@@ -54,7 +54,8 @@ use time::OffsetDateTime;
 /// kode pemulihan (1), logout dengan 3 percobaan ulang cepat (4), status brute force (1) = 12. Jenis lain:
 /// `idp_delete_orphan` 4, `idp_create_user` 3, `idp_send_activation` 3, `idp_disable_user` 3 (PUT, GET sesi, logout;
 /// US-207), `idp_enable_user` paling banyak 6 (GET sesi, logout, PUT aktifkan, lalu pembalik PUT, GET sesi, logout
-/// bila akun dinonaktifkan lagi; akun sudah tidak aktif saat mulai: GET pengguna + pembalik 3 = 4). Dipakai validasi sewa
+/// bila akun dinonaktifkan lagi; akun sudah tidak aktif saat mulai: GET pengguna + pembalik 3 = 4), `idp_sync_wa_phone` 1
+/// (GET pengguna; KEPUTUSAN-752). Dipakai validasi sewa
 /// saat start ([`super::idp_config::IdpWorkerConfig::load`]); handler reset (B5b) tidak boleh melampauinya.
 pub const MAX_ADMIN_CALLS_PER_JOB: u64 = 12;
 
@@ -355,6 +356,17 @@ impl KcUserSnapshot {
                 .iter()
                 .any(|v| !v.is_empty()),
             reset_pending: ResetPending::from_values(&self.values(WA_RESET_PENDING_ATTRIBUTE)),
+        }
+    }
+
+    /// Nomor WhatsApp terverifikasi (`rs_wa_phone`, ADR-032 butir 6) untuk disalin ke nomor HP profil (KEPUTUSAN-752,
+    /// TD-460). Hanya tepat satu nilai dalam bentuk simpan `+62...` yang diterima; tidak ada, kosong, lebih dari satu,
+    /// atau bentuk lain = `None` (tidak pernah ditebak). `rs_wa_phone_pending` (belum terverifikasi) tidak pernah
+    /// dibaca.
+    pub fn verified_wa_phone(&self) -> Option<LoginPhone> {
+        match self.attributes.get(WA_PHONE_ATTRIBUTE).map(Vec::as_slice) {
+            Some([v]) => LoginPhone::from_stored(v),
+            _ => None,
         }
     }
 }
@@ -1126,6 +1138,38 @@ mod tests {
         assert!(session_realm(IdpRealm::Admin));
         assert!(!session_realm(IdpRealm::Korporat));
         assert!(!session_realm(IdpRealm::Nakes));
+    }
+
+    // trace: KEPUTUSAN-752, TD-460 (positif lalu NEGATIF): hanya tepat satu `rs_wa_phone` bentuk simpan `+62...`; nomor
+    // pending, bentuk tanpa `+`, nol sesudah kode negara, nilai ganda, kosong, dan atribut hilang = `None`.
+    #[test]
+    fn only_one_verified_stored_form_number_is_read_for_the_profile() {
+        let with = |attrs: serde_json::Value| {
+            let rep = json!({
+                "id": "0f0e0d0c-0000-4000-8000-000000000001", "username": "p@contoh.invalid",
+                "enabled": true, "attributes": attrs
+            });
+            KcUserSnapshot::parse(&serde_json::to_vec(&rep).unwrap()).unwrap()
+        };
+        let ok = with(
+            json!({"rs_wa_phone": ["+6281299990001"], "rs_wa_phone_pending": ["+6281299990002"]}),
+        );
+        assert_eq!(
+            ok.verified_wa_phone().map(|p| p.expose().to_string()),
+            Some("+6281299990001".to_string())
+        );
+        for bad in [
+            json!({}),
+            json!({"rs_wa_phone_pending": ["+6281299990002"]}),
+            json!({"rs_wa_phone": []}),
+            json!({"rs_wa_phone": [""]}),
+            json!({"rs_wa_phone": ["6281299990001"]}),
+            json!({"rs_wa_phone": ["+62081299990001"]}),
+            json!({"rs_wa_phone": ["+6581299990001"]}),
+            json!({"rs_wa_phone": ["+6281299990001", "+6281299990003"]}),
+        ] {
+            assert!(with(bad.clone()).verified_wa_phone().is_none(), "{bad}");
+        }
     }
 
     fn snapshot() -> KcUserSnapshot {

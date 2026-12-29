@@ -16,6 +16,8 @@ import {
   type AkunPasien,
 } from "../../lib/akun-pasien/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
+import type { GalatTampil } from "../../lib/sesi.ts";
 
 export interface PanelAkunPasienProps {
   readonly csrfToken: string;
@@ -109,7 +111,7 @@ function DialogStatus({
   const t = TEKS[aksi.jenis];
   const [alasan, setAlasan] = useState("");
   const [galat, setGalat] = useState<string | null>(null);
-  const [galatServer, setGalatServer] = useState<string | null>(null);
+  const [galatServer, setGalatServer] = useState<GalatTampil | null>(null);
   const [kirim, setKirim] = useState(false);
   const fokus = useRef<HTMLTextAreaElement>(null);
 
@@ -126,7 +128,7 @@ function DialogStatus({
       onSelesai(t.sukses(aksi.akun));
       return;
     }
-    setGalatServer(r.pesan);
+    setGalatServer(r);
     if (r.status === 409 && r.kode === RC.konflikStatus) onKonflik();
   };
 
@@ -188,7 +190,7 @@ function DialogStatus({
       </div>
       {galatServer === null ? null : (
         <Alert variant="danger" title={t.galatJudul}>
-          {galatServer}
+          <PesanGalat galat={galatServer} />
         </Alert>
       )}
     </Dialog>
@@ -215,7 +217,7 @@ function DialogAturUlang({
   const id = useId();
   const [alasan, setAlasan] = useState("");
   const [galat, setGalat] = useState<string | null>(null);
-  const [galatServer, setGalatServer] = useState<string | null>(null);
+  const [galatServer, setGalatServer] = useState<GalatTampil | null>(null);
   const [kirim, setKirim] = useState(false);
   const fokus = useRef<HTMLTextAreaElement>(null);
   const kirimUlang = akun.factor_reset.state === "awaiting_confirmation";
@@ -233,7 +235,7 @@ function DialogAturUlang({
       onSelesai(`Tautan konfirmasi dikirim ke ${akun.email} dan berlaku sampai ${waktuWib(r.data.expires_at)}. Minta pasien membuka email itu di ponselnya.`);
       return;
     }
-    setGalatServer(r.pesan);
+    setGalatServer(r);
     if (r.status === 409 && r.kode === RC.konflikStatus) onKonflik();
   };
 
@@ -305,7 +307,7 @@ function DialogAturUlang({
       </div>
       {galatServer === null ? null : (
         <Alert variant="danger" title="Tautan belum dikirim">
-          {galatServer}
+          <PesanGalat galat={galatServer} />
         </Alert>
       )}
     </Dialog>
@@ -466,7 +468,7 @@ export function PanelAkunPasien({ csrfToken, klien, layananPelanggan = false }: 
       )}
       {cari.s === "gagal" ? (
         <Alert variant="danger" title="Pencarian gagal">
-          {cari.g.pesan}
+          <PesanGalat galat={cari.g} />
         </Alert>
       ) : null}
       {cari.s === "siap" && cari.akun.length === 0 ? (

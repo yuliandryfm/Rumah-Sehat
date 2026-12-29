@@ -13,6 +13,7 @@ import {
   type RefundTindakLanjut,
 } from "../../lib/tindak-lanjut-refund/klien.ts";
 import { BATAS_RUJUKAN, formatRupiah, periksaRujukan } from "../../lib/tindak-lanjut-refund/model.ts";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 /** Kode yang berarti data di daftar sudah usang: daftar dimuat ulang di belakang dialog. */
 const KODE_DATA_BERUBAH: readonly (string | null)[] = [RC.konflikStatus, RC.refundSudahDikirimPenyedia, RC.tidakDitemukan];
@@ -80,7 +81,7 @@ export function DialogKirimUlang({ refund, klien, onSelesai, onBerubah, onBatal 
     >
       {galat === null ? null : (
         <Alert variant="danger" title={judulGalat(galat, "Refund belum dikirim ulang")}>
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
     </Dialog>
@@ -166,7 +167,7 @@ export function DialogTransferManual({ refund, klien, onSelesai, onBerubah, onBa
       >
         {galat === null || galat.isian.length > 0 ? null : (
           <Alert variant="danger" title={judulGalat(galat, "Transfer belum tercatat")}>
-            {galat.pesan}
+            <PesanGalat galat={galat} />
           </Alert>
         )}
         <TextField
@@ -275,7 +276,7 @@ export function DialogTandaiLunas({ kewajiban, klien, onSelesai, onBerubah, onBa
       >
         {galat === null || galat.isian.length > 0 ? null : (
           <Alert variant="danger" title={judulGalat(galat, "Kewajiban belum ditandai lunas")}>
-            {galat.pesan}
+            <PesanGalat galat={galat} />
           </Alert>
         )}
         <div

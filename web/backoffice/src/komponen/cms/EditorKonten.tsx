@@ -30,6 +30,7 @@ import { DialogAlasan } from "./DialogAlasan.tsx";
 import { LayarTanpaAkses } from "./LayarTanpaAkses.tsx";
 import { PratinjauAman } from "./PratinjauAman.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface EditorKontenProps {
   readonly csrfToken: string;
@@ -314,7 +315,7 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
       {info === null ? null : <Alert variant="success" title={info} />}
       {galat === null ? null : (
         <Alert variant="danger" title="Tindakan gagal">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {dialog === "hapus" ? (

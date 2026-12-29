@@ -17,6 +17,7 @@ import {
 } from "../../lib/pendaftaran-rekanan/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { BagianDataRekanan } from "./BagianDataRekanan.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface FormPendaftaranRekananProps {
   readonly csrfToken: string;
@@ -48,7 +49,7 @@ function GalatAlert({ galat }: { readonly galat: Gagal | null }) {
   if (galat === null) return null;
   return (
     <Alert variant="danger" title="Pendaftaran belum tersimpan">
-      {galat.pesan}
+      <PesanGalat galat={galat} />
     </Alert>
   );
 }

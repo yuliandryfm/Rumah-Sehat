@@ -15,6 +15,8 @@ import {
   type KodeAplikasiAdmin,
   type KodeSubPeran,
 } from "../../lib/admin/model.ts";
+import { PesanGalat } from "../PesanGalat.tsx";
+import type { GalatTampil } from "../../lib/sesi.ts";
 
 /** Batas alasan penonaktifan sama dengan API (`reason` maks 500). */
 const BATAS_ALASAN = 500;
@@ -86,7 +88,7 @@ export function DialogUbahAplikasi({
 }) {
   const [dipilih, setDipilih] = useState<readonly KodeAplikasiAdmin[]>(akun.apps);
   const [galat, setGalat] = useState<string | undefined>(undefined);
-  const [galatServer, setGalatServer] = useState<string | null>(null);
+  const [galatServer, setGalatServer] = useState<GalatTampil | null>(null);
   const [kirim, setKirim] = useState(false);
 
   const simpan = async () => {
@@ -100,7 +102,7 @@ export function DialogUbahAplikasi({
     if (r.ok) {
       onSelesai(`Aplikasi ${akun.full_name} diperbarui. Akses berlaku saat itu juga.`);
     } else {
-      setGalatServer(r.pesan);
+      setGalatServer(r);
     }
   };
 
@@ -143,7 +145,7 @@ export function DialogUbahAplikasi({
         />
         {galatServer === null ? null : (
           <Alert variant="danger" title="Aplikasi tidak diubah">
-            {galatServer}
+            <PesanGalat galat={galatServer} />
           </Alert>
         )}
         <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
@@ -172,7 +174,7 @@ export function DialogTambahAdmin({
   const [aplikasi, setAplikasi] = useState<readonly KodeAplikasiAdmin[]>([]);
   const [nik, setNik] = useState("");
   const [galat, setGalat] = useState<GalatAkunBaru>({});
-  const [galatServer, setGalatServer] = useState<string | null>(null);
+  const [galatServer, setGalatServer] = useState<GalatTampil | null>(null);
   const [kirim, setKirim] = useState(false);
   const butuhNik = dipilih.includes("verifier");
   const catatan = catatanPemberitahuan([], dipilih);
@@ -195,7 +197,7 @@ export function DialogTambahAdmin({
     if (r.ok) {
       onSelesai(`Undangan untuk ${email.trim().toLowerCase()} sedang diproses. Email aktivasi terkirim dalam beberapa menit dan berlaku 24 jam.`);
     } else {
-      setGalatServer(r.pesan);
+      setGalatServer(r);
     }
   };
 
@@ -297,7 +299,7 @@ export function DialogTambahAdmin({
         ) : null}
         {galatServer === null ? null : (
           <Alert variant="danger" title="Admin belum ditambahkan">
-            {galatServer}
+            <PesanGalat galat={galatServer} />
           </Alert>
         )}
         {/* Enter di kolom isian mengirim form. */}
@@ -325,7 +327,7 @@ export function DialogNonaktifkanAdmin({
   const id = useId();
   const [alasan, setAlasan] = useState("");
   const [galat, setGalat] = useState<string | null>(null);
-  const [galatServer, setGalatServer] = useState<string | null>(null);
+  const [galatServer, setGalatServer] = useState<GalatTampil | null>(null);
   const [kirim, setKirim] = useState(false);
   const fokus = useRef<HTMLTextAreaElement>(null);
 
@@ -341,7 +343,7 @@ export function DialogNonaktifkanAdmin({
     if (r.ok) {
       onSelesai(`Akun ${akun.full_name} dinonaktifkan. Akses ke back office langsung tertutup.`);
     } else {
-      setGalatServer(r.pesan);
+      setGalatServer(r);
     }
   };
 
@@ -395,7 +397,7 @@ export function DialogNonaktifkanAdmin({
       </div>
       {galatServer === null ? null : (
         <Alert variant="danger" title="Akun belum dinonaktifkan">
-          {galatServer}
+          <PesanGalat galat={galatServer} />
         </Alert>
       )}
     </Dialog>
@@ -420,7 +422,7 @@ export function DialogBatalkanUndangan({
   /** Status undangan berubah sejak daftar dimuat (409): daftar dimuat ulang, pesan tetap tampil di dialog. */
   onKonflik: () => void;
 }) {
-  const [galatServer, setGalatServer] = useState<string | null>(null);
+  const [galatServer, setGalatServer] = useState<GalatTampil | null>(null);
   const [kirim, setKirim] = useState(false);
 
   const batalkan = async () => {
@@ -432,7 +434,7 @@ export function DialogBatalkanUndangan({
       onSelesai(`Undangan untuk ${akun.full_name} dibatalkan. Tautan undangannya tidak dapat dipakai lagi.`);
       return;
     }
-    setGalatServer(r.pesan);
+    setGalatServer(r);
     if (r.status === 409) onKonflik();
   };
 
@@ -461,7 +463,7 @@ export function DialogBatalkanUndangan({
       </p>
       {galatServer === null ? null : (
         <Alert variant="danger" title="Undangan belum dibatalkan">
-          {galatServer}
+          <PesanGalat galat={galatServer} />
         </Alert>
       )}
     </Dialog>

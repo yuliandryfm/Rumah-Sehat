@@ -427,6 +427,7 @@ file = "apps/rs-backend/src/modules/profile/profile_service.rs"
 codes = ["E10", "E16"]
 tests = [
   "apps/rs-backend/tests/profile_patient_profile_http.rs::profile_is_read_saved_and_unchanged_save_writes_no_event",
+  "apps/rs-backend/tests/identity_idp_worker_patient.rs::verified_whatsapp_number_becomes_the_profile_phone_and_unverified_or_malformed_values_never_do",
   "apps/rs-backend/tests/profile_patient_profile_http.rs::registration_profile_is_flagged_unconfirmed_and_confirmed_once_with_correction_and_audit",
   "apps/rs-backend/tests/profile_patient_profile_http.rs::name_or_birth_date_change_returns_approved_identity_to_pending",
   "apps/rs-backend/tests/profile_patient_profile_http.rs::addresses_keep_exactly_one_default_and_soft_delete",

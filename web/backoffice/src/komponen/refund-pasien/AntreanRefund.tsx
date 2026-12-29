@@ -15,6 +15,7 @@ import {
 } from "../../lib/refund-pasien/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface AntreanRefundProps {
   readonly csrfToken: string;
@@ -100,7 +101,7 @@ export function AntreanRefund({ csrfToken, klien }: AntreanRefundProps) {
       </div>
       {galat === null ? null : (
         <Alert variant="danger" title="Antrean refund gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {item === null && galat === null ? (

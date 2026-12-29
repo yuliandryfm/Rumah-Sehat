@@ -217,8 +217,9 @@ async fn current_rows(
 }
 
 /// Status pesanan dan apakah hari layanan sudah tiba menurut `now` (tanggal di zona jadwal; `None` = belum berjadwal).
-/// Jadwal = jadwal berlaku (revisi terakhir `corporate_order_schedule_change`, atau jadwal awal; KEPUTUSAN-1791), sama
-/// dengan penjaga database `fn_co_attendance_guard` (migrasi `20261227450000`).
+/// Jadwal = jadwal berlaku (revisi terakhir `corporate_order_schedule_change`, atau jadwal awal; KEPUTUSAN-1791) dari
+/// fungsi SQL bersama `app.fn_co_effective_schedule` (migrasi `20261229300000`, TD-2817), fungsi yang sama dengan
+/// penjaga database `fn_co_attendance_guard`, `fn_co_result_summary_guard`, dan `fn_co_schedule_change_guard`.
 pub(super) struct OrderGate {
     pub(super) status: String,
     pub(super) service_day_reached: Option<bool>,
@@ -234,16 +235,10 @@ pub(super) async fn order_gate(
     sqlx::query_as!(
         OrderGate,
         r#"SELECT st.status,
-                  ($3::timestamptz AT TIME ZONE COALESCE(ch.time_zone, s.time_zone))::date
-                    >= (COALESCE(ch.starts_at, s.starts_at) AT TIME ZONE COALESCE(ch.time_zone, s.time_zone))::date
+                  ($3::timestamptz AT TIME ZONE es.time_zone)::date >= (es.starts_at AT TIME ZONE es.time_zone)::date
                     AS "service_day_reached?"
            FROM app.corporate_order_state st
-           LEFT JOIN app.corporate_order_schedule s
-             ON s.corporate_order_id = st.corporate_order_id AND s.corporate_client_id = st.corporate_client_id
-           LEFT JOIN LATERAL (
-             SELECT c.starts_at, c.time_zone FROM app.corporate_order_schedule_change c
-              WHERE c.corporate_order_id = st.corporate_order_id AND c.corporate_client_id = st.corporate_client_id
-              ORDER BY c.revision DESC LIMIT 1) ch ON true
+           LEFT JOIN LATERAL app.fn_co_effective_schedule(st.corporate_order_id, st.corporate_client_id) es ON true
            WHERE st.corporate_order_id = $1 AND st.corporate_client_id = $2"#,
         order_id,
         client_id,
@@ -264,16 +259,10 @@ pub(super) async fn lock_order_gate(
     sqlx::query_as!(
         OrderGate,
         r#"SELECT st.status,
-                  ($3::timestamptz AT TIME ZONE COALESCE(ch.time_zone, s.time_zone))::date
-                    >= (COALESCE(ch.starts_at, s.starts_at) AT TIME ZONE COALESCE(ch.time_zone, s.time_zone))::date
+                  ($3::timestamptz AT TIME ZONE es.time_zone)::date >= (es.starts_at AT TIME ZONE es.time_zone)::date
                     AS "service_day_reached?"
            FROM app.corporate_order_state st
-           LEFT JOIN app.corporate_order_schedule s
-             ON s.corporate_order_id = st.corporate_order_id AND s.corporate_client_id = st.corporate_client_id
-           LEFT JOIN LATERAL (
-             SELECT c.starts_at, c.time_zone FROM app.corporate_order_schedule_change c
-              WHERE c.corporate_order_id = st.corporate_order_id AND c.corporate_client_id = st.corporate_client_id
-              ORDER BY c.revision DESC LIMIT 1) ch ON true
+           LEFT JOIN LATERAL app.fn_co_effective_schedule(st.corporate_order_id, st.corporate_client_id) es ON true
            WHERE st.corporate_order_id = $1 AND st.corporate_client_id = $2
            FOR UPDATE OF st"#,
         order_id,
@@ -448,17 +437,26 @@ async fn insert_row(
 /// akan ditolak gerbang dengan sebab yang sama. Rantai bercabang (UQ, pencatat lain menang lebih dulu) dan CHECK lain
 /// tetap `409` `3005` (transaksi batal, coba lagi).
 fn insert_error(db: Option<(sqlx::error::ErrorKind, Option<&str>)>) -> CorporateError {
+    guard_insert_error(db, |constraint| match constraint {
+        "ck_co_attendance_service_day" => Some(CorporateError::AttendanceBeforeServiceDay),
+        "ck_co_attendance_order_status" => Some(CorporateError::AttendanceUnavailable),
+        _ => None,
+    })
+}
+
+/// Pemetaan bersama galat sisipan baris yang dijaga gerbang pesanan (kehadiran dan ringkasan hasil, pola TD-2781):
+/// CHECK yang dikenali `gate` (penjaga status/hari layanan) = kode gerbang aplikasi; UQ dan CHECK lain = `409` `3005`
+/// (transaksi batal, coba lagi); galat lain = `503` `9003`.
+pub(super) fn guard_insert_error(
+    db: Option<(sqlx::error::ErrorKind, Option<&str>)>,
+    gate: impl FnOnce(&str) -> Option<CorporateError>,
+) -> CorporateError {
     use sqlx::error::ErrorKind;
     match db {
-        Some((ErrorKind::CheckViolation, Some("ck_co_attendance_service_day"))) => {
-            CorporateError::AttendanceBeforeServiceDay
-        }
-        Some((ErrorKind::CheckViolation, Some("ck_co_attendance_order_status"))) => {
-            CorporateError::AttendanceUnavailable
-        }
-        Some((ErrorKind::UniqueViolation | ErrorKind::CheckViolation, _)) => {
-            CorporateError::StatusConflict
-        }
+        Some((ErrorKind::CheckViolation, constraint)) => constraint
+            .and_then(gate)
+            .unwrap_or(CorporateError::StatusConflict),
+        Some((ErrorKind::UniqueViolation, _)) => CorporateError::StatusConflict,
         _ => CorporateError::Database,
     }
 }

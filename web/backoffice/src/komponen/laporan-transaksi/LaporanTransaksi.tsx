@@ -26,6 +26,7 @@ import {
   type Saringan,
 } from "../../lib/laporan-transaksi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface LaporanTransaksiProps {
   readonly csrfToken: string;
@@ -337,7 +338,7 @@ export function LaporanTransaksi({ csrfToken, klien, sekarang, unduh }: LaporanT
           )
         ) : (
           <Alert variant={galatRingkasan.terlaluBanyak ? "warning" : "danger"} title="Ringkasan tidak dapat ditampilkan">
-            {galatRingkasan.pesan}
+            <PesanGalat galat={galatRingkasan} />
             {galatRingkasan.terlaluBanyak ? ` Daftar di bawah tetap dapat dibuka; ekspor juga dibatasi ${BATAS_BARIS_EKSPOR.toLocaleString("id-ID")} transaksi.` : ""}
           </Alert>
         )}
@@ -345,7 +346,7 @@ export function LaporanTransaksi({ csrfToken, klien, sekarang, unduh }: LaporanT
       <p className="bo-sub">Ekspor CSV mengikuti saringan yang sedang diterapkan dan hanya untuk sub-peran Keuangan.</p>
       {galatEkspor === null ? null : (
         <Alert variant="danger" title="Ekspor gagal">
-          {galatEkspor.pesan}
+          <PesanGalat galat={galatEkspor} />
         </Alert>
       )}
       {infoEkspor === null ? null : (
@@ -366,7 +367,7 @@ export function LaporanTransaksi({ csrfToken, klien, sekarang, unduh }: LaporanT
 
       {galat === null ? null : (
         <Alert variant="danger" title="Laporan gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {item === null && galat === null ? (

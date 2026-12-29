@@ -8,6 +8,7 @@ import { labelStatusInvoice } from "../../lib/invoice/model.ts";
 import { formatRupiah } from "../../lib/katalog/model.ts";
 import { formatJadwal, labelStatusPesanan } from "../../lib/pesanan-korporat/model.ts";
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface PesananInvoicePerusahaanProps {
   readonly api: KlienDaftarPerusahaan;
@@ -84,7 +85,7 @@ export function PesananInvoicePerusahaan({ api, idPerusahaan, namaPerusahaan }: 
       <h3 className="bo-subjudul">Pesanan</h3>
       {pesanan.galat === null ? null : (
         <Alert variant="danger" title="Pesanan gagal dimuat">
-          {pesanan.galat.pesan}
+          <PesanGalat galat={pesanan.galat} />
         </Alert>
       )}
       {pesanan.items === null ? (
@@ -139,7 +140,7 @@ export function PesananInvoicePerusahaan({ api, idPerusahaan, namaPerusahaan }: 
       <h3 className="bo-subjudul">Invoice</h3>
       {invoice.galat === null ? null : (
         <Alert variant="danger" title="Invoice gagal dimuat">
-          {invoice.galat.pesan}
+          <PesanGalat galat={invoice.galat} />
         </Alert>
       )}
       {invoice.items === null ? (

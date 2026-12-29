@@ -21,6 +21,8 @@ import {
 import { DialogAlasan } from "../cms/DialogAlasan.tsx";
 import { DialogGambarPaket, GambarMini, useGambarJenis } from "./GambarPaket.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
+import type { GalatTampil } from "../../lib/sesi.ts";
 
 export interface PanelMasterLayananProps {
   readonly csrfToken: string;
@@ -67,7 +69,7 @@ export function PanelMasterLayanan({ csrfToken, superAdmin, keuangan, klien }: P
   const [hapus, setHapus] = useState<JenisLayanan | null>(null);
   const [ppn, setPpn] = useState<JenisLayanan | null>(null);
   const [pilihanPpn, setPilihanPpn] = useState<PerlakuanPpn | null>(null);
-  const [galatPpn, setGalatPpn] = useState<string | null>(null);
+  const [galatPpn, setGalatPpn] = useState<GalatTampil | null>(null);
   const [belumPilih, setBelumPilih] = useState(false);
   const [gambar, setGambar] = useState<JenisLayanan | null>(null);
 
@@ -168,7 +170,7 @@ export function PanelMasterLayanan({ csrfToken, superAdmin, keuangan, klien }: P
     const h = await api.aturPpn(ppn.service_type_id, pilihanPpn);
     setSibuk(false);
     if (!h.ok) {
-      setGalatPpn(h.pesan);
+      setGalatPpn(h);
       return;
     }
     setPpn(null);
@@ -191,10 +193,10 @@ export function PanelMasterLayanan({ csrfToken, superAdmin, keuangan, klien }: P
     >
 
       {info === null ? null : <Alert variant="success" title="Berhasil">{info}</Alert>}
-      {galatMuat === null ? null : <Alert variant="danger" title="Daftar tidak dapat dimuat">{galatMuat.pesan}</Alert>}
+      {galatMuat === null ? null : <Alert variant="danger" title="Daftar tidak dapat dimuat"><PesanGalat galat={galatMuat} /></Alert>}
       {galatAksi === null ? null : (
         <Alert variant={belumDiizinkan ? "warning" : "danger"} title={belumDiizinkan ? "Belum diizinkan" : "Tidak dapat disimpan"}>
-          {belumDiizinkan ? PESAN_MASTER_HANYA_SUPER_ADMIN : galatAksi.pesan}
+          {belumDiizinkan ? PESAN_MASTER_HANYA_SUPER_ADMIN : <PesanGalat galat={galatAksi} />}
         </Alert>
       )}
 
@@ -419,7 +421,7 @@ export function PanelMasterLayanan({ csrfToken, superAdmin, keuangan, klien }: P
           </RadioCardGroup>
           {galatPpn === null ? null : (
             <Alert variant="danger" title="Tanda PPN belum disimpan">
-              {galatPpn}
+              <PesanGalat galat={galatPpn} />
             </Alert>
           )}
         </Dialog>

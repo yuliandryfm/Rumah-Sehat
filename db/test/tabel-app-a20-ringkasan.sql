@@ -133,6 +133,20 @@ INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_c
 SELECT gen_random_uuid(), o, '00000000-0000-7000-8000-0000000a7f11', '00000000-0000-7000-8000-0000000a7f61', 'Peserta Ringkasan 61',
        'ringkasan-61@contoh.invalid', DATE '1990-01-01'
   FROM unnest(ARRAY['00000000-0000-7000-8000-0000000a7f54', '00000000-0000-7000-8000-0000000a7f55']::uuid[]) o;
+-- O6 (TD-2816, TD-2817): Terjadwal TANPA jadwal awal dan tanpa revisi (data rusak yang tidak dapat dibuat lewat API);
+-- app.fn_co_effective_schedule tidak mengembalikan baris dan penjaga wajib menolak dengan galat hari layanan.
+INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, location_kind, participant_count) VALUES
+  ('00000000-0000-7000-8000-0000000a7f5a', '00000000-0000-7000-8000-0000000a7f01', '00000000-0000-7000-8000-0000000a7f11', '00000000-0000-7000-8000-0000000a7f41', '00000000-0000-7000-8000-0000000a7f21', 'partner_site', 5);
+INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+SELECT gen_random_uuid(), '00000000-0000-7000-8000-0000000a7f5a', v, f, t, a, CASE WHEN a = 'corporate_admin' THEN '00000000-0000-7000-8000-0000000a7f01'::uuid
+                                              WHEN a = 'rs_admin' THEN '00000000-0000-7000-8000-0000000a7f02'::uuid END, gen_random_uuid()
+  FROM unnest(ARRAY[1, 2, 3], ARRAY[NULL, 'awaiting_payment', 'paid_awaiting_schedule'],
+              ARRAY['awaiting_payment', 'paid_awaiting_schedule', 'scheduled'],
+              ARRAY['corporate_admin', 'system', 'rs_admin']) z(v, f, t, a);
+INSERT INTO app.corporate_order_state (corporate_order_id, status, version, corporate_client_id) VALUES
+  ('00000000-0000-7000-8000-0000000a7f5a', 'scheduled', 3, '00000000-0000-7000-8000-0000000a7f11');
+INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, email, birth_date) VALUES
+  (gen_random_uuid(), '00000000-0000-7000-8000-0000000a7f5a', '00000000-0000-7000-8000-0000000a7f11', '00000000-0000-7000-8000-0000000a7f61', 'Peserta Ringkasan 61', 'ringkasan-61@contoh.invalid', DATE '1990-01-01');
 SET LOCAL session_replication_role = origin;
 INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref)
 SELECT d, 'corporate_result_summary', s, '\x0102', 'openbao-transit:transit:rs-dek-kek:v1'
@@ -172,6 +186,9 @@ SELECT pg_temp.uji_boleh('A20 KEPUTUSAN-1791 TD-2760: jadwal dimajukan ke kemari
   'INSERT INTO app.corporate_result_summary (id, corporate_order_id, corporate_participant_id, corporate_client_id, summary_enc, data_key_id, recorded_by, correlation_id) VALUES (''00000000-0000-7000-8000-0000000a7f78'', ''00000000-0000-7000-8000-0000000a7f54'', ''00000000-0000-7000-8000-0000000a7f61'', ''00000000-0000-7000-8000-0000000a7f11'', decode(repeat(''01'', 40), ''hex''), ''00000000-0000-7000-8000-0000000a7f98'', ''00000000-0000-7000-8000-0000000a7f02'', gen_random_uuid())', 1);
 SELECT pg_temp.uji_tolak('A20 NEG KEPUTUSAN-1791 TD-2760: jadwal dimundurkan tiga hari lagi menolak pencatatan walau jadwal awal sudah lewat', 'rs_api',
   'INSERT INTO app.corporate_result_summary (id, corporate_order_id, corporate_participant_id, corporate_client_id, summary_enc, data_key_id, recorded_by, correlation_id) VALUES (''00000000-0000-7000-8000-0000000a7f79'', ''00000000-0000-7000-8000-0000000a7f55'', ''00000000-0000-7000-8000-0000000a7f61'', ''00000000-0000-7000-8000-0000000a7f11'', decode(repeat(''01'', 40), ''hex''), ''00000000-0000-7000-8000-0000000a7f99'', ''00000000-0000-7000-8000-0000000a7f02'', gen_random_uuid())',
+  '23514', 'ck_co_result_summary_service_day');
+SELECT pg_temp.uji_tolak('A20 NEG TD-2816: pesanan Terjadwal tanpa jadwal awal dan tanpa revisi', 'rs_api',
+  'INSERT INTO app.corporate_result_summary (id, corporate_order_id, corporate_participant_id, corporate_client_id, summary_enc, data_key_id, recorded_by, correlation_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a7f5a'', ''00000000-0000-7000-8000-0000000a7f61'', ''00000000-0000-7000-8000-0000000a7f11'', decode(repeat(''01'', 40), ''hex''), gen_random_uuid(), ''00000000-0000-7000-8000-0000000a7f02'', gen_random_uuid())',
   '23514', 'ck_co_result_summary_service_day');
 SELECT pg_temp.uji_tolak('A20 NEG ADR-013: isi bukan format terenkripsi (teks polos)', 'rs_api',
   'INSERT INTO app.corporate_result_summary (id, corporate_order_id, corporate_participant_id, corporate_client_id, summary_enc, data_key_id, recorded_by, previous_id, correlation_id) VALUES (''00000000-0000-7000-8000-0000000a7f77'', ''00000000-0000-7000-8000-0000000a7f51'', ''00000000-0000-7000-8000-0000000a7f61'', ''00000000-0000-7000-8000-0000000a7f11'', ''\x666974'', ''00000000-0000-7000-8000-0000000a7f97'', ''00000000-0000-7000-8000-0000000a7f02'', ''00000000-0000-7000-8000-0000000a7f73'', gen_random_uuid())',

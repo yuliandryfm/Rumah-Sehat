@@ -833,3 +833,109 @@ pub async fn fixture_tax_lock(conn: &mut sqlx::PgConnection, order: foundation::
     .await
     .unwrap();
 }
+
+// ------------------------------------------------------------------ jadwal pesanan korporat (kunci dan perubahan)
+
+/// Perubahan jadwal berikutnya pesanan korporat `order` milik `client` (revisi terakhir + 1, KEPUTUSAN-1791) ke `days`
+/// hari dari sekarang, pada koneksi atau transaksi `conn`, dengan bentuk yang sama dengan `schedule_change.rs`: zona
+/// waktu = salinan `partner.time_zone` rekanan pelaksana saat perubahan (AB-40, TD-2818). Penjaga
+/// `tg_co_schedule_change_guard` tetap berlaku (pesanan Terjadwal, invoice Lunas, revisi berurutan dari jadwal berlaku)
+/// dan mengunci proyeksi pesanan `FOR UPDATE` sampai transaksi `conn` selesai. Jadwal berlaku dibaca langsung dari
+/// tabel (bukan `app.fn_co_effective_schedule`), supaya fixture tidak bergantung pada fungsi yang diuji.
+pub async fn move_corporate_schedule_on(
+    conn: &mut sqlx::PgConnection,
+    order: foundation::Uuid,
+    client: foundation::Uuid,
+    admin: foundation::Uuid,
+    days: i32,
+) {
+    sqlx::query(
+        "WITH cur AS ( \
+           SELECT COALESCE((SELECT c.revision FROM app.corporate_order_schedule_change c \
+                             WHERE c.corporate_order_id = $3 ORDER BY c.revision DESC LIMIT 1), 0) AS revision, \
+                  COALESCE((SELECT c.starts_at FROM app.corporate_order_schedule_change c \
+                             WHERE c.corporate_order_id = $3 ORDER BY c.revision DESC LIMIT 1), \
+                           (SELECT s.starts_at FROM app.corporate_order_schedule s \
+                             WHERE s.corporate_order_id = $3)) AS starts_at, \
+                  (SELECT p.time_zone FROM app.corporate_order o JOIN app.partner p ON p.id = o.partner_id \
+                    WHERE o.id = $3) AS time_zone) \
+         INSERT INTO app.corporate_order_schedule_change \
+             (id, created_by, corporate_order_id, corporate_client_id, revision, starts_at, previous_starts_at, \
+              time_zone, reason_code) \
+         SELECT $1, $2, $3, $4, cur.revision + 1, now() + make_interval(days => $5), \
+                cur.starts_at, cur.time_zone, 'company_request' FROM cur",
+    )
+    .bind(foundation::new_id())
+    .bind(admin)
+    .bind(order)
+    .bind(client)
+    .bind(days)
+    .execute(conn)
+    .await
+    .unwrap();
+}
+
+/// Transaksi pengubah jadwal yang belum di-commit ([`move_corporate_schedule_on`]): proyeksi pesanan terkunci oleh
+/// penjaga `tg_co_schedule_change_guard`. Mengembalikan transaksi dan PID backend-nya (untuk [`wait_until_blocked`]).
+pub async fn pending_corporate_reschedule(
+    app: &PgPool,
+    order: foundation::Uuid,
+    client: foundation::Uuid,
+    admin: foundation::Uuid,
+    days: i32,
+) -> (sqlx::Transaction<'static, sqlx::Postgres>, i32) {
+    let mut tx = app.begin().await.unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    move_corporate_schedule_on(&mut tx, order, client, admin, days).await;
+    (tx, pid)
+}
+
+/// Menunggu sampai ada backend yang menunggu kunci milik backend `holder` (`pg_blocking_pids`; `observer` = pool yang
+/// dapat melihat semua sesi, mis. pemilik). Bukan jeda tetap: hasil test tidak bergantung pada lama tunggu, batas 10
+/// detik hanya mencegah test menggantung.
+pub async fn wait_until_blocked(observer: &PgPool, holder: i32) {
+    let mut blocked = false;
+    for _ in 0..1000 {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid))",
+        )
+        .bind(holder)
+        .fetch_one(observer)
+        .await
+        .unwrap();
+        if n > 0 {
+            blocked = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(
+        blocked,
+        "tidak ada pencatat yang menunggu kunci proyeksi pesanan"
+    );
+}
+
+/// Gerbang pesanan dengan kunci, bentuk sama dengan `corporate/order/attendance.rs::lock_order_gate` (jadwal berlaku
+/// lewat `app.fn_co_effective_schedule`, TD-2817), pada transaksi `conn`: apakah hari layanan sudah tiba menurut
+/// `clock_timestamp()` (`None` = tanpa jadwal).
+pub async fn locked_corporate_gate_service_day_reached(
+    conn: &mut sqlx::PgConnection,
+    order: foundation::Uuid,
+    client: foundation::Uuid,
+) -> Option<bool> {
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT (clock_timestamp() AT TIME ZONE es.time_zone)::date >= (es.starts_at AT TIME ZONE es.time_zone)::date \
+           FROM app.corporate_order_state st \
+           LEFT JOIN LATERAL app.fn_co_effective_schedule(st.corporate_order_id, st.corporate_client_id) es ON true \
+          WHERE st.corporate_order_id = $1 AND st.corporate_client_id = $2 \
+          FOR UPDATE OF st",
+    )
+    .bind(order)
+    .bind(client)
+    .fetch_one(conn)
+    .await
+    .unwrap()
+}

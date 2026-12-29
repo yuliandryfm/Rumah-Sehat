@@ -15,8 +15,9 @@
 //! UPDATE` dan penerimaan hasil menguncinya `FOR SHARE`, jadi penerimaan dan rilis atas pesanan yang sama berurutan; UQ
 //! penanda adalah lapis kedua.
 //!
-//! **Syarat rilis dihitung ulang di transaksi** lewat `corporate::api::participant_result_access_in_tx` (baris snapshot
-//! aktif, tepat satu akun tertaut, kehadiran berlaku Hadir + identitas dikonfirmasi). Tidak dirilis = tanpa penanda dan
+//! **Syarat rilis dihitung ulang di transaksi** lewat `corporate::api::participant_result_access_in_tx` (tepat satu akun
+//! tertaut, kehadiran berlaku Hadir + identitas dikonfirmasi; kehadiran peserta yang dihapus/dianonimkan tidak dapat
+//! dicatat lagi, jadi tidak ada rilis baru untuknya). Tidak dirilis = tanpa penanda dan
 //! tanpa pemberitahuan (rilis berikutnya masih dapat memberi tahu). Wadah yang sudah dimusnahkan dilewati tanpa penanda.
 
 use super::repo::{self, RepoError};

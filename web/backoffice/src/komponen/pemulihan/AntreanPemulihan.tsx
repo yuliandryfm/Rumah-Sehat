@@ -21,7 +21,7 @@ import { formatWib } from "../../lib/verifikasi/model.ts";
 import { AksiPemulihan } from "./AksiPemulihan.tsx";
 import { DetailPemulihan } from "./DetailPemulihan.tsx";
 import { FormCatatPermintaan } from "./FormCatatPermintaan.tsx";
-import { PesanGalat } from "./PesanGalat.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 import { Halaman } from "../Halaman.tsx";
 import { useAntrean } from "../PenyediaAntrean.tsx";
 import { useFokusPanelDetail } from "../useFokusPanelDetail.ts";

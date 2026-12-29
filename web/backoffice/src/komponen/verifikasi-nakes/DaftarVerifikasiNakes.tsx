@@ -9,6 +9,7 @@ import { formatTanggal } from "../../lib/pendaftaran-rekanan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { SyaratPersetujuan } from "./SyaratPersetujuan.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DaftarVerifikasiNakesProps {
   readonly csrfToken: string;
@@ -93,7 +94,7 @@ export function DaftarVerifikasiNakes({ csrfToken, klien }: DaftarVerifikasiNake
       </div>
       {galat === null ? null : (
         <Alert variant="danger" title="Antrean gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {item === null && galat === null ? (

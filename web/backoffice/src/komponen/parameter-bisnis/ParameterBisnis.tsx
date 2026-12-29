@@ -8,6 +8,7 @@ import { berlakuMulaiKeIso } from "../../lib/keuangan-rekanan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { DialogAlasan } from "../cms/DialogAlasan.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface ParameterBisnisProps {
   readonly csrfToken: string;
@@ -84,12 +85,12 @@ export function ParameterBisnis({ csrfToken, klien }: ParameterBisnisProps) {
       )}
       {galatBatal === null ? null : (
         <Alert variant="danger" title="Perubahan belum dibatalkan">
-          {galatBatal.isian[0]?.message ?? galatBatal.pesan}
+          {galatBatal.isian[0]?.message ?? <PesanGalat galat={galatBatal} />}
         </Alert>
       )}
       {galat === null ? null : (
         <Alert variant="danger" title="Parameter gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {data === null ? null : (
@@ -295,7 +296,7 @@ function DialogUbah({
       >
         {galat === null ? null : (
           <Alert variant="danger" title="Nilai belum tersimpan">
-            {galat.pesan}
+            <PesanGalat galat={galat} />
           </Alert>
         )}
         <TextField

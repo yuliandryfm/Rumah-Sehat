@@ -11,6 +11,7 @@ import { buatKlienPenyelesaian, type Gagal, type KlienPenyelesaian, type Penutup
 import { labelPersetujuan, periksaTeks } from "../../lib/penyelesaian/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { IsianTeks } from "./bersama.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DaftarPenutupanProps {
   readonly csrfToken: string;
@@ -95,7 +96,7 @@ export function DaftarPenutupan({ csrfToken, klien, onTerkirim }: DaftarPenutupa
         <h2>Ajukan penutupan</h2>
         {galat === null ? null : (
           <Alert variant="danger" title={galat.kode === RC.penutupanMenunggu ? "Sudah ada pengajuan" : "Pengajuan belum terkirim"}>
-            {galat.pesan}
+            <PesanGalat galat={galat} />
           </Alert>
         )}
         <div className="bo-grid-2">
@@ -134,7 +135,7 @@ export function DaftarPenutupan({ csrfToken, klien, onTerkirim }: DaftarPenutupa
         <h2 id="judul-pengajuan">Pengajuan penutupan</h2>
         {galatMuat === null ? null : (
           <Alert variant="danger" title="Daftar gagal dimuat">
-            {galatMuat.pesan}
+            <PesanGalat galat={galatMuat} />
           </Alert>
         )}
         {item === null && galatMuat === null ? (

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.patient SET phone = $2, updated_at = now(), updated_by = NULL WHERE id = $1 AND deleted_at IS NULL AND anonymized_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f0b16caa9eb75a1010031e5af307118d8e165bd662f98ed9154a9ba6170dcbe7"
+}

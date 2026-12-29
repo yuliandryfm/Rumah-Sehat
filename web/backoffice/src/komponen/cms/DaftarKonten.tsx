@@ -26,6 +26,7 @@ import {
 import { DialogAlasan } from "./DialogAlasan.tsx";
 import { LayarTanpaAkses } from "./LayarTanpaAkses.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DaftarKontenProps {
   readonly csrfToken: string;
@@ -185,7 +186,7 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
       )}
       {galat === null ? null : (
         <Alert variant="danger" title="Tindakan gagal">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {hapusId === null ? null : (

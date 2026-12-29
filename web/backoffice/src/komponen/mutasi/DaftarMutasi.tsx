@@ -9,6 +9,7 @@ import { buatKlienMutasi, type Gagal, type KlienMutasi, type Mutasi, type Ringka
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
 import { DataDiperbarui, Halaman } from "../Halaman.tsx";
 import { PenandaMutasi } from "./bersama.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DaftarMutasiProps {
   readonly csrfToken: string;
@@ -167,7 +168,7 @@ export function DaftarMutasi({ csrfToken, klien }: DaftarMutasiProps) {
       </form>
       {galat === null ? null : (
         <Alert variant="danger" title="Daftar mutasi gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {item === null && galat === null ? (

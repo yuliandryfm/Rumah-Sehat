@@ -79,20 +79,22 @@ async function tiruVerifikator(p: Page): Promise<void> {
         queues: [
           { queue: "identity_verification", waiting_count: 47, oldest_waiting_since: items[0]?.submitted_at },
           { queue: "corporate_verification", waiting_count: 3, oldest_waiting_since: new Date(Date.now() - 26 * 3_600_000).toISOString() },
-          { queue: "corporate_access_recovery_intake", waiting_count: 3, oldest_waiting_since: new Date(Date.now() - 5 * 3_600_000).toISOString() },
+          { queue: "corporate_access_recovery_intake", waiting_count: 25, oldest_waiting_since: new Date(Date.now() - 5 * 3_600_000).toISOString() },
+          { queue: "corporate_access_recovery_new", waiting_count: 23, oldest_waiting_since: new Date(AS_OF.getTime() - 3 * 3_600_000).toISOString() },
           { queue: "corporate_access_recovery_approval", waiting_count: 1, oldest_waiting_since: new Date(Date.now() - 3 * 3_600_000).toISOString() },
         ],
       }),
     }),
   );
-  // TD-596: tab "Baru" berisi satu permintaan `new`; intake 3 = 1 Baru + 2 sudah diambil (Menunggu verifikasi).
+  // TD-596/bo33: antrean `new` = 23 (halaman pertama tab "Baru" hanya memuat sebagian, has_more); intake 25 = 23 Baru + 2
+  // sudah diambil (Menunggu verifikasi).
   await p.route(/\/bff\/backoffice\/v1\/corporate-access-recovery-requests\?.*status=new/, (r) =>
     r.fulfill({
       contentType: "application/json",
       body: amplop({
-        items: [{ request_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f3c10", corporate_legal_name: "PT Contoh Datauji", created_at: new Date(Date.now() - 2 * 3_600_000).toISOString() }],
-        has_more: false,
-        next_cursor: null,
+        items: [{ request_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f3c10", corporate_legal_name: "PT Contoh Datauji", created_at: new Date(AS_OF.getTime() - 3 * 3_600_000).toISOString() }],
+        has_more: true,
+        next_cursor: "kursor-uji",
       }),
     }),
   );
@@ -229,10 +231,11 @@ test("BERANDA-4: Verifikator: Beranda (cuplikan dengan data tiruan; tanpa kartu 
   await foto(p, "01-beranda-verifikator");
   await p.goto(`${E2E.backoffice()}/aplikasi/korporat`);
   await expect(p.getByRole("region", { name: "Verifikasi perusahaan" }).locator(".bo-q__besar")).toHaveText("3siap diverifikasi");
-  // TD-596: angka kartu Pemulihan = isi tab Baru (tujuan "Buka antrean"); permintaan yang sudah diambil disebut terpisah.
+  // TD-596/bo33: angka kartu Pemulihan = jumlah persis antrean `new` (isi tab Baru, tujuan "Buka antrean"), bukan "1+";
+  // Terlama dihitung terhadap as_of server (3 j), bukan jam peramban; yang sudah diambil disebut terpisah.
   const pemulihan = p.getByRole("region", { name: "Pemulihan akses HR" });
-  await expect(pemulihan.locator(".bo-q__besar")).toHaveText("1permintaan");
-  await expect(pemulihan.locator(".bo-q__lama")).toHaveText(/tab Baru · 2 lagi di tab Menunggu verifikasi$/);
+  await expect(pemulihan.locator(".bo-q__besar")).toHaveText("23permintaan");
+  await expect(pemulihan.locator(".bo-q__lama")).toHaveText("Terlama 3 j 00 m · tab Baru · 2 lagi di tab Menunggu verifikasi");
   await expect(p.locator(".bo-sebaran__atas")).toHaveText(/pekerjaan menunggu di 2 antrean Anda$/);
   // TD-596: "Data diperbarui" memakai as_of server, bukan jam peramban.
   await expect(p.locator(".bo-langsung b")).toHaveText(jamWibUji(AS_OF));

@@ -10,6 +10,7 @@ import {
   type RingkasanPerusahaan,
   type Saringan,
 } from "./model.ts";
+import { PESAN_SESI_BERAKHIR } from "../sesi.ts";
 
 export type { Gagal, Hasil };
 
@@ -32,7 +33,7 @@ export function galatUbahStatus(status: number, badan: unknown): Gagal {
 }
 
 const PESAN_STATUS: Record<number, string> = {
-  401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
+  401: PESAN_SESI_BERAKHIR,
   403: "Akun Anda tidak memiliki sub-peran Verifikator.",
   404: "Perusahaan tidak ditemukan atau sudah dihapus. Muat ulang daftar.",
   422: "Saringan tidak valid. Teks pencarian paling banyak 100 karakter.",

@@ -18,8 +18,9 @@
 //!   Wadah yang sudah dimusnahkan = `404` (isinya sudah tidak ada).
 //! - Hasil peserta pesanan korporat (US-1915; `GET /patient/v1/corporate-lab-results`, detail dan unduh lewat rute versi
 //!   yang sama): hanya untuk akun pasien yang tertaut ke peserta (ADR-028 butir 2) dan hanya setelah DIRILIS (kehadiran
-//!   berlaku Hadir dengan konfirmasi identitas di lokasi, AC4, UP-87; baris snapshot peserta aktif), diperiksa setiap
-//!   permintaan lewat `corporate::api`. Hasil yang belum dirilis, milik peserta lain, atau dibuka akun lain dijawab
+//!   berlaku Hadir dengan konfirmasi identitas di lokasi, AC4, UP-87), diperiksa setiap permintaan lewat
+//!   `corporate::api`. Peserta yang kemudian dihapus atau dianonimkan dari pesanan tetap melihat hasilnya yang sudah
+//!   dirilis (`[USER]` jawaban B, 2026-12-29); hanya kaitan perusahaan dan akses HR yang dicabut. Hasil yang belum dirilis, milik peserta lain, atau dibuka akun lain dijawab
 //!   `404` yang sama dengan "tidak ada" (AC2, KU-03); percobaan atas hasil yang ada dicatat E-05 hasil gagal. Audit sama
 //!   dengan US-902: membuka hasil sendiri tidak diaudit, unduh PDF dicatat E-12 sebelum URL terbit. HR, akun perusahaan,
 //!   dan admin Ruang Sehat tidak punya jalur baca (rute pasien saja; ADR-028 butir 3).

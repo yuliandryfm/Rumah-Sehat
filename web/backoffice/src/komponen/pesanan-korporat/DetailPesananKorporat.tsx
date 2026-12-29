@@ -25,6 +25,7 @@ import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
 import { KehadiranPesananKorporat } from "./KehadiranPesananKorporat.tsx";
 import { RingkasanHasilPesananKorporat } from "./RingkasanHasilPesananKorporat.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DetailPesananKorporatProps {
   readonly csrfToken: string;
@@ -82,7 +83,7 @@ export function DetailPesananKorporat({ csrfToken, pesananId, klien }: DetailPes
       </Halaman>
     ) : (
       <Alert variant="danger" title="Pesanan gagal dimuat">
-        {galat.pesan}
+        <PesanGalat galat={galat} />
       </Alert>
     );
   }
@@ -188,7 +189,7 @@ export function DetailPesananKorporat({ csrfToken, pesananId, klien }: DetailPes
   const galatSimpan =
     galatAksi === null ? null : (
       <Alert variant="danger" title={ubah ? "Jadwal tidak diubah" : "Jadwal tidak tersimpan"}>
-        {galatAksi.pesan}
+        <PesanGalat galat={galatAksi} />
       </Alert>
     );
 

@@ -13,6 +13,7 @@ import {
   type PerusahaanRingkas,
 } from "../../lib/data-perusahaan/model.ts";
 import { LABEL_STATUS_PERUSAHAAN } from "../../lib/perusahaan/model.ts";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 /** Salinan objek tanpa satu kunci (untuk membersihkan galat per isian). */
 function tanpa<T extends object>(o: T, k: keyof T): T {
@@ -153,7 +154,7 @@ export function FormTetapkanSuperAdmin({
       </form>
       {galat === null ? null : (
         <Alert variant="danger" title="Tindakan gagal">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {hasil === null || daftar !== null ? null : hasil.length === 0 ? (

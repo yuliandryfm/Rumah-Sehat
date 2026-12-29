@@ -5,6 +5,7 @@ import { Alert, Badge, Button, Dialog } from "@rs/ui";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { Gagal, HalamanRiwayat, Hasil } from "../../lib/keuangan-rekanan/klien.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 /** Satu baris riwayat berlaku-mulai yang sudah diberi label tampilan. */
 export interface BarisJadwal {
@@ -93,12 +94,12 @@ export function RiwayatJadwal({ benda, judulRiwayat, kosong, muatHalaman, batalk
         <Alert variant="warning" title="Jadwal belum dibatalkan">
           {galatBatal.kode === RC.konflikStatus
             ? `Jadwal ${benda} ini sudah mulai berlaku atau sudah dibatalkan orang lain. Riwayat sudah dimuat ulang.`
-            : galatBatal.pesan}
+            : <PesanGalat galat={galatBatal} />}
         </Alert>
       )}
       {galat === null ? null : (
         <Alert variant="danger" title="Riwayat gagal dimuat">
-          {galat.pesan}{" "}
+          <PesanGalat galat={galat} />{" "}
           <Button variant="text" onClick={() => void (baris === null ? muatAwal() : lanjut())}>
             Coba lagi
           </Button>
@@ -238,7 +239,7 @@ function DialogBatalJadwal({
     >
       {galat === null ? null : (
         <Alert variant="danger" title="Jadwal belum dibatalkan">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       <div className="rs-field">

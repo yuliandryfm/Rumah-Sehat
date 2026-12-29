@@ -1,5 +1,6 @@
 import { createBackofficeClient, bacaData, bacaGalat, bacaHalaman, type BackofficeComponents } from "@rs/api-client";
 import type { GalatIsian, HalamanSitus, JenisKonten, Kanal, Konten, PermintaanKonten, StatusTampil } from "./model.ts";
+import { PESAN_SESI_BERAKHIR } from "../sesi.ts";
 
 type S = BackofficeComponents["schemas"];
 
@@ -16,7 +17,7 @@ export type Hasil<T> = { readonly ok: true; readonly data: T } | Gagal;
 export const BASIS_BFF = "/bff";
 
 const PESAN_STATUS: Record<number, string> = {
-  401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
+  401: PESAN_SESI_BERAKHIR,
   403: "Akun Anda tidak memiliki sub-peran Konten untuk tindakan ini.",
   404: "Konten tidak ditemukan.",
   409: "Konten dalam status ini tidak dapat diubah. Buat versi baru.",

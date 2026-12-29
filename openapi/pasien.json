@@ -4257,7 +4257,7 @@
         "tags": [
           "lab-result"
         ],
-        "summary": "Hasil lab pemeriksaan korporat (MCU dari perusahaan) milik akun pemanggil sebagai peserta (US-1915 AC1, AC4): hanya\npeserta yang tertaut ke akun ini lewat undangan, dan hanya setelah klinik atau Layanan Pelanggan mencatat peserta\nhadir dengan identitas dicocokkan di lokasi layanan. Hasil yang belum memenuhi syarat itu tidak tampil. Hasil terbaru\nlebih dulu, masing-masing dengan semua versinya; tanpa nilai hasil. Nilai dan PDF dibuka lewat\n`GET /patient/v1/lab-result-versions/{version_id}` dan `POST .../download-url`. Berpaginasi kursor per hasil.",
+        "summary": "Hasil lab pemeriksaan korporat (MCU dari perusahaan) milik akun pemanggil sebagai peserta (US-1915 AC1, AC4): hanya\npeserta yang tertaut ke akun ini lewat undangan, dan hanya setelah klinik atau Layanan Pelanggan mencatat peserta\nhadir dengan identitas dicocokkan di lokasi layanan. Hasil yang belum memenuhi syarat itu tidak tampil. Hasil yang\nsudah tampil tetap tampil walau peserta kemudian dihapus atau dianonimkan dari pesanan perusahaan. Hasil terbaru\nlebih dulu, masing-masing dengan semua versinya; tanpa nilai hasil. Nilai dan PDF dibuka lewat\n`GET /patient/v1/lab-result-versions/{version_id}` dan `POST .../download-url`. Berpaginasi kursor per hasil.",
         "operationId": "corporate_lab_result_list",
         "parameters": [
           {
@@ -13380,6 +13380,7 @@
               "string",
               "null"
             ],
+            "description": "Nomor HP, hanya baca: nomor WhatsApp terverifikasi untuk masuk, disalin otomatis sesudah nomor itu diikat di\naktivasi atau pemulihan nomor (KEPUTUSAN-752 satu nomor). `null` sampai salinan pertama selesai (beberapa detik\nsesudah aktivasi).",
             "example": "+6281234567890"
           },
           "sex": {
@@ -14757,7 +14758,7 @@
       },
       "UpdateProfileRequest": {
         "type": "object",
-        "description": "Simpan profil (US-105 AC1, AC1a, AC1b). Penggantian penuh: `phone` yang tidak dikirim atau `null`\nmengosongkan nomor HP. Perubahan NIK bukan lewat sini (US-106).",
+        "description": "Simpan profil (US-105 AC1, AC1a, AC1b). Nama, tanggal lahir, dan jenis kelamin diganti penuh. Nomor HP tidak\ndiubah lewat sini (KEPUTUSAN-752 satu nomor): `phone` boleh tidak dikirim. Perubahan NIK bukan lewat sini (US-106).",
         "required": [
           "full_name",
           "birth_date",
@@ -14781,7 +14782,7 @@
               "string",
               "null"
             ],
-            "description": "Spasi dan tanda hubung dibuang; awalan `+62` atau `0`; 8-13 digit setelah kode negara; disimpan\nsebagai `+62...`.",
+            "description": "Hanya baca (KEPUTUSAN-752 satu nomor, TD-460): nomor HP profil adalah nomor WhatsApp terverifikasi untuk masuk\ndan disalin otomatis sesudah nomor itu diikat (aktivasi atau pemulihan nomor). Tidak dikirim atau `null` = tidak\nberubah (tidak lagi mengosongkan). Dikirim = harus nomor yang sama dengan `phone` di profil (bentuk ketikan\napa pun, mis. `0812...` atau `+62812...`); nomor lain atau tidak valid = `422` field `phone` kode `read_only`.",
             "example": "0812-3456-7890"
           },
           "sex": {

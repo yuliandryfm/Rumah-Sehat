@@ -57,8 +57,9 @@ export interface DataAntrean {
   readonly pemulihanTab?: string;
   /**
    * Permintaan pemulihan yang sudah diambil Layanan Pelanggan (`awaiting_verification`, tab "Menunggu verifikasi"), di
-   * luar angka tab "Baru" (TD-596). Hanya bila tab bawaan "Baru", daftar halaman pertama lengkap, dan ringkasan tahap
-   * Layanan Pelanggan (`new` + `awaiting_verification`) tersedia; selain itu tidak ada (tanpa angka karangan).
+   * luar angka tab "Baru" (TD-596). Hanya bila tab bawaan "Baru" dan ringkasan tahap Layanan Pelanggan (`new` +
+   * `awaiting_verification`) tersedia: persis = intake dikurangi antrean `corporate_access_recovery_new`; tanpa antrean
+   * `new` (API lama), dari daftar tab "Baru" hanya bila halaman pertama lengkap. Selain itu tidak ada (tanpa angka karangan).
    */
   readonly pemulihanDiambil?: number;
   readonly persetujuan?: readonly ItemPersetujuan[] | null;
@@ -80,6 +81,11 @@ export interface DataAntrean {
    * sah; selain itu jam peramban saat dimuat (sub-peran tanpa ringkasan antrean atau ringkasan gagal).
    */
   readonly waktuData?: number;
+  /**
+   * `as_of` server dari `work-queue-summary` (ms epoch) bila ada dan sah: dasar lama tunggu kartu Pemulihan akses HR
+   * (bo33), supaya "Terlama" tidak bergantung jam peramban. Tidak ada bila ringkasan tidak dimuat, gagal, atau tidak sah.
+   */
+  readonly asOfServer?: number;
 }
 
 export interface NilaiAntrean {
@@ -151,13 +157,23 @@ export async function muatData(
     invoice ? aman(() => klien.invoiceTerlambat()) : undefined,
   ]);
   const antrean = (kode: KodeAntrean): AntreanApi | undefined => ringkas?.queues.find((q) => q.queue === kode);
-  // TD-596 (KEPUTUSAN usulan bo32): angka kartu sama dengan isi tab tujuan. Tab "Terverifikasi" = antrean tahap
-  // Verifikator (`verified`), jadi jumlah persis dari ringkasan. Tab "Baru" hanya memuat `new`, sedangkan ringkasan tahap
-  // Layanan Pelanggan menghitung `new` + `awaiting_verification`: angka diambil dari daftar tab "Baru" (persis bila satu
-  // halaman, "20+" bila lebih), dan selisihnya ditampilkan terpisah sebagai permintaan yang sudah diambil.
-  const kodePemulihan: KodeAntrean | null = tab?.kunci === "verified" ? "corporate_access_recovery_approval" : null;
+  // TD-596 (KEPUTUSAN usulan bo32/bo33): angka kartu sama dengan isi tab tujuan. Tab "Terverifikasi" = antrean tahap
+  // Verifikator (`verified`); tab "Baru" = antrean `corporate_access_recovery_new` (hanya `new`). Keduanya jumlah persis
+  // dan tertua dari ringkasan. Selisih intake (`new` + `awaiting_verification`) dikurangi `new` ditampilkan terpisah
+  // sebagai permintaan yang sudah diambil. Cadangan bila API belum mengirim antrean `new`: angka dari daftar tab "Baru"
+  // (persis bila satu halaman, "20+" bila lebih) dan selisih hanya bila daftar lengkap.
   const intake = tab?.kunci === "new" ? antrean("corporate_access_recovery_intake") : undefined;
-  const diambil = intake !== undefined && c !== undefined && c !== null && !c.hasMore ? Math.max(0, intake.waiting_count - c.items.length) : undefined;
+  const baru = tab?.kunci === "new" ? antrean("corporate_access_recovery_new") : undefined;
+  const kodePemulihan: KodeAntrean | null =
+    tab?.kunci === "verified" ? "corporate_access_recovery_approval" : baru === undefined ? null : "corporate_access_recovery_new";
+  const diambil =
+    intake === undefined
+      ? undefined
+      : baru !== undefined
+        ? Math.max(0, intake.waiting_count - baru.waiting_count)
+        : c !== undefined && c !== null && !c.hasMore
+          ? Math.max(0, intake.waiting_count - c.items.length)
+          : undefined;
   const asOf = ringkas === undefined || ringkas === null ? Number.NaN : Date.parse(ringkas.as_of);
   const dimuat = sekarang();
   const finance = antrean("finance_approval");
@@ -176,6 +192,7 @@ export async function muatData(
       : {}),
     dimuatPada: dimuat,
     waktuData: Number.isFinite(asOf) ? asOf : dimuat,
+    ...(Number.isFinite(asOf) ? { asOfServer: asOf } : {}),
   };
 }
 

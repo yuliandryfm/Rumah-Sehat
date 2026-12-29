@@ -18,6 +18,7 @@ import {
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { DialogKirimUlang, DialogTransferManual } from "./DialogTindakLanjut.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface TindakLanjutRefundProps {
   readonly csrfToken: string;
@@ -157,7 +158,7 @@ export function TindakLanjutRefund({ csrfToken, klien }: TindakLanjutRefundProps
       </div>
       {galat === null ? null : (
         <Alert variant="danger" title="Daftar refund gagal dimuat">
-          {galat.pesan}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
       {item === null && galat === null ? (

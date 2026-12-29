@@ -12,6 +12,7 @@ import { formatTanggal } from "../../lib/verifikasi/model.ts";
 import { Penanda } from "../mutasi/bersama.tsx";
 import { Halaman } from "../Halaman.tsx";
 import { FakturPajakInvoice } from "./FakturPajakInvoice.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DetailInvoiceKorporatProps {
   readonly csrfToken: string;
@@ -54,7 +55,7 @@ export function DetailInvoiceKorporat({ csrfToken, invoiceId, klien, klienFaktur
       </Halaman>
     ) : (
       <Alert variant="danger" title="Invoice gagal dimuat">
-        {galat.pesan}
+        <PesanGalat galat={galat} />
       </Alert>
     );
   }

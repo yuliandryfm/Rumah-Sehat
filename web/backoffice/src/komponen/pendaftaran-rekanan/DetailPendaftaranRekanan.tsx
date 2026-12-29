@@ -22,6 +22,7 @@ import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { DialogAlasan } from "./DialogAlasan.tsx";
 import { SyaratTampil } from "./SyaratTampil.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DetailPendaftaranRekananProps {
   readonly csrfToken: string;
@@ -192,7 +193,7 @@ export function DetailPendaftaranRekanan({
           <Card loading aria-label="Memuat rekanan" />
         ) : (
           <Alert variant="danger" title="Rekanan gagal dimuat">
-            {galat.pesan}
+            <PesanGalat galat={galat} />
           </Alert>
         )}
       </Halaman>
@@ -314,7 +315,7 @@ export function DetailPendaftaranRekanan({
         ) : null}
         {galatDok === null ? null : (
           <Alert variant="danger" title="Dokumen gagal dibuka">
-            {galatDok.pesan}
+            <PesanGalat galat={galatDok} />
           </Alert>
         )}
         {galatAksi === null ? null : (
@@ -546,7 +547,7 @@ export function DetailPendaftaranRekanan({
       >
         {galatHapus === null ? null : (
           <Alert variant="danger" title="Pendaftaran tidak dapat dihapus">
-            {galatHapus.pesan}
+            <PesanGalat galat={galatHapus} />
           </Alert>
         )}
         <div className="rs-field">

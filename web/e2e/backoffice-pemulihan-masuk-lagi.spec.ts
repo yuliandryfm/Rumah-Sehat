@@ -87,4 +87,37 @@ test("ML-2 (negatif): antrean 500 menampilkan galat tanpa tautan Masuk lagi", as
   await halaman.goto(`${E2E.backoffice()}/pemulihan-akses`);
   await expect(halaman.getByRole("alert").filter({ hasText: "Antrean gagal dimuat" })).toBeVisible();
   await expect(halaman.getByRole("link", { name: "Masuk lagi" })).toHaveCount(0);
+  await halaman.unroute(ANTREAN);
+});
+
+// TD-2814: pola yang sama di layar lain (Pesanan korporat, Layanan Pelanggan) lewat PesanGalat bersama.
+const PESANAN = /\/bff\/backoffice\/v1\/corporate-orders(\?.*)?$/;
+
+/** Daftar pesanan korporat dijawab `status` (GET saja; metode lain diteruskan). */
+async function jawabPesanan(status: number): Promise<void> {
+  await halaman.unroute(PESANAN);
+  await halaman.route(PESANAN, (r) =>
+    r.request().method() === "GET"
+      ? r.fulfill({ status, contentType: "application/json", body: JSON.stringify({ error: { code: status === 401 ? RC.belumLogin : RC.galatSistem, message: "x" } }) })
+      : r.continue(),
+  );
+}
+
+test("ML-3 (TD-2814): daftar Pesanan korporat 401 menampilkan Masuk lagi dengan return_to jalur halaman", async () => {
+  test.setTimeout(120_000);
+  await jawabPesanan(401);
+  await halaman.goto(`${E2E.backoffice()}/pesanan-korporat`);
+  const alert = halaman.getByRole("alert").filter({ hasText: "Daftar pesanan gagal dimuat" });
+  await expect(alert).toContainText("Sesi Anda berakhir. Masuk lagi untuk melanjutkan.");
+  await expect(alert.getByRole("link", { name: "Masuk lagi" })).toHaveAttribute("href", "/auth/login?return_to=%2Fpesanan-korporat");
+  await foto("pesanan-korporat-401-masuk-lagi");
+});
+
+test("ML-4 (negatif, TD-2814): daftar Pesanan korporat 500 tanpa tautan Masuk lagi", async () => {
+  test.setTimeout(120_000);
+  await jawabPesanan(500);
+  await halaman.goto(`${E2E.backoffice()}/pesanan-korporat`);
+  await expect(halaman.getByRole("alert").filter({ hasText: "Daftar pesanan gagal dimuat" })).toBeVisible();
+  await expect(halaman.getByRole("link", { name: "Masuk lagi" })).toHaveCount(0);
+  await halaman.unroute(PESANAN);
 });

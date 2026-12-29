@@ -1,6 +1,7 @@
 import { createBackofficeClient, RC, bacaData, bacaGalat, bacaHalaman } from "@rs/api-client";
 import { BASIS_BFF, type Gagal, type Hasil, type OpsiKlien } from "../verifikasi/klien.ts";
 import { queryDariFilter, type DetailAudit, type FilterAudit, type ItemAudit, type StatusSinkron } from "./model.ts";
+import { PESAN_SESI_BERAKHIR } from "../sesi.ts";
 
 export type { Gagal, Hasil };
 
@@ -8,7 +9,7 @@ export type { Gagal, Hasil };
 export const KODE_CSRF_DITOLAK = RC.csrfDitolak;
 
 const PESAN_STATUS: Record<number, string> = {
-  401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
+  401: PESAN_SESI_BERAKHIR,
   403: "Akun Anda bukan Auditor atau Super Admin, jadi tidak dapat membuka Audit Log.",
   404: "Event tidak ditemukan.",
   422: "Filter tidak valid. Periksa isian waktu, ID, dan alamat IP lalu coba lagi.",

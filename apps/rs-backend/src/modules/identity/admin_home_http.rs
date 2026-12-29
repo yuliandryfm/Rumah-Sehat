@@ -85,6 +85,9 @@ pub(super) enum StaffWorkQueueCode {
     /// Pemulihan akses HR berstatus `new` atau `awaiting_verification`: menunggu Layanan Pelanggan
     /// (`GET /backoffice/v1/corporate-access-recovery-requests`; Layanan Pelanggan dan Verifikator).
     CorporateAccessRecoveryIntake,
+    /// Pemulihan akses HR berstatus `new` saja: belum diambil, isi tab "Baru" daftar pemulihan (TD-596; Layanan
+    /// Pelanggan dan Verifikator). Bagian dari `corporate_access_recovery_intake`, yang tetap dikirim untuk kompatibilitas.
+    CorporateAccessRecoveryNew,
     /// Pemulihan akses HR berstatus `verified`: menunggu keputusan Verifikator (Layanan Pelanggan dan Verifikator).
     CorporateAccessRecoveryApproval,
     /// Persetujuan orang kedua Keuangan: mutasi, alokasi, pembalik (`GET /backoffice/v1/finance-approvals`; Keuangan
@@ -101,6 +104,7 @@ impl From<QueueKind> for StaffWorkQueueCode {
             QueueKind::IdentityVerification => Self::IdentityVerification,
             QueueKind::CorporateVerification => Self::CorporateVerification,
             QueueKind::AccessRecoveryIntake => Self::CorporateAccessRecoveryIntake,
+            QueueKind::AccessRecoveryNew => Self::CorporateAccessRecoveryNew,
             QueueKind::AccessRecoveryApproval => Self::CorporateAccessRecoveryApproval,
             QueueKind::FinanceApproval => Self::FinanceApproval,
             QueueKind::PartnerIntegrationDisrupted => Self::PartnerIntegrationDisrupted,
@@ -129,7 +133,7 @@ pub(super) struct StaffWorkQueueSummaryDto {
     #[schema(format = DateTime, example = "2026-12-08T03:00:00Z")]
     as_of: String,
     /// Antrean yang boleh dilihat pemanggil, urutan tetap: verifikasi identitas, verifikasi perusahaan, pemulihan akses
-    /// (tahap Layanan Pelanggan, tahap Verifikator), persetujuan Keuangan.
+    /// (tahap Layanan Pelanggan, bagian `new` saja, tahap Verifikator), persetujuan Keuangan, integrasi rekanan Terganggu.
     queues: Vec<StaffWorkQueueDto>,
 }
 

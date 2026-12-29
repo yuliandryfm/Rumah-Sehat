@@ -18,8 +18,13 @@
 //! `korporat` ditolak di rute pasien, dan tidak ada rute HR yang mengembalikan nilai hasil lengkap), admin Ruang Sehat
 //! (ditolak), kehadiran tanpa konfirmasi identitas / Tidak hadir / belum dicatat / dikoreksi menjadi Tidak hadir (hasil
 //! ditahan), peserta belum tertaut atau tertaut ganda (`409 3225` tanpa efek, PT-71 bawaan aman), peserta dihapus
-//! (penerimaan `422` dan hasil yang sudah ada tidak tampil lagi), peserta pesanan klinik lain (`422` sama), pesanan
-//! belum Terjadwal (`409 3225`), konfirmasi identitas untuk peserta Tidak hadir (`422`).
+//! (penerimaan `422`), peserta pesanan klinik lain (`422` sama), pesanan belum Terjadwal (`409 3225`), konfirmasi
+//! identitas untuk peserta Tidak hadir (`422`).
+//!
+//! Peserta dihapus atau dianonimkan dari pesanan (TD-2704, `[USER]` jawaban B Telegram 2026-12-29): hasil yang sudah
+//! dirilis tetap tampil di akun pasien tertaut dan DEK wadahnya tidak dimusnahkan; HR perusahaan itu tidak lagi melihat
+//! ringkasan maupun nama peserta, HR perusahaan lain tetap `404`; hasil yang masih ditahan tetap ditahan karena
+//! kehadirannya tidak dapat dicatat lagi (`422`), dan koreksi dari klinik ditolak (`422`).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -1592,7 +1597,8 @@ async fn intake_rejects_unlinked_deleted_foreign_and_unscheduled_participants() 
         .await;
     assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
 
-    // Hasil yang sudah dirilis tidak tampil lagi setelah baris snapshot peserta dihapus; hasil baru ditolak 422.
+    // Hasil yang sudah dirilis TETAP tampil setelah baris snapshot peserta dihapus (`[USER]` jawaban B, 2026-12-29);
+    // hasil baru untuk peserta itu ditolak 422.
     let r = w
         .send(
             &clinic,
@@ -1611,9 +1617,9 @@ async fn intake_rejects_unlinked_deleted_foreign_and_unscheduled_participants() 
     .execute(&w.owner)
     .await
     .unwrap();
-    assert!(items(&w.patient_get(&dewi_account, LIST).await).is_empty());
+    assert_eq!(items(&w.patient_get(&dewi_account, LIST).await).len(), 1);
     let r = w.patient_get(&dewi_account, &detail_path(v1)).await;
-    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    assert_eq!(r.status, 200, "{}", r.body);
     let r = w
         .send(
             &clinic,
@@ -1621,6 +1627,231 @@ async fn intake_rejects_unlinked_deleted_foreign_and_unscheduled_participants() 
         )
         .await;
     assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
+}
+
+// trace: TD-2704 (`[USER]` jawaban B Telegram 2026-12-29: hasil lab peserta korporat tetap tampil di akun pasien sesudah
+// peserta dihapus atau dianonimkan dari pesanan; hanya kaitan perusahaan dan akses HR yang dicabut; DEK hasil tidak
+// dimusnahkan karena itu), KEPUTUSAN-3106 (HR: tanpa nama, tanpa ringkasan), ADR-028 butir 1 dan 3 (tenant, tanpa jalur
+// baca HR), ADR-013; KEPUTUSAN-3964 (hasil yang masih ditahan tetap ditahan, koreksi ditolak)
+#[tokio::test]
+async fn removed_or_anonymized_participants_keep_released_results_while_hr_loses_access() {
+    let w = world().await;
+    let (c, b, cs, clinic) = w.ready().await;
+    let marker = random_hex(3);
+    let hapus = w.member(&c, b.order, "Hapus Hasil", Some("EMP-HH1")).await;
+    let anonim = w.member(&c, b.order, "Anonim Hasil", Some("EMP-AH1")).await;
+    let tahan = w.member(&c, b.order, "Tahan Hasil", Some("EMP-TH1")).await;
+    let hapus_p = w.linked(&c, b.order, hapus).await;
+    let anonim_p = w.linked(&c, b.order, anonim).await;
+    let tahan_p = w.linked(&c, b.order, tahan).await;
+    for (m, external) in [
+        (hapus, "MCU-HH-1"),
+        (anonim, "MCU-AH-1"),
+        (tahan, "MCU-TH-1"),
+    ] {
+        let slot = w.uploaded(&clinic, &pdf(external)).await;
+        let r = w
+            .send(
+                &clinic,
+                &result_body(m, external, Some(values(&marker)), Some(&slot)),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+    for p in [&hapus_p, &anonim_p, &tahan_p] {
+        w.consent(p, b.order, "granted").await;
+    }
+    // Dua peserta dirilis; satu Hadir tanpa konfirmasi identitas (ditahan).
+    let r = w
+        .attend_id(
+            &cs,
+            b.order,
+            &[
+                (hapus, "attended", true),
+                (anonim, "attended", true),
+                (tahan, "attended", false),
+            ],
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &format!(
+                "/backoffice/v1/corporate-orders/{}/result-summaries",
+                b.order
+            ),
+            &json!({"records": [
+                {"participant_ref": hapus.reference.to_string(), "conclusion": "fit"},
+                {"participant_ref": anonim.reference.to_string(), "conclusion": "fit"}
+            ]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let summary_list = format!("/v1/corporate/orders/{}/result-summaries", b.order);
+    let summary_export = format!("/v1/corporate/orders/{}/result-summary-export", b.order);
+    let summary_of = |m: Member| {
+        format!(
+            "/v1/corporate/orders/{}/result-summaries/{}",
+            b.order, m.participant
+        )
+    };
+    // Sebelum dihapus: HR melihat kesimpulan (persetujuan aktif), pasien melihat hasilnya.
+    for m in [hapus, anonim] {
+        let r = w.get("korporat", &c.hr, &summary_of(m)).await;
+        assert_eq!(r.json()["data"]["conclusion"], json!("fit"), "{}", r.body);
+    }
+    for p in [&hapus_p, &anonim_p] {
+        assert_eq!(items(&w.patient_get(p, LIST).await).len(), 1);
+    }
+    let (h_result, h_v1, _) = w.versions_of(b.order, hapus).await[0];
+    let (a_result, a_v1, _) = w.versions_of(b.order, anonim).await[0];
+    let (_, t_v1, _) = w.versions_of(b.order, tahan).await[0];
+
+    // Penanda yang diisi pekerja privasi (TD-1840) pada snapshot pesanan: dihapus, dianonimkan, dan dihapus selagi ditahan.
+    for m in [hapus, tahan] {
+        sqlx::query(
+            "UPDATE app.corporate_order_participant SET deleted_at = now(), delete_reason = 'Uji hapus' WHERE id = $1",
+        )
+        .bind(m.reference)
+        .execute(&w.owner)
+        .await
+        .unwrap();
+    }
+    sqlx::query("UPDATE app.corporate_order_participant SET anonymized_at = now() WHERE id = $1")
+        .bind(anonim.reference)
+        .execute(&w.owner)
+        .await
+        .unwrap();
+
+    // Pasien: hasil yang sudah dirilis tetap tampil (daftar, nilai, unduh PDF).
+    for (p, result, v1) in [(&hapus_p, h_result, h_v1), (&anonim_p, a_result, a_v1)] {
+        let got = items(&w.patient_get(p, LIST).await);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0]["id"], json!(result.to_string()));
+        let r = w.patient_get(p, &detail_path(v1)).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(
+            r.json()["data"]["tests"][0]["display"],
+            json!(format!("Hemoglobin {marker}"))
+        );
+        let r = w.patient_download(p, v1).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+    // Akun pasien lain tetap 404 untuk hasil peserta yang sudah dihapus atau dianonimkan.
+    let other_patient = w.patient().await;
+    for v1 in [h_v1, a_v1] {
+        let r = w.patient_get(&other_patient, &detail_path(v1)).await;
+        assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    }
+
+    // Hasil yang masih ditahan saat peserta dihapus tetap ditahan: kehadirannya tidak dapat dicatat lagi lewat Back
+    // Office maupun klinik (422 tanpa efek), dan pasien tetap 404.
+    let r = w
+        .attend_id(&cs, b.order, &[(tahan, "attended", true)])
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
+    let r = w.attend_partner(&clinic, tahan, "attended", true).await;
+    assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
+    assert!(items(&w.patient_get(&tahan_p, LIST).await).is_empty());
+    let r = w.patient_get(&tahan_p, &detail_path(t_v1)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    // Koreksi dari klinik untuk peserta yang dihapus ditolak 422 tanpa versi baru.
+    let mut corr = result_body(hapus, "MCU-HH-1", Some(values(&marker)), None);
+    corr["correction_reason"] = json!("Koreksi satuan");
+    let r = w.send(&clinic, &corr).await;
+    assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
+    assert_eq!(w.versions_of(b.order, hapus).await.len(), 1);
+
+    // HR perusahaan yang sama: peserta tampil tanpa nama dan tanpa kesimpulan di daftar dan detail; tidak ada rute HR
+    // yang membawa nama, kesimpulan, nilai, atau ID hasil peserta itu.
+    let secrets = [
+        "Hapus Hasil",
+        "EMP-HH1",
+        "Anonim Hasil",
+        "EMP-AH1",
+        "Tahan Hasil",
+        "EMP-TH1",
+    ];
+    let list = w.get("korporat", &c.hr, &summary_list).await;
+    assert_eq!(list.status, 200, "{}", list.body);
+    for m in [hapus, anonim, tahan] {
+        let item = list.json()["data"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["participant_id"] == json!(m.participant.to_string()))
+            .unwrap_or_else(|| panic!("peserta tidak ada: {}", list.body))
+            .clone();
+        assert_eq!(
+            (&item["registered"], &item["full_name"], &item["conclusion"]),
+            (&json!(false), &Value::Null, &Value::Null),
+            "{item}"
+        );
+        let detail = w.get("korporat", &c.hr, &summary_of(m)).await;
+        assert_eq!(detail.status, 200, "{}", detail.body);
+        assert_eq!(detail.json()["data"], item);
+    }
+    let mut hr_paths = vec![
+        summary_list.clone(),
+        summary_export.clone(),
+        summary_of(hapus),
+        summary_of(anonim),
+        format!("/v1/corporate/orders/{}/attendance", b.order),
+        format!("/v1/corporate/orders/{}/attendance-export", b.order),
+        format!("/v1/corporate/orders/{}/participants", b.order),
+    ];
+    let leaks = [
+        marker.clone(),
+        "\"fit\"".to_string(),
+        "Fit".to_string(),
+        h_v1.to_string(),
+        a_v1.to_string(),
+        h_result.to_string(),
+        a_result.to_string(),
+    ];
+    for path in &hr_paths {
+        let r = w.get("korporat", &c.hr, path).await;
+        assert_eq!(r.status, 200, "{path}: {}", r.body);
+        for leaked in leaks.iter().map(String::as_str).chain(secrets) {
+            assert!(
+                !r.body.contains(leaked),
+                "{path} membocorkan {leaked}: {}",
+                r.body
+            );
+        }
+    }
+    // Back Office: rekap kehadiran tanpa nilai hasil.
+    let r = w.get("admin", &cs, &path_attendance(b.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(!r.body.contains(&marker));
+
+    // HR perusahaan lain: 404 3001 untuk daftar, ekspor, dan detail peserta yang dihapus/dianonimkan.
+    let other = w.company().await;
+    hr_paths.truncate(4);
+    for path in &hr_paths {
+        let r = w.get("korporat", &other.hr, path).await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (404, "3001"),
+            "{path}: {}",
+            r.body
+        );
+        assert!(!r.body.contains(&marker));
+    }
+
+    // Tidak ada DEK hasil yang dimusnahkan karena penghapusan atau anonimisasi peserta.
+    let (results, shredded): (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE k.shredded_at IS NOT NULL OR k.wrapped_dek IS NULL \
+                                            OR k.shred_reason IS NOT NULL) \
+           FROM app.lab_result r JOIN app.data_key k ON k.id = r.data_key_id WHERE r.corporate_order_id = $1",
+    )
+    .bind(b.order)
+    .fetch_one(&w.owner)
+    .await
+    .unwrap();
+    assert_eq!((results, shredded), (3, 0));
 }
 
 // trace: TD-2701 (pemberitahuan saat hasil yang ditahan dirilis), US-1915 AC4, UP-87; AB-73 (notifikasi tanpa nilai);

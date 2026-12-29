@@ -14,6 +14,7 @@ import { formatRupiah, formatSelisih, labelPemicu, labelPenyedia, labelStatus, l
 import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman, UbinKaca } from "../Halaman.tsx";
 import { BatasRekonsiliasi } from "./BatasRekonsiliasi.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DetailRekonsiliasiProps {
   readonly csrfToken: string;
@@ -173,7 +174,7 @@ export function DetailRekonsiliasi({ csrfToken, putaranId, klien }: DetailRekons
       </Halaman>
     ) : (
       <Alert variant="danger" title="Rekonsiliasi gagal dimuat">
-        {galat.pesan}
+        <PesanGalat galat={galat} />
       </Alert>
     );
   }

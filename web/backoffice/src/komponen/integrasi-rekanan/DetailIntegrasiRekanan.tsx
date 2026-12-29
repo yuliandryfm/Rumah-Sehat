@@ -8,6 +8,7 @@ import { buatKlienIntegrasi, type DetailIntegrasi, type Gagal, type KlienIntegra
 import { BATAS_ALASAN, KET_STATUS, badgeIntegrasi, galatAlasan, labelArah, labelPesan, lamaSejak, waktuWib } from "../../lib/integrasi-rekanan/model.ts";
 import { labelIntegrasi, labelJenis, labelSumber, statusRekanan } from "../../lib/pendaftaran-rekanan/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface DetailIntegrasiRekananProps {
   readonly csrfToken: string;
@@ -19,7 +20,7 @@ export interface DetailIntegrasiRekananProps {
 function GalatAlert({ galat, judul }: { readonly galat: Gagal | null; readonly judul: string }) {
   return galat === null ? null : (
     <Alert variant="danger" title={judul}>
-      {galat.pesan}
+      <PesanGalat galat={galat} />
     </Alert>
   );
 }

@@ -24,6 +24,7 @@ import {
 import { formatRupiah, uraiHarga } from "../../lib/katalog/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { PesanGalat } from "../PesanGalat.tsx";
 
 export interface BiayaPembayaranProps {
   readonly csrfToken: string;
@@ -150,7 +151,7 @@ function PanelSegmen({ segmen, api }: { readonly segmen: Segmen; readonly api: K
       )}
       {galat === null ? null : (
         <Alert variant="danger" title="Tarif gagal dimuat">
-          {galat.status === 403 ? "Menu ini hanya untuk sub-peran Keuangan." : galat.pesan}
+          {galat.status === 403 ? "Menu ini hanya untuk sub-peran Keuangan." : <PesanGalat galat={galat} />}
         </Alert>
       )}
       {tarif === null ? null : (

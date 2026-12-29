@@ -5,6 +5,8 @@ import { Alert, Button, Dialog, FileInput } from "@rs/ui";
 import { useEffect, useId, useRef, useState } from "react";
 import { periksaGambar, type KlienKatalog } from "../../lib/katalog/klien.ts";
 import type { JenisLayanan } from "../../lib/katalog/model.ts";
+import { PesanGalat } from "../PesanGalat.tsx";
+import type { GalatTampil } from "../../lib/sesi.ts";
 
 /**
  * URL objek (`blob:`) untuk gambar paket setiap jenis layanan yang punya gambar, dibaca lewat BFF bertoken CSRF
@@ -83,7 +85,7 @@ export function DialogGambarPaket({ jenis, urlSekarang, api, onTutup, onSelesai 
   const [berkas, setBerkas] = useState<File | null>(null);
   const [urlBaru, setUrlBaru] = useState<string | null>(null);
   const [galatBerkas, setGalatBerkas] = useState<string | null>(null);
-  const [galat, setGalat] = useState<string | null>(null);
+  const [galat, setGalat] = useState<GalatTampil | null>(null);
   const [sibuk, setSibuk] = useState<"simpan" | "lepas" | null>(null);
   const adaGambar = typeof jenis.image_id === "string" && jenis.image_id !== "";
 
@@ -122,7 +124,7 @@ export function DialogGambarPaket({ jenis, urlSekarang, api, onTutup, onSelesai 
     const h = await api.unggahGambar(jenis.service_type_id, berkas);
     setSibuk(null);
     if (!h.ok) {
-      setGalat(h.pesan);
+      setGalat(h);
       return;
     }
     onSelesai(`Gambar paket ${jenis.name} disimpan. Kartu katalog HR untuk layanan ini memakai gambar baru.`);
@@ -135,7 +137,7 @@ export function DialogGambarPaket({ jenis, urlSekarang, api, onTutup, onSelesai 
     const h = await api.lepasGambar(jenis.service_type_id);
     setSibuk(null);
     if (!h.ok) {
-      setGalat(h.pesan);
+      setGalat(h);
       return;
     }
     onSelesai(`Gambar paket ${jenis.name} dilepas. Kartu katalog HR kembali memakai ilustrasi bawaan.`);
@@ -224,7 +226,7 @@ export function DialogGambarPaket({ jenis, urlSekarang, api, onTutup, onSelesai 
       </div>
       {galat === null ? null : (
         <Alert variant="danger" title="Gambar belum tersimpan">
-          {galat}
+          <PesanGalat galat={galat} />
         </Alert>
       )}
     </Dialog>
