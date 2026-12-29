@@ -9,8 +9,9 @@
 //! - `http.rs`, `dto.rs`: `GET`/`PUT /patient/v1/corporate-services/{corporate_order_id}/result-sharing-consent`;
 //! - `repo.rs`: SQL.
 //!
-//! Pembaca persetujuan aktif untuk HR (US-1914, fungsi akses sensitif ADR-028 butir 3) belum ada: dibuat bersama
-//! ringkasan hasil (PT-65).
+//! Pembaca persetujuan aktif untuk HR (US-1914) ada di `order/result_summary.rs` (`shared_rows`). Memberi persetujuan
+//! dan pembacaan HR sama-sama digerbang identitas akun tertaut yang cocok dengan snapshot peserta (temuan keamanan k33
+//! lanjutan, AB-87; lihat `service.rs` langkah 1).
 
 mod dto;
 mod http;

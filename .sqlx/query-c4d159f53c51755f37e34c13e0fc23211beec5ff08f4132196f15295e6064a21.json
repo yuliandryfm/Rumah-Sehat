@@ -1,0 +1,119 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT p.corporate_order_id, p.corporate_participant_id,\n                  r.care_recipient_id AS \"care_recipient_id!\", n.order_number AS \"order_number?\",\n                  c.legal_name AS company_name, l.service_name AS \"service_name?\",\n                  p.full_name, p.birth_date, (p.anonymized_at IS NOT NULL) AS \"anonymized!\"\n           FROM app.corporate_invitation_response r\n           JOIN app.corporate_invitation i\n             ON i.id = r.corporate_invitation_id AND i.corporate_client_id = r.corporate_client_id\n           JOIN app.corporate_order_participant p\n             ON p.corporate_order_id = i.corporate_order_id AND p.corporate_participant_id = i.corporate_participant_id\n            AND p.corporate_client_id = i.corporate_client_id\n           JOIN app.corporate_client c ON c.id = p.corporate_client_id\n           JOIN app.corporate_order_attendance a\n             ON a.corporate_order_id = p.corporate_order_id AND a.corporate_participant_id = p.corporate_participant_id\n            AND a.corporate_client_id = p.corporate_client_id\n           LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = p.corporate_order_id\n           LEFT JOIN app.corporate_order_number n ON n.corporate_order_id = p.corporate_order_id\n           WHERE r.account_id = $1 AND r.decision = 'accepted' AND r.care_recipient_id IS NOT NULL\n             AND a.status = 'attended' AND a.identity_confirmed\n             AND NOT EXISTS (SELECT 1 FROM app.corporate_order_attendance x\n                              WHERE x.previous_id = a.id AND x.corporate_order_id = a.corporate_order_id\n                                AND x.corporate_participant_id = a.corporate_participant_id)\n             AND NOT EXISTS (SELECT 1 FROM app.corporate_invitation_response r2\n                               JOIN app.corporate_invitation i2\n                                 ON i2.id = r2.corporate_invitation_id AND i2.corporate_client_id = r2.corporate_client_id\n                              WHERE i2.corporate_order_id = p.corporate_order_id\n                                AND i2.corporate_participant_id = p.corporate_participant_id\n                                AND r2.decision = 'accepted'\n                                AND (r2.account_id <> r.account_id\n                                     OR r2.care_recipient_id IS DISTINCT FROM r.care_recipient_id))\n           ORDER BY p.corporate_order_id, p.corporate_participant_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "corporate_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_participant",
+            "name": "corporate_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "corporate_participant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_participant",
+            "name": "corporate_participant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "care_recipient_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation_response",
+            "name": "care_recipient_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "order_number?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_number",
+            "name": "order_number"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "company_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_client",
+            "name": "legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "service_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "service_name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "full_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_participant",
+            "name": "full_name"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "birth_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_participant",
+            "name": "birth_date"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "anonymized!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "c4d159f53c51755f37e34c13e0fc23211beec5ff08f4132196f15295e6064a21"
+}

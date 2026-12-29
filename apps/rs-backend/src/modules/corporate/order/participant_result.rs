@@ -15,22 +15,50 @@
 //! hadir atau tanpa konfirmasi identitas menahan kembali hasil pada permintaan berikutnya. Cara pencocokan = centang
 //! eksplisit `identity_confirmed` oleh klinik atau CS (`[USER]` PT-66, 2026-12-28).
 //!
-//! **Peserta dihapus atau dianonimkan dari pesanan (KEPUTUSAN-3106; `[USER]` jawaban B Telegram 2026-12-29, TD-2704):**
+//! **Identitas akun tertaut cocok dengan peserta (temuan keamanan P-1):** centang klinik hanya membuktikan bahwa ORANG
+//! yang hadir adalah peserta di snapshot; penautan sendiri hanya bersyarat email akun sama dengan email snapshot, dan
+//! email itu diisi atau diimpor HR. Tanpa syarat tambahan, HR dapat memasang emailnya sendiri untuk karyawan A, menerima
+//! undangan dengan akun pasiennya, lalu menerima hasil lengkap A sesudah A hadir (melanggar ADR-028 butir 3). Karena itu
+//! hasil juga hanya dirilis bila penerima layanan pemilik akun tertaut berstatus identitas "Disetujui" (US-201) DAN
+//! nama lengkap (dinormalkan: huruf kecil, tanda baca menjadi spasi, spasi dirapatkan; [`names_match`]) serta tanggal
+//! lahirnya sama dengan baris snapshot peserta ([`identity_match`]). Belum diverifikasi, menunggu, ditolak, atau tidak
+//! cocok = hasil DITAHAN untuk akun itu (`404` seragam seperti hasil yang belum dirilis) dan Layanan Pelanggan
+//! menindaklanjuti. Dihitung ulang setiap pembacaan, sama dengan syarat kehadiran (KEPUTUSAN-3823): perubahan nama atau
+//! tanggal lahir yang mengembalikan identitas ke "Menunggu verifikasi" (US-105 AC3) menahan hasil sampai disetujui lagi.
+//! Nama dan tanggal lahir terverifikasi = nilai YANG DIAJUKAN dan disetujui Verifikator (salinan beku per permintaan
+//! verifikasi, `profile::api::verified_identities`), bukan data profil saat ini (review DBA k33 BLOKIR-1, review
+//! keamanan B-2). Baris snapshot yang dihapus tetap dicocokkan dengan nilainya; baris yang DIANONIMKAN mengikuti aturan
+//! penanda rilis di bawah.
+//!
+//! **Peserta dihapus atau dianonimkan dari pesanan (KEPUTUSAN-3106; KEPUTUSAN-3963, TD-2704):**
 //! hasil yang sudah dirilis TETAP tampil di akun pasien tertaut; yang dicabut hanya kaitan perusahaan dan akses HR
-//! (ringkasan HR menutup peserta itu di `result_summary.rs`; HR tidak pernah punya jalur baca hasil lengkap). Karena itu
-//! pembacaan pasien ([`participant_result_access`], [`released_participants_of_account`]) TIDAK memeriksa penanda
-//! `deleted_at`/`anonymized_at` baris snapshot, dan tidak ada yang memusnahkan DEK wadah `lab_result` karena
-//! penghapusan peserta. Penerimaan dari rekanan ([`partner_result_target`], [`lock_partner_result_target`]) tetap
-//! menolak peserta itu (hasil baru maupun koreksi), dan kehadirannya tidak dapat dicatat lagi (`attendance.rs`), jadi
-//! hasil yang masih DITAHAN saat peserta dihapus tetap ditahan (KEPUTUSAN-3964).
+//! (ringkasan HR menutup peserta itu di `result_summary.rs`; HR tidak pernah punya jalur baca hasil lengkap). Tidak ada
+//! yang memusnahkan DEK wadah `lab_result` karena penghapusan peserta. Pembacaan pasien ([`participant_result_access`],
+//! [`released_participants_of_account`]):
+//! - baris snapshot DIHAPUS (`deleted_at`, nama dan tanggal lahir utuh): syarat rilis sama dengan peserta aktif
+//!   (kehadiran + identitas cocok);
+//! - baris snapshot DIANONIMKAN (`anonymized_at`; pekerja privasi TD-1840 menimpa nama dan tanggal lahir, jadi
+//!   pencocokan identitas tidak lagi bermakna): dirilis = kehadiran berlaku Hadir + identitas dikonfirmasi DAN hasil itu
+//!   sudah punya penanda rilis `lab_result_release_notice` (ditulis hanya saat syarat rilis lengkap, termasuk identitas
+//!   cocok, terpenuhi: penerimaan yang langsung dirilis atau pemberitahuan rilis TD-2701). Modul ini menandai baris
+//!   seperti itu dengan `release_marker_required`; pemeriksaan penanda per hasil dilakukan modul `lab_result` (pemilik
+//!   tabel penanda) (review DBA k33 BLOKIR-2). Hasil yang tampil hanya karena identitas disetujui SESUDAH kehadiran
+//!   dicatat belum punya penanda (belum ada pemicu pemberitahuan saat persetujuan identitas), sehingga DITAHAN begitu
+//!   peserta dianonimkan (gagal-tertutup, TD-2874).
+//!
+//! Penerimaan dari rekanan ([`partner_result_target`], [`lock_partner_result_target`]) tetap menolak peserta yang dihapus
+//! atau dianonimkan (hasil baru maupun koreksi), dan kehadirannya tidak dapat dicatat lagi (`attendance.rs`), jadi hasil
+//! yang masih DITAHAN saat peserta dihapus tetap ditahan (KEPUTUSAN-3964).
 //!
 //! **Peserta belum tertaut (AC3, `[USER]` PT-71, 2026-12-28):** hasil dari rekanan DITOLAK (`409` `3225`, tanpa efek;
 //! data tetap di sistem klinik), tidak disimpan untuk orang tanpa akun.
 
 use super::service::db_error;
 use crate::modules::corporate::error::CorporateError;
+use crate::modules::profile::api::{self as profile, VerifiedIdentity};
 use foundation::Uuid;
 use sqlx::{PgConnection, PgPool};
+use time::Date;
 
 /// Galat pembacaan penautan dan rilis hasil peserta.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,7 +100,8 @@ pub struct PartnerResultTarget {
     pub accepting: bool,
     /// Tepat satu akun pasien tertaut; `None` = belum tertaut atau tertaut ganda (PT-71, TD-618).
     pub linked: Option<LinkedParticipantAccount>,
-    /// Hasil langsung terlihat oleh akun tertaut (kehadiran berlaku Hadir dengan konfirmasi identitas).
+    /// Hasil langsung terlihat oleh akun tertaut (kehadiran berlaku Hadir dengan konfirmasi identitas, dan identitas
+    /// terverifikasi akun tertaut cocok dengan snapshot peserta, temuan P-1).
     pub released: bool,
 }
 
@@ -81,9 +110,139 @@ pub struct PartnerResultTarget {
 pub struct ParticipantResultAccess {
     /// Tepat satu akun pasien tertaut; `None` = belum tertaut atau tertaut ganda.
     pub owner: Option<LinkedParticipantAccount>,
-    /// Kehadiran berlaku Hadir dengan konfirmasi identitas. Penanda hapus/anonim baris snapshot tidak menahan hasil yang
-    /// sudah dirilis (`[USER]` jawaban B, 2026-12-29).
+    /// Kehadiran berlaku Hadir dengan konfirmasi identitas, dan identitas terverifikasi akun tertaut cocok dengan
+    /// snapshot peserta (temuan P-1); untuk baris snapshot yang dianonimkan, pencocokan identitas diganti syarat penanda
+    /// rilis per hasil ([`Self::release_marker_required`]).
     pub released: bool,
+    /// Baris snapshot dianonimkan: hasil hanya boleh tampil bila `released` DAN hasil itu sudah punya penanda rilis
+    /// `lab_result_release_notice` (diperiksa pemanggil di modul `lab_result`; review DBA k33 BLOKIR-2, KEPUTUSAN-3963).
+    /// Pemanggil yang menulis penanda tidak boleh menulisnya untuk baris seperti ini.
+    pub release_marker_required: bool,
+}
+
+/// Hasil pencocokan identitas akun tertaut dengan baris snapshot peserta (temuan P-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::modules::corporate) enum IdentityMatch {
+    /// Identitas "Disetujui" dan nama + tanggal lahir sama dengan snapshot.
+    Matched,
+    /// Identitas belum "Disetujui" (belum diunggah, menunggu, ditolak) atau penerima layanan tidak aktif.
+    NotVerified,
+    /// Identitas "Disetujui" tetapi nama atau tanggal lahir berbeda dari snapshot.
+    Mismatch,
+}
+
+/// Nama dinormalkan untuk pencocokan: huruf kecil, setiap karakter bukan huruf/angka menjadi pemisah, spasi dirapatkan.
+/// Aturan nama profil dan peserta sama-sama hanya mengizinkan huruf, spasi, titik, koma, apostrof, dan tanda hubung,
+/// jadi perbedaan yang diabaikan hanya kapitalisasi, spasi, dan tanda baca itu.
+fn normalized_name(name: &str) -> String {
+    name.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Dua nama lengkap sama menurut [`normalized_name`]. Nama kosong sesudah dinormalkan tidak pernah cocok.
+pub(in crate::modules::corporate) fn names_match(a: &str, b: &str) -> bool {
+    let a = normalized_name(a);
+    !a.is_empty() && a == normalized_name(b)
+}
+
+/// Keputusan murni: identitas terverifikasi (bila ada) dibanding nama dan tanggal lahir snapshot (bila ada). Snapshot
+/// tidak ditemukan = tidak ada yang dapat dicocokkan = `NotVerified` (gagal-tertutup).
+fn decide_identity(
+    verified: Option<&VerifiedIdentity>,
+    snapshot: Option<(&str, Date)>,
+) -> IdentityMatch {
+    match (verified, snapshot) {
+        (None, _) | (Some(_), None) => IdentityMatch::NotVerified,
+        (Some(v), Some((name, birth_date)))
+            if v.birth_date == birth_date && names_match(&v.full_name, name) =>
+        {
+            IdentityMatch::Matched
+        }
+        (Some(_), Some(_)) => IdentityMatch::Mismatch,
+    }
+}
+
+struct SnapshotIdentityRow {
+    full_name: String,
+    birth_date: Date,
+}
+
+/// Pencocokan identitas penerima layanan `care_recipient_id` (pemilik akun tertaut atau calon tertaut) dengan baris
+/// snapshot peserta `participant_id` pesanan `order_id` milik `client_id` (temuan P-1). Baris snapshot dibaca walau
+/// sudah dihapus atau ditandai anonim (hasil yang sudah dirilis tetap milik akun tertaut, KEPUTUSAN-3963). Tidak menulis
+/// apa pun; nilai nama dan tanggal lahir tidak pernah dicatat ke log.
+pub(in crate::modules::corporate) async fn identity_match(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    order_id: Uuid,
+    participant_id: Uuid,
+    care_recipient_id: Uuid,
+) -> Result<IdentityMatch, ParticipantResultError> {
+    let verified = profile::verified_identities(&mut *conn, &[care_recipient_id])
+        .await
+        .map_err(|_| ParticipantResultError::Unavailable)?;
+    let Some(verified) = verified.get(&care_recipient_id) else {
+        return Ok(IdentityMatch::NotVerified);
+    };
+    let snapshot = sqlx::query_as!(
+        SnapshotIdentityRow,
+        r#"SELECT p.full_name, p.birth_date
+           FROM app.corporate_order_participant p
+           WHERE p.corporate_order_id = $1 AND p.corporate_participant_id = $2 AND p.corporate_client_id = $3"#,
+        order_id,
+        participant_id,
+        client_id,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|e| ParticipantResultError::from(db_error(e)))?;
+    Ok(decide_identity(
+        Some(verified),
+        snapshot
+            .as_ref()
+            .map(|s| (s.full_name.as_str(), s.birth_date)),
+    ))
+}
+
+/// Akun tertaut `owner` (bila ada) lolos pencocokan identitas untuk peserta itu.
+async fn owner_identity_matched(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    order_id: Uuid,
+    participant_id: Uuid,
+    owner: Option<LinkedParticipantAccount>,
+) -> Result<bool, ParticipantResultError> {
+    let Some(owner) = owner else {
+        return Ok(false);
+    };
+    let m = identity_match(
+        conn,
+        client_id,
+        order_id,
+        participant_id,
+        owner.care_recipient_id,
+    )
+    .await?;
+    Ok(m == IdentityMatch::Matched)
+}
+
+/// Akun tertaut TUNGGAL peserta `participant_id` yang identitas terverifikasinya cocok dengan snapshot peserta
+/// ([`identity_match`] = `Matched`); `None` bila belum tertaut, tertaut ganda, belum terverifikasi, atau tidak cocok.
+/// Gerbang yang sama dengan rilis hasil lengkap, dipakai pembacaan ringkasan HR atas persetujuan berbagi (AB-87,
+/// `result_summary::shared_rows`; temuan keamanan B-1). Hanya baca; dihitung ulang setiap pemanggilan.
+pub(in crate::modules::corporate) async fn identity_matched_owner(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    order_id: Uuid,
+    participant_id: Uuid,
+) -> Result<Option<LinkedParticipantAccount>, ParticipantResultError> {
+    let owner = unique_link(&mut *conn, client_id, order_id, participant_id).await?;
+    let matched =
+        owner_identity_matched(&mut *conn, client_id, order_id, participant_id, owner).await?;
+    Ok(owner.filter(|_| matched))
 }
 
 /// Peserta yang hasilnya dirilis ke satu akun pasien, beserta label tampilan pesanannya.
@@ -99,6 +258,9 @@ pub struct ReleasedParticipant {
     pub company_name: String,
     /// Nama layanan/paket terkunci saat konfirmasi.
     pub service_name: Option<String>,
+    /// Baris snapshot dianonimkan: hanya hasil yang sudah punya penanda rilis yang boleh tampil (lihat
+    /// [`ParticipantResultAccess::release_marker_required`]).
+    pub release_marker_required: bool,
 }
 
 struct TargetRow {
@@ -184,13 +346,24 @@ async fn target_of(
         row.corporate_participant_id,
     )
     .await?;
-    let released = identity_confirmed_attendance(
+    let confirmed = identity_confirmed_attendance(
         &mut *conn,
         row.corporate_client_id,
         row.corporate_order_id,
         row.corporate_participant_id,
     )
     .await?;
+    // Hasil yang ditahan karena identitas akun tidak cocok tetap DISIMPAN untuk akun tertaut (tanpa pemberitahuan dan
+    // tanpa penanda rilis); rilis menunggu identitas disetujui dan cocok (temuan P-1).
+    let released = confirmed
+        && owner_identity_matched(
+            &mut *conn,
+            row.corporate_client_id,
+            row.corporate_order_id,
+            row.corporate_participant_id,
+            linked,
+        )
+        .await?;
     Ok(PartnerResultTarget {
         corporate_order_id: row.corporate_order_id,
         corporate_participant_id: row.corporate_participant_id,
@@ -264,7 +437,7 @@ pub async fn lock_partner_result_target(
 
 /// Pemilik dan status rilis hasil peserta `participant_id` pesanan `order_id` milik `client_id` (pembacaan pasien,
 /// US-1915 AC1-AC2, AC4). Baris snapshot yang dihapus atau dianonimkan tetap mengikuti syarat kehadiran yang sama:
-/// hasil yang sudah dirilis tetap milik akun tertaut (`[USER]` jawaban B, 2026-12-29).
+/// hasil yang sudah dirilis tetap milik akun tertaut (KEPUTUSAN-3963).
 pub async fn participant_result_access(
     pool: &PgPool,
     client_id: Uuid,
@@ -290,24 +463,65 @@ pub async fn participant_result_access_in_tx(
     let owner = unique_link(&mut *conn, client_id, order_id, participant_id).await?;
     let confirmed =
         identity_confirmed_attendance(&mut *conn, client_id, order_id, participant_id).await?;
+    let anonymized = snapshot_anonymized(&mut *conn, client_id, order_id, participant_id).await?;
+    // Baris dianonimkan: nama/tanggal lahir sudah ditimpa, jadi pencocokan identitas diganti penanda rilis per hasil
+    // yang diperiksa pemanggil (BLOKIR-2).
+    let released = confirmed
+        && owner.is_some()
+        && (anonymized
+            || owner_identity_matched(&mut *conn, client_id, order_id, participant_id, owner)
+                .await?);
     Ok(ParticipantResultAccess {
         owner,
-        released: confirmed,
+        released,
+        release_marker_required: anonymized,
     })
+}
+
+/// Baris snapshot peserta sudah dianonimkan (`anonymized_at`). Baris tidak ditemukan = `false` (tidak ada yang dirilis:
+/// tanpa snapshot pencocokan identitas gagal).
+async fn snapshot_anonymized(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    order_id: Uuid,
+    participant_id: Uuid,
+) -> Result<bool, ParticipantResultError> {
+    let anonymized = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM app.corporate_order_participant p
+              WHERE p.corporate_order_id = $1 AND p.corporate_participant_id = $2 AND p.corporate_client_id = $3
+                AND p.anonymized_at IS NOT NULL
+           ) AS "anonymized!""#,
+        order_id,
+        participant_id,
+        client_id,
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(|e| ParticipantResultError::from(db_error(e)))?;
+    Ok(anonymized)
 }
 
 /// Semua peserta yang hasilnya dirilis ke akun pasien `account_id` (US-1915 AC1, AC4): tertaut hanya ke akun ini
 /// (penautan ganda dikecualikan), kehadiran berlaku Hadir dengan konfirmasi identitas, termasuk peserta yang baris
-/// snapshotnya sudah dihapus atau dianonimkan (`[USER]` jawaban B, 2026-12-29). Urutan stabil (pesanan, peserta).
+/// snapshotnya sudah dihapus atau dianonimkan (KEPUTUSAN-3963), dan identitas terverifikasi penerima
+/// layanan tertaut cocok dengan snapshot peserta (temuan P-1). Baris dianonimkan tidak dicocokkan identitasnya dan
+/// ditandai `release_marker_required` (pemanggil hanya menampilkan hasil berpenanda rilis, BLOKIR-2). Urutan stabil
+/// (pesanan, peserta).
 pub async fn released_participants_of_account(
     pool: &PgPool,
     account_id: Uuid,
 ) -> Result<Vec<ReleasedParticipant>, ParticipantResultError> {
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|e| ParticipantResultError::from(db_error(e)))?;
     let rows = sqlx::query_as!(
-        ReleasedParticipant,
+        ReleasedCandidateRow,
         r#"SELECT DISTINCT p.corporate_order_id, p.corporate_participant_id,
                   r.care_recipient_id AS "care_recipient_id!", n.order_number AS "order_number?",
-                  c.legal_name AS company_name, l.service_name AS "service_name?"
+                  c.legal_name AS company_name, l.service_name AS "service_name?",
+                  p.full_name, p.birth_date, (p.anonymized_at IS NOT NULL) AS "anonymized!"
            FROM app.corporate_invitation_response r
            JOIN app.corporate_invitation i
              ON i.id = r.corporate_invitation_id AND i.corporate_client_id = r.corporate_client_id
@@ -336,8 +550,114 @@ pub async fn released_participants_of_account(
            ORDER BY p.corporate_order_id, p.corporate_participant_id"#,
         account_id,
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| ParticipantResultError::from(db_error(e)))?;
-    Ok(rows)
+    let mut recipients: Vec<Uuid> = rows.iter().map(|r| r.care_recipient_id).collect();
+    recipients.sort_unstable();
+    recipients.dedup();
+    let verified = profile::verified_identities(&mut conn, &recipients)
+        .await
+        .map_err(|_| ParticipantResultError::Unavailable)?;
+    Ok(rows
+        .into_iter()
+        .filter(|r| {
+            r.anonymized
+                || decide_identity(
+                    verified.get(&r.care_recipient_id),
+                    Some((r.full_name.as_str(), r.birth_date)),
+                ) == IdentityMatch::Matched
+        })
+        .map(|r| ReleasedParticipant {
+            corporate_order_id: r.corporate_order_id,
+            corporate_participant_id: r.corporate_participant_id,
+            care_recipient_id: r.care_recipient_id,
+            order_number: r.order_number,
+            company_name: r.company_name,
+            service_name: r.service_name,
+            release_marker_required: r.anonymized,
+        })
+        .collect())
+}
+
+/// Calon peserta dirilis beserta nama dan tanggal lahir snapshot untuk pencocokan identitas (tidak keluar modul).
+struct ReleasedCandidateRow {
+    corporate_order_id: Uuid,
+    corporate_participant_id: Uuid,
+    care_recipient_id: Uuid,
+    order_number: Option<String>,
+    company_name: String,
+    service_name: Option<String>,
+    full_name: String,
+    birth_date: Date,
+    anonymized: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn verified(name: &str, birth: Date) -> VerifiedIdentity {
+        VerifiedIdentity {
+            full_name: name.to_owned(),
+            birth_date: birth,
+        }
+    }
+
+    fn date(y: i32, m: u8, d: u8) -> Date {
+        Date::from_calendar_date(
+            y,
+            time::Month::try_from(m).unwrap_or(time::Month::January),
+            d,
+        )
+        .unwrap_or(Date::MIN)
+    }
+
+    // trace: temuan keamanan P-1 (rilis hasil hanya ke akun yang identitas terverifikasinya cocok dengan snapshot),
+    // ADR-028 butir 3, US-1915 AC4, US-201
+    #[test]
+    fn names_match_ignores_case_spacing_and_punctuation_only() {
+        assert!(names_match("Siti Aminah", "siti  aminah"));
+        assert!(names_match("Siti-Aminah", "SITI AMINAH"));
+        assert!(names_match("Muh. Ali, S.T.", "muh ali s t"));
+        assert!(names_match(" Dewi ", "dewi"));
+        assert!(!names_match("Siti Aminah", "Siti Amina"));
+        assert!(!names_match("Siti Aminah", "Aminah Siti"));
+        assert!(!names_match("Siti Aminah", "Siti"));
+        assert!(!names_match("...", "..."));
+        assert!(!names_match("", ""));
+    }
+
+    // trace: temuan keamanan P-1; ADR-028 butir 3 (HR tidak pernah membaca hasil lengkap)
+    #[test]
+    fn identity_matches_only_verified_owner_with_same_name_and_birth_date() {
+        let birth = date(1990, 4, 12);
+        let ok = verified("Dewi Lestari", birth);
+        assert_eq!(
+            decide_identity(Some(&ok), Some(("dewi lestari", birth))),
+            IdentityMatch::Matched
+        );
+        assert_eq!(
+            decide_identity(None, Some(("Dewi Lestari", birth))),
+            IdentityMatch::NotVerified
+        );
+        // Akun HR terverifikasi atas namanya sendiri: email boleh sama, identitas tidak.
+        let hr = verified("Rina Personalia", date(1985, 1, 2));
+        assert_eq!(
+            decide_identity(Some(&hr), Some(("Dewi Lestari", birth))),
+            IdentityMatch::Mismatch
+        );
+        assert_eq!(
+            decide_identity(Some(&ok), Some(("Dewi Lestari", date(1990, 4, 13)))),
+            IdentityMatch::Mismatch
+        );
+        assert_eq!(
+            decide_identity(
+                Some(&verified("Dewi Lestary", birth)),
+                Some(("Dewi Lestari", birth))
+            ),
+            IdentityMatch::Mismatch
+        );
+        assert_eq!(decide_identity(Some(&ok), None), IdentityMatch::NotVerified);
+    }
 }

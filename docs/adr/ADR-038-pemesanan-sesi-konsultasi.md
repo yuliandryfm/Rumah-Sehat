@@ -60,7 +60,7 @@ Jawaban pemilik sudah masuk ke rancangan: PPN tarif konsultasi ditandai Keuangan
    | `in_progress` | `completed` | `system` | Durasi habis, kedua pihak pernah bergabung |
 
    - `ConsultationRules` di `ordering::domain` mengimplementasikan `status_flow::TransitionRules` untuk pelaku pasien, tenaga kesehatan, admin RS, dan sistem; FK komposit `(order_kind, from_status_key, to_status)` menegakkan tabel yang sama di database (sudah ada di A8.2);
-   - setiap transisi = E-09 (pelaku, dari, ke, alasan; tanpa isi keluhan). `reason_code`: `payment_captured`; ke `expired`: `pb_07_elapsed`, `amount_mismatch`, `slot_unavailable`, `health_worker_unavailable`; pembatalan US-307: `health_worker_cancelled`, `health_worker_deactivated`, `sip_expired`.
+   - setiap transisi = E-09 (pelaku, dari, ke, alasan; tanpa isi keluhan). `reason_code`: `payment_captured`; ke `expired`: `pb_07_elapsed`, `amount_mismatch`, `slot_unavailable`, `health_worker_unavailable`; pembatalan US-307: `health_worker_cancelled`, `health_worker_deactivated`, `sip_expired`; ke `in_progress` (pihak pertama bergabung, US-305 AC1/US-306 AC1): `participant_joined`, dengan nama aksi E-09 `patient_order_started` untuk pasien yang membuka ruang sesi (implementasi migrasi `20261229500000`).
 3. **Tahan slot milik Ruang Sehat (PB-07, Q2 = C)** `[KEPUTUSAN-2082]` (usulan), dirinci menjadi tujuh bagian:
 
    **3.1 Batas waktu** `[KEPUTUSAN-2282]` (usulan, menjawab B3 dan Q2):

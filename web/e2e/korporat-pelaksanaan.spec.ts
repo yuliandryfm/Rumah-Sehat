@@ -1,3 +1,5 @@
+// Gerbang persetujuan berbagi (AB-87, temuan keamanan B-1): di PL-8 hanya Ani yang identitasnya disetujui Verifikator
+// (nama dan tanggal lahir sama dengan snapshot) yang dapat memberi persetujuan; Bayu (tertaut, belum terverifikasi) 404 3001.
 // US-1914 (ringkasan hasil untuk HR dengan persetujuan, PL-8..PL-10) memakai pesanan dan peserta yang sama di akhir berkas:
 // kesimpulan hanya untuk peserta Hadir (KEPUTUSAN-2813), peserta yang dihapus tanpa nama di semua layar HR: ringkasan
 // hasil (PL-11), rekap kehadiran dan tab Peserta pesanan beserta ekspor CSV (PL-12, TD-2081) (KEPUTUSAN-3106).
@@ -20,7 +22,7 @@
 
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { RC } from "../packages/api-client/src/amplop.ts";
-import { LABEL_DOKUMEN, aktivasiDariEmail, dataPerusahaan, daftarPerusahaan, jeda, masuk, masukPertama, unggahDokumen, type DataPerusahaan } from "./lib/alur.ts";
+import { LABEL_DOKUMEN, aktivasiDariEmail, dataPerusahaan, daftarPerusahaan, jeda, masuk, masukPertama, pngSintetis, unggahDokumen, type DataPerusahaan } from "./lib/alur.ts";
 import { sqlAudit, tungguRelayAudit } from "./lib/audit.ts";
 import { bff, rc } from "./lib/bff.ts";
 import { cuplik } from "./lib/cuplikan.ts";
@@ -28,7 +30,7 @@ import { buatAdmin, passwordAcak, sql, uuidv7 } from "./lib/fixture.ts";
 import { buatPaket, pasangTarifPpn, type PaketUji } from "./lib/katalog.ts";
 import { E2E } from "./lib/lingkungan.ts";
 import { akunBaru } from "./lib/mfa.ts";
-import { apiPasien, pasienAktif, penerimaPemilik, type PasienAktif } from "./lib/pasien.ts";
+import { ajukanIdentitas, apiPasien, nikSintetis, pasienAktif, penerimaPemilik, type PasienAktif } from "./lib/pasien.ts";
 import { lunasiLewatTransfer } from "./lib/mutasi.ts";
 import { buatGrupPeserta, type GrupUji } from "./lib/peserta-pesanan.ts";
 import { invoiceLewatJatuhTempo, type InvoiceLama } from "./lib/tagihan.ts";
@@ -132,7 +134,10 @@ test.beforeAll(async ({ browser }) => {
   for (const [i, idPeserta] of grup.peserta.entries()) {
     sql(
       E2E.dbSuperuser(),
-      `UPDATE app.corporate_participant SET full_name = :'nama', employee_number = NULLIF(:'nik', '') WHERE id = :'peserta';
+      // Tanggal lahir = tanggal lahir pendaftaran pasien sintetis (lib/pasien.ts), supaya identitas Ani yang disetujui di
+      // PL-8 cocok dengan snapshot (gerbang persetujuan berbagi AB-87, temuan keamanan B-1).
+      `UPDATE app.corporate_participant SET full_name = :'nama', employee_number = NULLIF(:'nik', ''), birth_date = DATE '1990-05-17'
+         WHERE id = :'peserta';
        INSERT INTO app.corporate_order_participant
            (id, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, email, birth_date, employee_number)
          SELECT uuidv7(), :'pesanan'::uuid, p.corporate_client_id, p.id, p.full_name, p.email, p.birth_date, p.employee_number
@@ -471,10 +476,34 @@ function tautkan(i: number, p: PasienAktif, penerima: string): void {
 
 /** Peserta memberi atau menarik persetujuan berbagi di "aplikasi pasien" (API pasien, US-1913). */
 async function putuskan(i: number, keputusan: "granted" | "withdrawn"): Promise<void> {
+  const r = await kirimKeputusan(i, keputusan);
+  expect(r.status, r.teks).toBe(200);
+}
+
+/** Keputusan persetujuan berbagi peserta `i` tanpa memeriksa jawaban (untuk skenario negatif). */
+async function kirimKeputusan(i: number, keputusan: "granted" | "withdrawn"): Promise<{ status: number; teks: string }> {
   const akses = pasien.get(i)?.token.access ?? "";
   const jalur = `/patient/v1/corporate-services/${idPesanan}/result-sharing-consent`;
   const teks = JSON.parse((await apiPasien("GET", jalur, akses)).teks) as { data: { text: { consent_text_version_id: string } } };
-  const r = await apiPasien("PUT", jalur, akses, { consent_text_version_id: teks.data.text.consent_text_version_id, decision: keputusan });
+  return apiPasien("PUT", jalur, akses, { consent_text_version_id: teks.data.text.consent_text_version_id, decision: keputusan });
+}
+
+/**
+ * Identitas pemilik akun peserta `i` disetujui lewat jalur sungguhan (US-106 pengajuan NIK + foto, US-201 Verifikator
+ * ber-NIK staf menyetujui lewat Back Office). Nama dan tanggal lahir pendaftaran sama dengan snapshot peserta, jadi akun
+ * ini lolos gerbang persetujuan berbagi (AB-87, temuan keamanan B-1). NIK dan foto sintetis.
+ */
+async function setujuiIdentitas(browser: Browser, i: number, penerima: string): Promise<void> {
+  const su = await buatAdmin("super-pelaksanaan", ["super_admin"]);
+  const pSuper = await konteksBaru(browser);
+  await masuk(pSuper, E2E.backoffice(), su.akun);
+  const ver = await buatAdmin("verifikator-identitas-pelaksanaan", ["content"]);
+  const atur = await bff(pSuper, "PUT", `/backoffice/v1/admin-accounts/${ver.accountId}/sub-roles`, { sub_roles: ["verifier"], staff_nik: nikSintetis() });
+  expect(atur.status, atur.teks).toBe(200);
+  const pVer = await konteksBaru(browser);
+  await masuk(pVer, E2E.backoffice(), ver.akun);
+  const permintaan = await ajukanIdentitas(pasien.get(i)?.token.access ?? "", penerima, nikSintetis(), pngSintetis(41 + i));
+  const r = await bff(pVer, "POST", `/backoffice/v1/identity-verifications/${permintaan}/approve`);
   expect(r.status, r.teks).toBe(200);
 }
 
@@ -486,12 +515,25 @@ function barisHasil(i: number) {
 test("PL-8: Layanan Pelanggan mencatat kesimpulan; HR hanya melihat kesimpulan peserta yang menyetujui, yang lain seragam 'Ringkasan tidak tersedia' (US-1914 AC1, AC2, AC4, AC7)", async ({ browser }) => {
   test.setTimeout(900_000);
   // Ani menyetujui berbagi; Bayu tertaut tetapi tidak pernah memberi persetujuan; Citra tidak punya akun aplikasi.
+  const penerima: string[] = [];
   for (const [i, awalan] of [[0, "hasil-ani"], [1, "hasil-bayu"]] as const) {
     const p = await pasienAktif(await konteksBaru(browser), awalan, NAMA[i]);
     pasien.set(i, p);
-    tautkan(i, p, await penerimaPemilik(p.token.access, NAMA[i]));
+    const idPenerima = await penerimaPemilik(p.token.access, NAMA[i]);
+    penerima[i] = idPenerima;
+    tautkan(i, p, idPenerima);
   }
+  // Gerbang AB-87 (temuan keamanan B-1, negatif): Bayu tertaut tetapi identitasnya belum disetujui, jadi tidak dapat
+  // memberi persetujuan; jawabannya 404 3001 seragam (sama dengan pesanan yang tidak ditautkan) dan tidak ada bukti.
+  const tolakBayu = await kirimKeputusan(1, "granted");
+  expect(tolakBayu.status, tolakBayu.teks).toBe(404);
+  expect(rc(tolakBayu.teks)).toBe(RC.tidakDitemukan);
+  // Positif: identitas Ani disetujui Verifikator (nama dan tanggal lahir sama dengan snapshot), lalu Ani memberi persetujuan.
+  await setujuiIdentitas(browser, 0, penerima[0] ?? "");
   await putuskan(0, "granted");
+  expect(
+    sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.corporate_share_consent_record WHERE corporate_order_id = :'pesanan'", { pesanan: idPesanan }),
+  ).toBe("1");
 
   // KEPUTUSAN-2813 (negatif): Bayu Tidak hadir dan Citra belum dicatat (PL-4) menolak SELURUH permintaan, 422 per catatan.
   const jalurCatat = `/backoffice/v1/corporate-orders/${idPesanan}/result-summaries`;

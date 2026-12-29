@@ -21,6 +21,8 @@
 //! hanya baris yang lolos yang didekripsi. Tanpa persetujuan, ditarik, atau ringkasan belum ada = jawaban yang sama
 //! (`conclusion: null`, teks seragam "Ringkasan tidak tersedia"); HR tidak dapat membedakan ketiganya. Penarikan
 //! berlaku pada permintaan berikutnya karena tidak ada cache: semua respons `no-store` dan ekspor tidak disimpan.
+//! Persetujuan hanya dihormati bila akun yang memberikannya lolos gerbang identitas rilis hasil (identitas "Disetujui"
+//! dengan nama dan tanggal lahir sama dengan snapshot peserta, dihitung ulang setiap pembacaan; lihat [`shared_rows`]).
 //! E-05 (daftar, detail) dan E-12 (ekspor) di-commit sebelum data dikembalikan; detail yang ditolak (tanpa persetujuan
 //! atau ringkasan) tercatat E-05 hasil gagal. Hanya peserta pesanan perusahaan pemanggil; pesanan perusahaan lain `404`.
 //! Tidak ada jumlah, persentase, atau statistik hasil di layar maupun endpoint HR (AC7), dan tidak ada hasil lengkap
@@ -46,6 +48,7 @@ use super::attendance::{
 };
 use super::domain::ParticipantIdentity as Identity;
 use super::participant_repo::SnapshotOrder;
+use super::participant_result::{ParticipantResultError, identity_matched_owner};
 use super::service::{corrupt, db_error};
 use crate::modules::corporate::error::CorporateError;
 use crate::modules::corporate::policy;
@@ -177,20 +180,50 @@ struct SharedRow {
     data_key_id: Uuid,
 }
 
+/// Calon baris [`SharedRow`] beserta penerima layanan pada penautan yang memberi persetujuan terkini (gerbang identitas;
+/// tidak keluar fungsi ini).
+struct SharedCandidate {
+    id: Uuid,
+    corporate_participant_id: Uuid,
+    summary_enc: Vec<u8>,
+    data_key_id: Uuid,
+    care_recipient_id: Uuid,
+}
+
 /// Ringkasan berlaku peserta `participants` pesanan `order_id` milik `client_id`, hanya untuk peserta yang persetujuan
 /// terkininya `granted` (bukti terakhir pada undangan yang diterima, ADR-028 butir 3). Pemeriksaan persetujuan dan
-/// pembacaan ringkasan satu pernyataan (satu snapshot), jadi tidak ada celah antara "boleh" dan "baca". Peserta yang
-/// dihapus atau dianonimkan tidak pernah dibuka.
+/// pembacaan ringkasan satu pernyataan, jadi tidak ada celah antara "boleh" dan "baca". Peserta yang dihapus atau
+/// dianonimkan tidak pernah dibuka. Satu-satunya jalur baca daftar, detail, dan ekspor CSV (lewat [`disclose`]).
+///
+/// **Gerbang identitas pemberi persetujuan (temuan keamanan B-1, AB-87):** sesudah itu, dan SEBELUM dekripsi, setiap
+/// peserta harus punya tepat satu akun tertaut yang identitas terverifikasinya cocok dengan snapshot peserta
+/// (`participant_result::identity_matched_owner`, gerbang yang sama dengan rilis hasil lengkap), dan persetujuan
+/// terkini harus berasal dari penautan akun itu. Persetujuan lama dari akun yang belum terverifikasi, tidak cocok
+/// (misalnya akun yang dikuasai HR lewat email snapshot), atau yang identitasnya kembali "Menunggu verifikasi" tidak
+/// dihormati. Dihitung ulang setiap pembacaan (pola KEPUTUSAN-3823); jawaban ke HR tetap seragam "Ringkasan tidak
+/// tersedia".
 async fn shared_rows(
     conn: &mut PgConnection,
     client_id: Uuid,
     order_id: Uuid,
     participants: &[Uuid],
 ) -> Result<Vec<SharedRow>, CorporateError> {
-    sqlx::query_as!(
-        SharedRow,
-        r#"SELECT s.id, s.corporate_participant_id, s.summary_enc, s.data_key_id
+    let candidates = sqlx::query_as!(
+        SharedCandidate,
+        r#"SELECT s.id, s.corporate_participant_id, s.summary_enc, s.data_key_id,
+                  lc.care_recipient_id AS "care_recipient_id!"
            FROM app.corporate_result_summary s
+           JOIN LATERAL (
+                  SELECT c.action, r.care_recipient_id
+                  FROM app.corporate_invitation i
+                  JOIN app.corporate_invitation_response r
+                    ON r.corporate_invitation_id = i.id AND r.decision = 'accepted'
+                  JOIN app.corporate_share_consent_record c ON c.corporate_invitation_id = i.id
+                  WHERE i.corporate_order_id = s.corporate_order_id
+                    AND i.corporate_client_id = s.corporate_client_id
+                    AND i.corporate_participant_id = s.corporate_participant_id
+                  ORDER BY c.created_at DESC, c.id DESC
+                  LIMIT 1) lc ON lc.action = 'granted' AND lc.care_recipient_id IS NOT NULL
            WHERE s.corporate_order_id = $1 AND s.corporate_client_id = $2
              AND s.corporate_participant_id = ANY($3)
              AND NOT EXISTS (SELECT 1 FROM app.corporate_result_summary n
@@ -200,25 +233,33 @@ async fn shared_rows(
                           WHERE p.corporate_order_id = s.corporate_order_id
                             AND p.corporate_participant_id = s.corporate_participant_id
                             AND p.corporate_client_id = s.corporate_client_id
-                            AND p.deleted_at IS NULL AND p.anonymized_at IS NULL)
-             AND COALESCE((
-                   SELECT c.action = 'granted'
-                   FROM app.corporate_invitation i
-                   JOIN app.corporate_invitation_response r
-                     ON r.corporate_invitation_id = i.id AND r.decision = 'accepted'
-                   JOIN app.corporate_share_consent_record c ON c.corporate_invitation_id = i.id
-                   WHERE i.corporate_order_id = s.corporate_order_id
-                     AND i.corporate_client_id = s.corporate_client_id
-                     AND i.corporate_participant_id = s.corporate_participant_id
-                   ORDER BY c.created_at DESC, c.id DESC
-                   LIMIT 1), false)"#,
+                            AND p.deleted_at IS NULL AND p.anonymized_at IS NULL)"#,
         order_id,
         client_id,
         participants,
     )
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await
-    .map_err(db_error)
+    .map_err(db_error)?;
+    let mut rows = Vec::with_capacity(candidates.len());
+    for c in candidates {
+        let owner =
+            identity_matched_owner(&mut *conn, client_id, order_id, c.corporate_participant_id)
+                .await
+                .map_err(|e| match e {
+                    ParticipantResultError::Unavailable => CorporateError::Database,
+                    ParticipantResultError::Internal(w) => CorporateError::Internal(w),
+                })?;
+        if owner.is_some_and(|o| o.care_recipient_id == c.care_recipient_id) {
+            rows.push(SharedRow {
+                id: c.id,
+                corporate_participant_id: c.corporate_participant_id,
+                summary_enc: c.summary_enc,
+                data_key_id: c.data_key_id,
+            });
+        }
+    }
+    Ok(rows)
 }
 
 /// Satu peserta snapshot pesanan untuk detail: nama, nomor induk, dan apakah baris itu sudah dihapus atau dianonimkan.

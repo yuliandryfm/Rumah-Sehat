@@ -21,7 +21,13 @@
 //! (penerimaan `422`), peserta pesanan klinik lain (`422` sama), pesanan belum Terjadwal (`409 3225`), konfirmasi
 //! identitas untuk peserta Tidak hadir (`422`).
 //!
-//! Peserta dihapus atau dianonimkan dari pesanan (TD-2704, `[USER]` jawaban B Telegram 2026-12-29): hasil yang sudah
+//! Temuan keamanan P-1: hasil hanya dirilis ke akun tertaut yang identitasnya "Disetujui" (US-201) dengan nama dan
+//! tanggal lahir sama dengan snapshot peserta. Akun HR yang tertaut lewat email karyawan tetapi identitasnya orang lain,
+//! dan akun yang identitasnya belum disetujui, tidak mendapat daftar, nilai, unduhan, maupun pemberitahuan; identitas
+//! yang kemudian disetujui merilis hasil, dan identitas yang kembali menunggu verifikasi menahannya lagi. Penautan test
+//! lain memakai akun terverifikasi yang cocok dengan snapshot (`World::linked`).
+//!
+//! Peserta dihapus atau dianonimkan dari pesanan (TD-2704, KEPUTUSAN-3963): hasil yang sudah
 //! dirilis tetap tampil di akun pasien tertaut dan DEK wadahnya tidak dimusnahkan; HR perusahaan itu tidak lagi melihat
 //! ringkasan maupun nama peserta, HR perusahaan lain tetap `404`; hasil yang masih ditahan tetap ditahan karena
 //! kehadirannya tidak dapat dicatat lagi (`422`), dan koreksi dari klinik ditolak (`422`).
@@ -810,8 +816,13 @@ impl World {
         id
     }
 
-    /// Akun pasien beserta penerima layanannya.
+    /// Akun pasien beserta penerima layanannya (identitas belum diunggah).
     async fn patient(&self) -> Patient {
+        self.patient_as("Pasien Ringkasan", "1990-01-01").await
+    }
+
+    /// Akun pasien dengan penerima layanan pemilik bernama `name`, lahir `birth` (`YYYY-MM-DD`), identitas belum diunggah.
+    async fn patient_as(&self, name: &str, birth: &str) -> Patient {
         let sub = format!("pasien-ringkasan-{}", random_hex(8));
         let account = self.account("patient", "pasien", &sub).await;
         let patient = new_id();
@@ -826,10 +837,12 @@ impl World {
         let care_recipient = new_id();
         sqlx::query(
             "INSERT INTO app.care_recipient (id, patient_id, is_account_owner, relationship, full_name, birth_date, sex) \
-             VALUES ($1, $2, true, NULL, 'Pasien Ringkasan', DATE '1990-01-01', 'female')",
+             VALUES ($1, $2, true, NULL, $3, $4::text::date, 'female')",
         )
         .bind(care_recipient)
         .bind(patient)
+        .bind(name)
+        .bind(birth)
         .execute(&self.app)
         .await
         .unwrap();
@@ -908,10 +921,25 @@ impl World {
         .unwrap();
     }
 
-    /// Peserta `m` tertaut ke akun pasien baru.
+    /// Peserta `m` tertaut ke akun pasien baru milik peserta itu sendiri: identitas "Disetujui" dengan nama dan tanggal
+    /// lahir snapshot (syarat rilis, temuan P-1).
     async fn linked(&self, c: &Company, order: Uuid, m: Member) -> Patient {
-        let p = self.patient().await;
+        let p = self.verified_as_snapshot(m).await;
         self.accepted(c, order, m, &p).await;
+        p
+    }
+
+    /// Akun pasien baru dengan identitas "Disetujui" bernama dan berlahir sama dengan baris snapshot `m`.
+    async fn verified_as_snapshot(&self, m: Member) -> Patient {
+        let (name, birth): (String, String) = sqlx::query_as(
+            "SELECT full_name, birth_date::text FROM app.corporate_order_participant WHERE id = $1",
+        )
+        .bind(m.reference)
+        .fetch_one(&self.app)
+        .await
+        .unwrap();
+        let p = self.patient_as(&name, &birth).await;
+        common::identity_request(&self.app, p.account, p.care_recipient, "approved").await;
         p
     }
 
@@ -1597,7 +1625,7 @@ async fn intake_rejects_unlinked_deleted_foreign_and_unscheduled_participants() 
         .await;
     assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
 
-    // Hasil yang sudah dirilis TETAP tampil setelah baris snapshot peserta dihapus (`[USER]` jawaban B, 2026-12-29);
+    // Hasil yang sudah dirilis TETAP tampil setelah baris snapshot peserta dihapus (KEPUTUSAN-3963);
     // hasil baru untuk peserta itu ditolak 422.
     let r = w
         .send(
@@ -1629,7 +1657,7 @@ async fn intake_rejects_unlinked_deleted_foreign_and_unscheduled_participants() 
     assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
 }
 
-// trace: TD-2704 (`[USER]` jawaban B Telegram 2026-12-29: hasil lab peserta korporat tetap tampil di akun pasien sesudah
+// trace: TD-2704 (KEPUTUSAN-3963: hasil lab peserta korporat tetap tampil di akun pasien sesudah
 // peserta dihapus atau dianonimkan dari pesanan; hanya kaitan perusahaan dan akses HR yang dicabut; DEK hasil tidak
 // dimusnahkan karena itu), KEPUTUSAN-3106 (HR: tanpa nama, tanpa ringkasan), ADR-028 butir 1 dan 3 (tenant, tanpa jalur
 // baca HR), ADR-013; KEPUTUSAN-3964 (hasil yang masih ditahan tetap ditahan, koreksi ditolak)
@@ -2024,4 +2052,295 @@ async fn result_released_at_receipt_notifies_once_across_attendance_corrections(
     assert_eq!(w.notices(result).await.len(), 1);
     assert_eq!(w.available_emails(result).await, 1);
     assert_eq!(w.release_marks(result).await, 1);
+}
+
+// trace: temuan keamanan P-1 (HR memasang emailnya sendiri untuk karyawan lalu menautkan akun pasiennya: hasil lengkap
+// tidak boleh mengalir ke akun itu), ADR-028 butir 3 (HR tidak pernah membaca hasil lengkap), US-1915 AC2, AC4, UP-87,
+// PT-66 `[USER]`, US-201 (identitas "Disetujui"), US-105 AC3 (ubah nama mengembalikan ke "Menunggu verifikasi")
+#[tokio::test]
+async fn results_are_released_only_to_a_verified_identity_matching_the_participant() {
+    let w = world().await;
+    let (c, b, cs, clinic) = w.ready().await;
+    let marker = random_hex(3);
+    let korban = w.member(&c, b.order, "Dewi Karyawan", None).await;
+    let belum = w.member(&c, b.order, "Gita Belum Verifikasi", None).await;
+    let cocok = w.member(&c, b.order, "Hana Cocok-Sekali", None).await;
+    // Akun HR: email undangan karyawan diganti HR ke emailnya sendiri, sehingga penautan lolos syarat email; identitas
+    // akun itu "Disetujui" atas nama HR sendiri. Penautan dibuat lewat SQL (sama dengan akun yang lolos syarat email).
+    let hr_pasien = w.patient_as("Rina Personalia", "1985-02-03").await;
+    common::identity_request(
+        &w.app,
+        hr_pasien.account,
+        hr_pasien.care_recipient,
+        "approved",
+    )
+    .await;
+    w.accepted(&c, b.order, korban, &hr_pasien).await;
+    // Akun dengan nama dan tanggal lahir yang sama tetapi identitas belum disetujui (menunggu verifikasi).
+    let belum_p = w.patient_as("Gita Belum Verifikasi", "1990-04-12").await;
+    common::identity_request(&w.app, belum_p.account, belum_p.care_recipient, "pending").await;
+    w.accepted(&c, b.order, belum, &belum_p).await;
+    // Akun peserta sebenarnya: identitas disetujui; kapitalisasi dan tanda hubung boleh berbeda dari snapshot.
+    let cocok_p = w.patient_as("hana cocok sekali", "1990-04-12").await;
+    common::identity_request(&w.app, cocok_p.account, cocok_p.care_recipient, "approved").await;
+    w.accepted(&c, b.order, cocok, &cocok_p).await;
+
+    for (m, ext) in [
+        (korban, "MCU-P1-K"),
+        (belum, "MCU-P1-B"),
+        (cocok, "MCU-P1-C"),
+    ] {
+        // Dengan PDF, supaya penolakan unduh di bawah bukan karena hasil tanpa PDF.
+        let slot = w.uploaded(&clinic, &pdf(ext)).await;
+        let r = w
+            .send(
+                &clinic,
+                &result_body(m, ext, Some(values(&marker)), Some(&slot)),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+    let (k_result, k_v1, _) = w.versions_of(b.order, korban).await[0];
+    let (b_result, b_v1, _) = w.versions_of(b.order, belum).await[0];
+    let (c_result, c_v1, _) = w.versions_of(b.order, cocok).await[0];
+
+    // Klinik mencocokkan orang yang hadir dengan snapshot (karyawan sebenarnya hadir): Hadir + identitas dikonfirmasi.
+    let r = w
+        .attend_id(
+            &cs,
+            b.order,
+            &[
+                (korban, "attended", true),
+                (belum, "attended", true),
+                (cocok, "attended", true),
+            ],
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Akun HR (email sama, identitas terverifikasi orang lain): tidak mendapat apa pun, tanpa pemberitahuan dan penanda.
+    assert!(items(&w.patient_get(&hr_pasien, LIST).await).is_empty());
+    let r = w.patient_get(&hr_pasien, &detail_path(k_v1)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    assert!(!r.body.contains(&marker));
+    let r = w.patient_download(&hr_pasien, k_v1).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    assert!(w.notices(k_result).await.is_empty());
+    assert_eq!(w.available_emails(k_result).await, 0);
+    assert_eq!(w.release_marks(k_result).await, 0);
+
+    // Akun belum terverifikasi (nama dan tanggal lahir sama): tidak mendapat apa pun.
+    assert!(items(&w.patient_get(&belum_p, LIST).await).is_empty());
+    let r = w.patient_get(&belum_p, &detail_path(b_v1)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    let r = w.patient_download(&belum_p, b_v1).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    assert!(w.notices(b_result).await.is_empty());
+    assert_eq!(w.release_marks(b_result).await, 0);
+
+    // Akun terverifikasi yang cocok: hasil tampil (daftar, nilai, unduh) dan diberi tahu tepat sekali.
+    let got = items(&w.patient_get(&cocok_p, LIST).await);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0]["id"], json!(c_result.to_string()));
+    let r = w.patient_get(&cocok_p, &detail_path(c_v1)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["tests"][0]["display"],
+        json!(format!("Hemoglobin {marker}"))
+    );
+    let r = w.patient_download(&cocok_p, c_v1).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        w.notices(c_result).await,
+        vec![(cocok_p.account, "lab_result_available".to_string())]
+    );
+
+    // Akun pasien lain: 404 seragam untuk ketiganya.
+    let other = w.patient().await;
+    for v in [k_v1, b_v1, c_v1] {
+        let r = w.patient_get(&other, &detail_path(v)).await;
+        assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    }
+
+    // Identitas yang kemudian disetujui dan cocok: hasil tampil pada pembacaan berikutnya (gerbang dihitung ulang).
+    common::identity_request(&w.app, belum_p.account, belum_p.care_recipient, "approved").await;
+    assert_eq!(items(&w.patient_get(&belum_p, LIST).await).len(), 1);
+    let r = w.patient_get(&belum_p, &detail_path(b_v1)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Identitas kembali "Menunggu verifikasi" (mis. ubah nama, US-105 AC3): hasil ditahan lagi.
+    common::identity_request(&w.app, cocok_p.account, cocok_p.care_recipient, "pending").await;
+    assert!(items(&w.patient_get(&cocok_p, LIST).await).is_empty());
+    let r = w.patient_get(&cocok_p, &detail_path(c_v1)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+
+    // Akun HR tetap tidak mendapat apa pun, juga sesudah koreksi kehadiran dikonfirmasi ulang lewat klinik.
+    let r = w.attend_partner(&clinic, korban, "attended", true).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(items(&w.patient_get(&hr_pasien, LIST).await).is_empty());
+    assert_eq!(w.release_marks(k_result).await, 0);
+}
+
+/// Nama dan tanggal lahir (`YYYY-MM-DD`) baris snapshot peserta `m`.
+async fn snapshot_identity(w: &World, m: Member) -> (String, String) {
+    sqlx::query_as(
+        "SELECT full_name, birth_date::text FROM app.corporate_order_participant WHERE id = $1",
+    )
+    .bind(m.reference)
+    .fetch_one(&w.app)
+    .await
+    .unwrap()
+}
+
+// trace: temuan keamanan P-1, review DBA k33 BLOKIR-1 (identitas "Disetujui" yang membawa nama/tanggal lahir orang
+// lain lewat ajukan ulang -> ubah profil selagi Menunggu -> batal), ADR-028 butir 3, US-1915 AC4, US-106 AC5, US-201.
+// NEGATIF: akun HR dengan email karyawan memakai urutan itu untuk menyalin nama dan tanggal lahir karyawan ke profilnya;
+// daftar, detail, dan unduh tetap 404, tanpa pemberitahuan dan tanpa penanda rilis (yang dibaca gerbang adalah nilai
+// yang dipaku saat pengajuan yang disetujui).
+#[tokio::test]
+async fn an_approved_identity_never_inherits_profile_edits_made_during_a_cancelled_resubmission() {
+    let w = world().await;
+    let (c, b, cs, clinic) = w.ready().await;
+    let marker = random_hex(3);
+    let korban = w.member(&c, b.order, "Dewi Karyawan", None).await;
+    let (name, birth) = snapshot_identity(&w, korban).await;
+    let hr_pasien = w.patient_as("Rina Personalia", "1985-02-03").await;
+    common::identity_request(
+        &w.app,
+        hr_pasien.account,
+        hr_pasien.care_recipient,
+        "approved",
+    )
+    .await;
+    common::approved_identity_then_profile_swapped(
+        &w.app,
+        hr_pasien.account,
+        hr_pasien.care_recipient,
+        &name,
+        &birth,
+    )
+    .await;
+    w.accepted(&c, b.order, korban, &hr_pasien).await;
+
+    let slot = w.uploaded(&clinic, &pdf("MCU-B1-K")).await;
+    let r = w
+        .send(
+            &clinic,
+            &result_body(korban, "MCU-B1-K", Some(values(&marker)), Some(&slot)),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let (k_result, k_v1, _) = w.versions_of(b.order, korban).await[0];
+    let r = w
+        .attend_id(&cs, b.order, &[(korban, "attended", true)])
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    assert!(items(&w.patient_get(&hr_pasien, LIST).await).is_empty());
+    let r = w.patient_get(&hr_pasien, &detail_path(k_v1)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    assert!(!r.body.contains(&marker));
+    let r = w.patient_download(&hr_pasien, k_v1).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    assert!(w.notices(k_result).await.is_empty());
+    assert_eq!(w.available_emails(k_result).await, 0);
+    assert_eq!(w.release_marks(k_result).await, 0);
+}
+
+// trace: review DBA k33 BLOKIR-2, TD-2704 (KEPUTUSAN-3963: hasil yang sudah dirilis tetap
+// tampil sesudah peserta dianonimkan), TD-1840 (pekerja privasi menimpa nama dan tanggal lahir snapshot), temuan P-1,
+// KEPUTUSAN-3964. NEGATIF: hasil yang belum pernah dirilis (tanpa penanda) tetap ditahan, termasuk hasil yang tampil
+// hanya karena identitas disetujui sesudah kehadiran dicatat (tanpa penanda, gagal-tertutup).
+#[tokio::test]
+async fn anonymized_participants_keep_marked_results_and_never_release_unmarked_ones() {
+    let w = world().await;
+    let (c, b, cs, clinic) = w.ready().await;
+    let marker = random_hex(3);
+    let rilis = w.member(&c, b.order, "Rilis Anonim", None).await;
+    let susul = w.member(&c, b.order, "Susul Anonim", None).await;
+    let tahan = w.member(&c, b.order, "Tahan Anonim", None).await;
+    let rilis_p = w.linked(&c, b.order, rilis).await;
+    let tahan_p = w.linked(&c, b.order, tahan).await;
+    // Identitas akun peserta "susul" masih Menunggu saat kehadiran dicatat (hasil ditahan, tanpa penanda).
+    let (name, birth) = snapshot_identity(&w, susul).await;
+    let susul_p = w.patient_as(&name, &birth).await;
+    common::identity_request(&w.app, susul_p.account, susul_p.care_recipient, "pending").await;
+    w.accepted(&c, b.order, susul, &susul_p).await;
+    for (m, ext) in [
+        (rilis, "MCU-B2-R"),
+        (susul, "MCU-B2-S"),
+        (tahan, "MCU-B2-T"),
+    ] {
+        let slot = w.uploaded(&clinic, &pdf(ext)).await;
+        let r = w
+            .send(
+                &clinic,
+                &result_body(m, ext, Some(values(&marker)), Some(&slot)),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+    let r = w
+        .attend_id(
+            &cs,
+            b.order,
+            &[
+                (rilis, "attended", true),
+                (susul, "attended", true),
+                (tahan, "attended", false),
+            ],
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let (r_result, r_v1, _) = w.versions_of(b.order, rilis).await[0];
+    let (s_result, s_v1, _) = w.versions_of(b.order, susul).await[0];
+    let (t_result, t_v1, _) = w.versions_of(b.order, tahan).await[0];
+    assert_eq!(w.release_marks(r_result).await, 1);
+    assert_eq!(w.release_marks(s_result).await, 0);
+    assert_eq!(w.release_marks(t_result).await, 0);
+    // Identitas "susul" disetujui sesudahnya: hasil tampil pada pembacaan berikutnya, tetap tanpa penanda.
+    common::identity_request(&w.app, susul_p.account, susul_p.care_recipient, "approved").await;
+    assert_eq!(items(&w.patient_get(&susul_p, LIST).await).len(), 1);
+    assert_eq!(w.release_marks(s_result).await, 0);
+
+    // Pekerja privasi (TD-1840): menimpa nama dan tanggal lahir snapshot lalu menandai anonim.
+    for m in [rilis, susul, tahan] {
+        sqlx::query(
+            "UPDATE app.corporate_order_participant \
+                SET full_name = 'Anonim', birth_date = '1900-01-01', anonymized_at = now() WHERE id = $1",
+        )
+        .bind(m.reference)
+        .execute(&w.owner)
+        .await
+        .unwrap();
+    }
+
+    // Hasil berpenanda rilis tetap tampil (daftar, nilai, unduh).
+    let got = items(&w.patient_get(&rilis_p, LIST).await);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0]["id"], json!(r_result.to_string()));
+    let r = w.patient_get(&rilis_p, &detail_path(r_v1)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["tests"][0]["display"],
+        json!(format!("Hemoglobin {marker}"))
+    );
+    let r = w.patient_download(&rilis_p, r_v1).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Tanpa penanda: ditahan (daftar kosong, detail dan unduh 404), tanpa penanda dan pemberitahuan baru.
+    for (p, result, v1) in [(&susul_p, s_result, s_v1), (&tahan_p, t_result, t_v1)] {
+        assert!(items(&w.patient_get(p, LIST).await).is_empty());
+        let r = w.patient_get(p, &detail_path(v1)).await;
+        assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+        assert!(!r.body.contains(&marker));
+        let r = w.patient_download(p, v1).await;
+        assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+        assert_eq!(w.release_marks(result).await, 0);
+        assert!(w.notices(result).await.is_empty());
+    }
+    // Akun pasien lain tetap 404 untuk hasil berpenanda.
+    let other = w.patient().await;
+    let r = w.patient_get(&other, &detail_path(r_v1)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
 }

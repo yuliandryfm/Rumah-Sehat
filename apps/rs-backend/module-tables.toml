@@ -31,6 +31,7 @@ tables = [
   "address",
   "identity_document",
   "identity_verification_request",
+  "identity_verification_request_identity",
   "identity_verification_request_status_event",
   "identity_verification_request_state",
   "account_owner_nik_registry",

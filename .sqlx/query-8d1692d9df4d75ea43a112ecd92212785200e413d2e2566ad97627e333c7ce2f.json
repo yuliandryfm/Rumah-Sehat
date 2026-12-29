@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT sl.id, sl.consultation_mode, sl.start_at, sl.end_at\n           FROM app.consultation_slot sl\n           WHERE sl.health_worker_id = $1 AND sl.deleted_at IS NULL AND sl.booked_order_id IS NULL\n             AND sl.start_at >= $8 AND sl.consultation_mode = ANY($2::text[])\n             AND LEAST(sl.start_at + $5::bigint * interval '1 microsecond',\n                       sl.end_at - $6::bigint * interval '1 microsecond') >= $7\n             AND sl.id <> ALL($9::uuid[])\n             AND ($3::uuid IS NULL\n                  OR (sl.start_at, sl.id) > (SELECT c.start_at, c.id FROM app.consultation_slot c\n                                              WHERE c.id = $3 AND c.health_worker_id = $1))\n           ORDER BY sl.start_at, sl.id\n           LIMIT $4",
+  "query": "SELECT sl.id, sl.consultation_mode, sl.start_at, sl.end_at\n           FROM app.consultation_slot sl\n           WHERE sl.health_worker_id = $1 AND sl.deleted_at IS NULL AND sl.booked_order_id IS NULL\n             AND sl.start_at >= $8 AND sl.consultation_mode = ANY($2::text[])\n             AND LEAST(sl.start_at + $5::bigint * interval '1 microsecond',\n                       sl.end_at - $6::bigint * interval '1 microsecond') >= $7\n             AND sl.id <> ALL($9::uuid[])\n             AND sl.end_at - sl.start_at <= $10::bigint * interval '1 microsecond'\n             AND mod(extract(epoch FROM sl.end_at - sl.start_at) * 1000000, 60000000) = 0\n             AND ($3::uuid IS NULL\n                  OR (sl.start_at, sl.id) > (SELECT c.start_at, c.id FROM app.consultation_slot c\n                                              WHERE c.id = $3 AND c.health_worker_id = $1))\n           ORDER BY sl.start_at, sl.id\n           LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -58,7 +58,8 @@
         "Int8",
         "Timestamptz",
         "Timestamptz",
-        "UuidArray"
+        "UuidArray",
+        "Int8"
       ]
     },
     "nullable": [
@@ -68,5 +69,5 @@
       false
     ]
   },
-  "hash": "8938c2b7a152813aec8f964815287f475284491a7bc55d51c2e657d93bac40e3"
+  "hash": "8d1692d9df4d75ea43a112ecd92212785200e413d2e2566ad97627e333c7ce2f"
 }

@@ -265,11 +265,11 @@ pub(super) struct CorporateVersionRow {
 }
 
 /// Seperti [`versions_page_of_orders`] untuk peserta pesanan korporat: pasangan `(order_ids[i], participant_ids[i])`
-/// (panjang sama), hasil terbaru lebih dulu, masing-masing dengan semua versinya menurun.
+/// (panjang sama), hasil terbaru lebih dulu, masing-masing dengan semua versinya menurun. `marker_required[i]` = peserta
+/// itu hanya menampilkan hasil berpenanda rilis `lab_result_release_notice` (baris snapshot dianonimkan, BLOKIR-2).
 pub(super) async fn versions_page_of_participants(
     pool: &PgPool,
-    order_ids: &[Uuid],
-    participant_ids: &[Uuid],
+    (order_ids, participant_ids, marker_required): (&[Uuid], &[Uuid], &[bool]),
     after: Option<ResultPosition>,
     limit: i64,
 ) -> Result<Vec<CorporateVersionRow>, RepoError> {
@@ -280,12 +280,15 @@ pub(super) async fn versions_page_of_participants(
     sqlx::query_as!(
         CorporateVersionRow,
         r#"WITH target AS (
-             SELECT u.order_id, u.participant_id FROM unnest($1::uuid[], $2::uuid[]) AS u(order_id, participant_id)),
+             SELECT u.order_id, u.participant_id, u.marker_required
+               FROM unnest($1::uuid[], $2::uuid[], $6::bool[]) AS u(order_id, participant_id, marker_required)),
            page AS (
              SELECT r.id, r.corporate_order_id, r.corporate_participant_id, r.created_at
                FROM app.lab_result r
                JOIN target t ON t.order_id = r.corporate_order_id AND t.participant_id = r.corporate_participant_id
               WHERE (r.created_at, r.id) < ($3, $4)
+                AND (NOT t.marker_required
+                     OR EXISTS (SELECT 1 FROM app.lab_result_release_notice n WHERE n.lab_result_id = r.id))
               ORDER BY r.created_at DESC, r.id DESC
               LIMIT $5)
            SELECT p.id AS lab_result_id, p.corporate_order_id AS "corporate_order_id!",
@@ -301,8 +304,21 @@ pub(super) async fn versions_page_of_participants(
         at,
         id,
         limit,
+        marker_required,
     )
     .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Hasil `lab_result_id` sudah punya penanda rilis `lab_result_release_notice` (ditulis hanya saat syarat rilis lengkap
+/// terpenuhi, TD-2701). Dipakai untuk peserta korporat yang baris snapshotnya dianonimkan (review DBA k33 BLOKIR-2).
+pub(super) async fn release_marked(pool: &PgPool, lab_result_id: Uuid) -> Result<bool, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM app.lab_result_release_notice n WHERE n.lab_result_id = $1) AS "marked!""#,
+        lab_result_id,
+    )
+    .fetch_one(pool)
     .await
     .map_err(map_db)
 }

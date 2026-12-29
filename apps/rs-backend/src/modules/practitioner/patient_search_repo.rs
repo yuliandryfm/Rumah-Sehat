@@ -10,7 +10,8 @@
 //! - per jenis (chat/video): tarif berlaku = baris `consultation_rate` terbaru dengan `effective_from <= now()` (pola
 //!   berlaku-mulai DD §0.8; jenis tanpa tarif tidak dapat dipesan, US-301 AC2), dan slot terdekat = slot kosong
 //!   (`booked_order_id IS NULL`, tidak terhapus) yang masih dapat dipesan menurut [`SlotRule`] (batas waktu
-//!   `min(start + PB-02, end − PB-03) >= now + M`, KEPUTUSAN-2282/TD-1204; tidak sedang ditahan pesanan lain, TD-1002).
+//!   `min(start + PB-02, end − PB-03) >= now + M`, KEPUTUSAN-2282/TD-1204; tidak sedang ditahan pesanan lain, TD-1002;
+//!   durasi kelipatan menit penuh dan paling lama batas pemesanan, sama dengan `slot_minutes` pemesanan).
 //!   Slot yang sudah mulai tetapi masih sebelum batas itu tetap tampil (sama dengan pemesanan, ADR-038 Q2 = C). Slot
 //!   terdekat satu jenis hanya dibaca bila
 //!   tarif berlakunya tidak melebihi tarif tertinggi yang harga bayarnya dapat dihitung di klinik itu
@@ -71,6 +72,9 @@ pub(super) struct SlotRule<'a> {
     pub(super) earliest_start: OffsetDateTime,
     /// Slot yang penahanannya masih menghalangi pemesanan.
     pub(super) blocked_slots: &'a [Uuid],
+    /// Durasi slot terpanjang yang dapat dipesan dalam mikrodetik; durasi juga wajib kelipatan menit penuh (sama dengan
+    /// pemesanan `slot_minutes`, TD-1002).
+    pub(super) max_slot_duration_us: i64,
     /// Kode profesi yang dapat dipesan (tanda PPN `exempt`).
     pub(super) professions: &'a [String],
 }
@@ -124,6 +128,8 @@ pub(super) async fn candidates(
                    AND LEAST(sl.start_at + $10::bigint * interval '1 microsecond',
                              sl.end_at - $11::bigint * interval '1 microsecond') >= $12
                    AND sl.id <> ALL($14::uuid[])
+                   AND sl.end_at - sl.start_at <= $16::bigint * interval '1 microsecond'
+                   AND mod(extract(epoch FROM sl.end_at - sl.start_at) * 1000000, 60000000) = 0
                  ORDER BY sl.start_at LIMIT 1) cs ON cr.fee_idr <= pc.max_fee_idr
            LEFT JOIN LATERAL (
                 SELECT r.fee_idr, r.duration_minutes FROM app.consultation_rate r
@@ -137,6 +143,8 @@ pub(super) async fn candidates(
                    AND LEAST(sl.start_at + $10::bigint * interval '1 microsecond',
                              sl.end_at - $11::bigint * interval '1 microsecond') >= $12
                    AND sl.id <> ALL($14::uuid[])
+                   AND sl.end_at - sl.start_at <= $16::bigint * interval '1 microsecond'
+                   AND mod(extract(epoch FROM sl.end_at - sl.start_at) * 1000000, 60000000) = 0
                  ORDER BY sl.start_at LIMIT 1) vs ON vr.fee_idr <= pc.max_fee_idr
            WHERE hw.deleted_at IS NULL AND hw.verification_status = 'approved'
              AND hw.profession = ANY($15::text[])
@@ -172,6 +180,7 @@ pub(super) async fn candidates(
         s.rule.earliest_start,
         s.rule.blocked_slots,
         s.rule.professions,
+        s.rule.max_slot_duration_us,
     )
     .fetch_all(pool)
     .await
@@ -205,6 +214,8 @@ pub(super) async fn open_slots(
              AND LEAST(sl.start_at + $5::bigint * interval '1 microsecond',
                        sl.end_at - $6::bigint * interval '1 microsecond') >= $7
              AND sl.id <> ALL($9::uuid[])
+             AND sl.end_at - sl.start_at <= $10::bigint * interval '1 microsecond'
+             AND mod(extract(epoch FROM sl.end_at - sl.start_at) * 1000000, 60000000) = 0
              AND ($3::uuid IS NULL
                   OR (sl.start_at, sl.id) > (SELECT c.start_at, c.id FROM app.consultation_slot c
                                               WHERE c.id = $3 AND c.health_worker_id = $1))
@@ -219,6 +230,7 @@ pub(super) async fn open_slots(
         rule.min_deadline,
         rule.earliest_start,
         rule.blocked_slots,
+        rule.max_slot_duration_us,
     )
     .fetch_all(pool)
     .await

@@ -474,6 +474,7 @@ struct Bookability {
     cutoff: ConsultationSlotCutoff,
     patient_late_us: i64,
     practitioner_late_us: i64,
+    max_slot_duration_us: i64,
     blocked_slots: Vec<Uuid>,
     professions: Vec<String>,
 }
@@ -495,6 +496,7 @@ impl Bookability {
         Ok(Some(Self {
             patient_late_us: micros(cutoff.patient_late)?,
             practitioner_late_us: micros(cutoff.practitioner_late)?,
+            max_slot_duration_us: micros(cutoff.max_slot_duration)?,
             cutoff,
             blocked_slots: ordering::blocked_consultation_slots(pool, now).await?,
             professions,
@@ -508,6 +510,7 @@ impl Bookability {
             min_deadline: self.cutoff.min_deadline,
             earliest_start: self.cutoff.earliest_start(),
             blocked_slots: &self.blocked_slots,
+            max_slot_duration_us: self.max_slot_duration_us,
             professions: &self.professions,
         }
     }

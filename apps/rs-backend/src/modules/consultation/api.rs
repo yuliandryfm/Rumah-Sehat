@@ -579,3 +579,38 @@ pub async fn record_first_join_in_tx(
     .map_err(db)?;
     attendance_of(conn, session_id).await
 }
+
+/// Satu kejadian kehadiran pihak pasien di sesi untuk salinan data pribadi subjek (US-1604 AC1): jenis kejadian dan jam
+/// server saja. Tanpa ID akun dan tanpa baris tenaga kesehatan (data pihak lain).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubjectAttendanceEvent {
+    /// Pesanan konsultasi sesi.
+    pub order_id: Uuid,
+    /// `joined` | `left`.
+    pub event_type: String,
+    /// Jam server kejadian.
+    pub occurred_at: OffsetDateTime,
+}
+
+/// Kehadiran peran pasien di sesi pesanan `order_ids` untuk salinan data pribadi subjek data (US-1604 AC1), urut
+/// pesanan lalu waktu. Hanya boleh dipanggil dengan pesanan yang kepemilikannya sudah diperiksa pemanggil (pola
+/// [`chief_complaints_for_data_subject`]). Kejadian tenaga kesehatan tidak pernah dibaca. Tanpa audit (pemanggil
+/// mencatat E-12 unduhan salinan).
+pub async fn patient_attendance_for_data_subject(
+    conn: &mut PgConnection,
+    order_ids: &[Uuid],
+) -> Result<Vec<SubjectAttendanceEvent>, ConsultationError> {
+    if order_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(repo::patient_attendance_of_orders(conn, order_ids)
+        .await
+        .map_err(db)?
+        .into_iter()
+        .map(|r| SubjectAttendanceEvent {
+            order_id: r.patient_order_id,
+            event_type: r.event_type,
+            occurred_at: r.created_at,
+        })
+        .collect())
+}

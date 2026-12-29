@@ -21,8 +21,8 @@ pub use super::consultation_visibility::{
     ConsultationSlotCutoff, blocked_consultation_slots, consultation_slot_cutoff,
 };
 pub use super::data_export::{
-    EXPORT_ORDER_BATCH, ExportedConsultation, ExportedOrder, ExportedRegistration,
-    ExportedStatusEvent, orders_for_data_export,
+    EXPORT_ORDER_BATCH, ExportedAttendanceEvent, ExportedConsultation, ExportedOrder,
+    ExportedRegistration, ExportedStatusEvent, orders_for_data_export,
 };
 pub use super::error::OrderingError;
 pub use super::finance_report::{

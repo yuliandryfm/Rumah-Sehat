@@ -118,3 +118,13 @@ Status: Diusulkan (menunggu review T1 dan persetujuan orkestrator). Melanjutkan 
 Konsekuensi: endpoint HR baru masuk harness isolasi; endpoint Back Office memakai `policy::verifier`. Daftar alasan penetapan dan dokumen wajib per field menunggu keputusan pemilik.
 
 Tambahan 2026-12-21 (CR-054 penuntasan, TD-605 sisa; KEPUTUSAN-1970): ubah peran oleh Super Admin HR (`PUT /v1/corporate/members/{corporate_member_id}/role`: dijadikan Super Admin, dicabut, mundur) menjadwalkan email templat statis `corporate_member_role_changed` ke semua HR aktif perusahaan, termasuk pengubah dan HR yang perannya berubah, di transaksi ubah peran yang sama (`notification::enqueue_corporate`, dedupe per baris `corporate_member_role_event` dan akun). Isi tanpa nama, email, arah perubahan, nama perusahaan, NIB, atau NPWP; teks DRAF (TD-420). Penolakan (`403`, `404`, `409` `3134`, `422`) tidak mengirim email. Undangan "Jadikan Super Admin HR" tidak memicu email ini (penerima belum aktif; undangan sudah bersurel aktivasi).
+
+## Adendum 2026-12-29: rilis hasil lengkap peserta hanya ke identitas terverifikasi yang cocok (temuan keamanan P-1, TD-2849, KEPUTUSAN-3993–3998)
+
+Konteks: penautan peserta ke akun pasien bersyarat email snapshot, dan email itu diisi atau diimpor HR. Tanpa syarat tambahan HR dapat memasang emailnya sendiri untuk karyawan, menerima undangan, lalu menerima hasil lengkap karyawan (melanggar butir 3).
+
+1. **Gerbang rilis**: hasil lab lengkap peserta (US-1915) hanya dirilis ke akun tertaut yang identitasnya "Disetujui" (US-201) dengan nama lengkap (dinormalkan: huruf kecil, tanda baca menjadi spasi) dan tanggal lahir sama dengan baris snapshot peserta; dihitung ulang setiap pembacaan. Menerima undangan dengan identitas terverifikasi yang tidak cocok ditolak `409` `3136` tanpa penautan.
+2. **Nilai yang disetujui dipaku** (review DBA k33 BLOKIR-1, review keamanan B-2): nama dan tanggal lahir terverifikasi dibaca dari salinan beku per permintaan verifikasi (`identity_verification_request_identity`, DD A2.5a), bukan dari profil saat ini, sehingga ubah profil selagi Menunggu lalu batal, atau ubah profil sebelum Verifikator memutuskan, tidak pernah menghasilkan identitas terverifikasi atas data orang lain.
+3. **Peserta dianonimkan** (review DBA k33 BLOKIR-2, KEPUTUSAN-3963): pencocokan identitas diganti syarat penanda rilis per hasil (`lab_result_release_notice`, ditulis hanya saat syarat rilis lengkap terpenuhi); hasil tanpa penanda tetap ditahan (gagal-tertutup).
+
+Konsekuensi: peserta tanpa identitas terverifikasi tidak menerima hasil sampai identitasnya disetujui (pertanyaan pemilik P-1a); salah ketik nama atau tanggal lahir oleh HR di snapshot beku menahan hasil sampai ditangani Layanan Pelanggan (pertanyaan pemilik P-1b).

@@ -17,7 +17,8 @@
 //! amplop dipindah = galat tanpa paket (TD-2361, TD-2460); dana diterima yang tidak mengonfirmasi pesanan beserta
 //! refundnya hanya milik pasien pemohon, tanpa referensi penyedia (TD-2561); isi keluhan awal konsultasi dibuka hanya
 //! untuk subjek salinan, tidak pernah ke log, wadah dimusnahkan = isi kosong dengan penanda, amplop dirusak atau disegel
-//! kunci wadah lain = galat tanpa paket (TD-2360).
+//! kunci wadah lain = galat tanpa paket (TD-2360); kehadiran pihak pasien di sesi konsultasi (jenis kejadian dan jam
+//! server) tanpa kejadian atau ID akun tenaga kesehatan dan tanpa kehadiran pasien lain (US-305/US-306).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -2171,6 +2172,174 @@ async fn copy_carries_the_subjects_own_chief_complaints_only_and_never_logs_them
     for forbidden in [MINE, MEMBER] {
         assert!(!text.contains(forbidden), "{forbidden}: {text}");
     }
+}
+
+/// Menulis kejadian kehadiran `role`/`event` sesi pesanan `order` pada jam `at` (lewat role runtime, hak INSERT tabel T).
+/// Akun peserta: pemesan untuk `patient`, akun tenaga kesehatan sesi untuk `health_worker`.
+async fn attendance_row(app: &PgPool, order: Uuid, role: &str, event: &str, at: OffsetDateTime) {
+    sqlx::query(
+        "INSERT INTO app.consultation_attendance_event \
+             (id, created_at, created_by, consultation_session_id, participant_role, account_id, event_type) \
+         SELECT $1, $2, acc, s.id, $3, acc, $4 \
+           FROM app.consultation_session s \
+           JOIN app.patient_order o ON o.id = s.patient_order_id \
+           JOIN app.health_worker h ON h.id = s.health_worker_id \
+          CROSS JOIN LATERAL (SELECT CASE WHEN $3 = 'patient' THEN o.created_by ELSE h.account_id END AS acc) a \
+          WHERE s.patient_order_id = $5",
+    )
+    .bind(new_id())
+    .bind(at)
+    .bind(role)
+    .bind(event)
+    .bind(order)
+    .execute(app)
+    .await
+    .unwrap();
+}
+
+// trace: US-1604 AC1 + US-305/US-306 (kehadiran pihak pasien di sesi konsultasi masuk salinan: jenis kejadian dan jam
+// server, urut waktu); negatif: kejadian tenaga kesehatan, ID akun peserta, dan kehadiran pasien lain tidak pernah ikut;
+// sesi tanpa kehadiran = larik kosong; salinan anggota keluarga hanya sesi anggota itu
+#[tokio::test(flavor = "current_thread")]
+async fn copy_carries_the_patients_own_session_attendance_but_never_the_health_workers() {
+    let f = Fixture::new().await;
+    let owner = owner_pool().await;
+    let p = new_patient(&f.pool).await;
+    let family = new_family_member(&f.pool, p.account_id).await;
+    let other = new_patient(&f.pool).await;
+    let (partner, _, _) = order_partner(&f.pool, &owner).await;
+    let mut orders = Vec::new();
+    for (account, recipient) in [
+        (p.account_id, p.owner_care_recipient_id),
+        (p.account_id, family),
+        (p.account_id, p.owner_care_recipient_id),
+        (other.account_id, other.owner_care_recipient_id),
+    ] {
+        let (order, number) =
+            open_order(&f.pool, account, recipient, partner, "consultation").await;
+        session_with_complaint(&f.pool, &owner, order, partner, None).await;
+        orders.push((order, number));
+    }
+    let base = f.t0 - Duration::hours(2);
+    let (mine, member, untouched, foreign) = (&orders[0], &orders[1], &orders[2], &orders[3]);
+    // Tenaga kesehatan bergabung lebih dulu; kejadian pasien disisipkan tidak berurutan.
+    attendance_row(&f.pool, mine.0, "health_worker", "joined", base).await;
+    attendance_row(
+        &f.pool,
+        mine.0,
+        "patient",
+        "left",
+        base + Duration::minutes(20),
+    )
+    .await;
+    attendance_row(
+        &f.pool,
+        mine.0,
+        "patient",
+        "joined",
+        base + Duration::minutes(2),
+    )
+    .await;
+    attendance_row(
+        &f.pool,
+        mine.0,
+        "health_worker",
+        "left",
+        base + Duration::minutes(25),
+    )
+    .await;
+    attendance_row(
+        &f.pool,
+        member.0,
+        "patient",
+        "joined",
+        base + Duration::minutes(3),
+    )
+    .await;
+    attendance_row(
+        &f.pool,
+        foreign.0,
+        "patient",
+        "joined",
+        base + Duration::minutes(4),
+    )
+    .await;
+    let hw_accounts: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT h.account_id FROM app.consultation_session s \
+           JOIN app.health_worker h ON h.id = s.health_worker_id \
+          WHERE s.patient_order_id = ANY($1)",
+    )
+    .bind(orders.iter().map(|o| o.0).collect::<Vec<_>>())
+    .fetch_all(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(hw_accounts.len(), 4);
+
+    let doc = copy_of(&f, &p, "access_copy", p.owner_care_recipient_id).await;
+    let att = |doc: &Value, number: &str| -> Vec<(String, String, OffsetDateTime)> {
+        order_of(doc, "consultation_bookings", number)["attendance"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| {
+                (
+                    a["participant_role"].as_str().unwrap().to_owned(),
+                    a["event_type"].as_str().unwrap().to_owned(),
+                    ts(&a["occurred_at"]),
+                )
+            })
+            .collect()
+    };
+    let patient = |e: &str, m: i64| {
+        (
+            "patient".to_owned(),
+            e.to_owned(),
+            base + Duration::minutes(m),
+        )
+    };
+    assert_eq!(
+        att(&doc, &mine.1),
+        vec![patient("joined", 2), patient("left", 20)]
+    );
+    assert_eq!(att(&doc, &member.1), vec![patient("joined", 3)]);
+    assert_eq!(att(&doc, &untouched.1), vec![]);
+    // Setiap kejadian hanya memuat peran, jenis, dan jam (tanpa ID akun atau sesi).
+    for a in order_of(&doc, "consultation_bookings", &mine.1)["attendance"]
+        .as_array()
+        .unwrap()
+    {
+        let mut keys: Vec<&str> = a.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["event_type", "occurred_at", "participant_role"],
+            "{a}"
+        );
+    }
+    let text = doc.to_string();
+    for forbidden in hw_accounts
+        .iter()
+        .map(|id| id.to_string())
+        .chain([foreign.1.clone(), other.account_id.to_string()])
+    {
+        assert!(!text.contains(&forbidden), "{forbidden}: {text}");
+    }
+
+    // Salinan anggota keluarga: hanya sesi anggota itu.
+    let member_doc = copy_of(&f, &p, "portability", family).await;
+    assert_eq!(
+        order_numbers(&member_doc, "consultation_bookings"),
+        vec![member.1.clone()]
+    );
+    assert_eq!(att(&member_doc, &member.1), vec![patient("joined", 3)]);
+
+    // Salinan pasien lain hanya memuat kehadirannya sendiri.
+    let doc = copy_of(&f, &other, "access_copy", other.owner_care_recipient_id).await;
+    assert_eq!(att(&doc, &foreign.1), vec![patient("joined", 4)]);
+    assert_eq!(
+        order_numbers(&doc, "consultation_bookings"),
+        vec![foreign.1.clone()]
+    );
 }
 
 // trace: TD-2360 negatif (keluhan yang amplopnya dipindah dari sesi lain atau disegel DEK wadah sesi lain tidak dapat dibuka:

@@ -4334,7 +4334,7 @@
         "tags": [
           "lab-result"
         ],
-        "summary": "Hasil lab pemeriksaan korporat (MCU dari perusahaan) milik akun pemanggil sebagai peserta (US-1915 AC1, AC4): hanya\npeserta yang tertaut ke akun ini lewat undangan, dan hanya setelah klinik atau Layanan Pelanggan mencatat peserta\nhadir dengan identitas dicocokkan di lokasi layanan. Hasil yang belum memenuhi syarat itu tidak tampil. Hasil yang\nsudah tampil tetap tampil walau peserta kemudian dihapus atau dianonimkan dari pesanan perusahaan. Hasil terbaru\nlebih dulu, masing-masing dengan semua versinya; tanpa nilai hasil. Nilai dan PDF dibuka lewat\n`GET /patient/v1/lab-result-versions/{version_id}` dan `POST .../download-url`. Berpaginasi kursor per hasil.",
+        "summary": "Hasil lab pemeriksaan korporat (MCU dari perusahaan) milik akun pemanggil sebagai peserta (US-1915 AC1, AC4): hanya\npeserta yang tertaut ke akun ini lewat undangan, dan hanya setelah klinik atau Layanan Pelanggan mencatat peserta\nhadir dengan identitas dicocokkan di lokasi layanan, dan hanya bila identitas akun ini sudah disetujui (verifikasi\nidentitas) dengan nama lengkap dan tanggal lahir yang sama dengan data peserta dari perusahaan. Hasil yang belum\nmemenuhi syarat itu tidak tampil. Hasil yang\nsudah tampil tetap tampil walau peserta kemudian dihapus atau dianonimkan dari pesanan perusahaan. Hasil terbaru\nlebih dulu, masing-masing dengan semua versinya; tanpa nilai hasil. Nilai dan PDF dibuka lewat\n`GET /patient/v1/lab-result-versions/{version_id}` dan `POST .../download-url`. Berpaginasi kursor per hasil.",
         "operationId": "corporate_lab_result_list",
         "parameters": [
           {
@@ -4598,7 +4598,7 @@
         "tags": [
           "corporate-service"
         ],
-        "summary": "Beri atau tarik persetujuan berbagi ringkasan hasil (US-1913 AC2). Bukti tersimpan per versi teks; penarikan\nberlaku ke depan. Keputusan yang sama atas versi yang sama tidak dicatat ulang. Versi teks bukan versi berlaku =\n`409 3106`.",
+        "summary": "Beri atau tarik persetujuan berbagi ringkasan hasil (US-1913 AC2). Bukti tersimpan per versi teks; penarikan\nberlaku ke depan. Keputusan yang sama atas versi yang sama tidak dicatat ulang. Versi teks bukan versi berlaku =\n`409 3106`. Memberi persetujuan mensyaratkan identitas Anda \"Disetujui\" dengan nama dan tanggal lahir sama dengan\ndata peserta dari perusahaan; selain itu `404` (menarik tidak bersyarat).",
         "operationId": "patient_corporate_result_sharing_consent_put",
         "parameters": [
           {
@@ -4663,7 +4663,7 @@
             }
           },
           "404": {
-            "description": "3001: pesanan tidak ada atau tidak ditautkan akun ini (KU-03).",
+            "description": "3001: pesanan tidak ada atau tidak ditautkan akun ini (KU-03); untuk memberi persetujuan juga bila identitas akun belum Disetujui atau nama/tanggal lahirnya tidak sama dengan data peserta.",
             "content": {
               "application/json": {
                 "schema": {

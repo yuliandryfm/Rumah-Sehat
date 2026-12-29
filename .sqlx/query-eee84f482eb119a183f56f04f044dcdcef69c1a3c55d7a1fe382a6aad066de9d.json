@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.identity_verification_request_identity (id, created_by, updated_by, identity_verification_request_id, care_recipient_id, full_name, birth_date) SELECT $1, $2, $2, $3, cr.id, cr.full_name, cr.birth_date FROM app.care_recipient cr WHERE cr.id = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eee84f482eb119a183f56f04f044dcdcef69c1a3c55d7a1fe382a6aad066de9d"
+}

@@ -939,3 +939,186 @@ pub async fn locked_corporate_gate_service_day_reached(
     .await
     .unwrap()
 }
+
+/// Pengajuan identitas sintetis berstatus `status` (`pending`, `approved`, `rejected`) sebagai permintaan efektif
+/// penerima layanan `recipient` milik akun `account_id` (jalur tulis yang sama dengan Verifikator; pengajuan dan
+/// keputusan sungguhan diuji di `profile_identity_*`). NIK dan foto tiruan, bukan data sungguhan. Dipakai test rilis
+/// hasil peserta korporat (temuan P-1: hasil hanya untuk akun yang identitas terverifikasinya cocok).
+pub async fn identity_request(
+    app: &PgPool,
+    account_id: foundation::Uuid,
+    recipient: foundation::Uuid,
+    status: &str,
+) -> foundation::Uuid {
+    use foundation::new_id;
+    let (key, doc, request, file) = (new_id(), new_id(), new_id(), new_id());
+    sqlx::query(
+        "INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref) \
+         VALUES ($1, 'identity_document', $2, '\\x01', 'uji')",
+    )
+    .bind(key)
+    .bind(doc)
+    .execute(app)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.stored_file (id, bucket, object_key, category, mime_type, size_bytes, sha256, validated_at) \
+         VALUES ($1, 'license_document', $2, 'corporate_document', 'image/jpeg', 1024, '\\x00', now())",
+    )
+    .bind(file)
+    .bind(format!("uji/{}", file.simple()))
+    .execute(app)
+    .await
+    .unwrap();
+    let mut bidx = [0u8; 32];
+    crypto::fill_random(&mut bidx).unwrap();
+    let mut nik_enc = vec![1u8];
+    nik_enc.extend(std::iter::repeat_n(7u8, 40));
+    sqlx::query(
+        "INSERT INTO app.identity_document (id, care_recipient_id, document_type, nik_enc, nik_bidx, \
+                                            nik_bidx_key_version, nik_last4, data_key_id, file_id) \
+         VALUES ($1, $2, 'ktp', $3, $4, 1, '1234', $5, $6)",
+    )
+    .bind(doc)
+    .bind(recipient)
+    .bind(nik_enc)
+    .bind(bidx.to_vec())
+    .bind(key)
+    .bind(file)
+    .execute(app)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.identity_verification_request (id, care_recipient_id, identity_document_id, trigger_type) \
+         VALUES ($1, $2, $3, 'document_submitted')",
+    )
+    .bind(request)
+    .bind(recipient)
+    .bind(doc)
+    .execute(app)
+    .await
+    .unwrap();
+    // Nama dan tanggal lahir yang diajukan dipaku dari profil saat ini, sama dengan jalur aplikasi
+    // (`profile::repo::insert_request`, review DBA k33 BLOKIR-1).
+    sqlx::query(
+        "INSERT INTO app.identity_verification_request_identity \
+           (id, identity_verification_request_id, care_recipient_id, full_name, birth_date) \
+         SELECT $1, $2, cr.id, cr.full_name, cr.birth_date FROM app.care_recipient cr WHERE cr.id = $3",
+    )
+    .bind(new_id())
+    .bind(request)
+    .bind(recipient)
+    .execute(app)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.identity_verification_request_status_event \
+           (id, identity_verification_request_id, version, to_status, actor_type, actor_account_id, correlation_id) \
+         VALUES ($1, $2, 1, 'pending', 'patient', $3, $4)",
+    )
+    .bind(new_id())
+    .bind(request)
+    .bind(account_id)
+    .bind(new_id())
+    .execute(app)
+    .await
+    .unwrap();
+    let mut version = 1;
+    if status != "pending" {
+        let reason = (status == "rejected").then_some("photo_unreadable");
+        sqlx::query(
+            "INSERT INTO app.identity_verification_request_status_event \
+               (id, identity_verification_request_id, version, from_status, to_status, reason_code, actor_type, \
+                correlation_id) \
+             VALUES ($1, $2, 2, 'pending', $3, $4, 'rs_admin', $5)",
+        )
+        .bind(new_id())
+        .bind(request)
+        .bind(status)
+        .bind(reason)
+        .bind(new_id())
+        .execute(app)
+        .await
+        .unwrap();
+        version = 2;
+    }
+    sqlx::query(
+        "INSERT INTO app.identity_verification_request_state (identity_verification_request_id, status, version) \
+         VALUES ($1, $2, $3)",
+    )
+    .bind(request)
+    .bind(status)
+    .bind(version)
+    .execute(app)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE app.care_recipient SET latest_verification_request_id = $1 WHERE id = $2")
+        .bind(request)
+        .bind(recipient)
+        .execute(app)
+        .await
+        .unwrap();
+    request
+}
+
+/// Urutan serangan BLOKIR-1 review DBA k33 (temuan P-1) atas penerima layanan `recipient` yang identitasnya sedang
+/// "Disetujui": ajukan KTP baru (Menunggu, nilai profil saat itu dipaku), ubah nama dan tanggal lahir profil menjadi
+/// `name`/`birth` (`YYYY-MM-DD`; selama Menunggu tidak membuka verifikasi ulang, sama dengan `PUT /patient/v1/profile`),
+/// lalu batalkan pengajuan (transisi `cancelled`, penunjuk kembali ke permintaan Disetujui sebelumnya, sama dengan
+/// `profile::service::cancel`). Urutan lewat endpoint sungguhan diuji di `profile_identity_verifier.rs`.
+pub async fn approved_identity_then_profile_swapped(
+    app: &PgPool,
+    account_id: foundation::Uuid,
+    recipient: foundation::Uuid,
+    name: &str,
+    birth: &str,
+) {
+    use foundation::new_id;
+    let approved: foundation::Uuid = sqlx::query_scalar(
+        "SELECT cr.latest_verification_request_id FROM app.care_recipient cr \
+           JOIN app.identity_verification_request_state s \
+             ON s.identity_verification_request_id = cr.latest_verification_request_id \
+          WHERE cr.id = $1 AND s.status = 'approved'",
+    )
+    .bind(recipient)
+    .fetch_one(app)
+    .await
+    .unwrap();
+    let pending = identity_request(app, account_id, recipient, "pending").await;
+    sqlx::query(
+        "UPDATE app.care_recipient SET full_name = $2, birth_date = $3::text::date WHERE id = $1",
+    )
+    .bind(recipient)
+    .bind(name)
+    .bind(birth)
+    .execute(app)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.identity_verification_request_status_event \
+           (id, identity_verification_request_id, version, from_status, to_status, actor_type, actor_account_id, \
+            correlation_id) \
+         VALUES ($1, $2, 2, 'pending', 'cancelled', 'patient', $3, $4)",
+    )
+    .bind(new_id())
+    .bind(pending)
+    .bind(account_id)
+    .bind(new_id())
+    .execute(app)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE app.identity_verification_request_state SET status = 'cancelled', version = 2 \
+          WHERE identity_verification_request_id = $1",
+    )
+    .bind(pending)
+    .execute(app)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE app.care_recipient SET latest_verification_request_id = $1 WHERE id = $2")
+        .bind(approved)
+        .bind(recipient)
+        .execute(app)
+        .await
+        .unwrap();
+}

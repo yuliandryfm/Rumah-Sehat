@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH target AS (\n             SELECT u.order_id, u.participant_id FROM unnest($1::uuid[], $2::uuid[]) AS u(order_id, participant_id)),\n           page AS (\n             SELECT r.id, r.corporate_order_id, r.corporate_participant_id, r.created_at\n               FROM app.lab_result r\n               JOIN target t ON t.order_id = r.corporate_order_id AND t.participant_id = r.corporate_participant_id\n              WHERE (r.created_at, r.id) < ($3, $4)\n              ORDER BY r.created_at DESC, r.id DESC\n              LIMIT $5)\n           SELECT p.id AS lab_result_id, p.corporate_order_id AS \"corporate_order_id!\",\n                  p.corporate_participant_id AS \"corporate_participant_id!\", p.created_at AS result_created_at,\n                  v.id AS version_id, v.version, v.created_at AS received_at,\n                  (v.pdf_file_id IS NOT NULL) AS \"has_pdf!\",\n                  (v.payload_enc IS NOT NULL) AS \"has_values!\"\n             FROM page p\n             JOIN app.lab_result_version v ON v.lab_result_id = p.id\n            ORDER BY p.created_at DESC, p.id DESC, v.version DESC",
+  "query": "WITH target AS (\n             SELECT u.order_id, u.participant_id, u.marker_required\n               FROM unnest($1::uuid[], $2::uuid[], $6::bool[]) AS u(order_id, participant_id, marker_required)),\n           page AS (\n             SELECT r.id, r.corporate_order_id, r.corporate_participant_id, r.created_at\n               FROM app.lab_result r\n               JOIN target t ON t.order_id = r.corporate_order_id AND t.participant_id = r.corporate_participant_id\n              WHERE (r.created_at, r.id) < ($3, $4)\n                AND (NOT t.marker_required\n                     OR EXISTS (SELECT 1 FROM app.lab_result_release_notice n WHERE n.lab_result_id = r.id))\n              ORDER BY r.created_at DESC, r.id DESC\n              LIMIT $5)\n           SELECT p.id AS lab_result_id, p.corporate_order_id AS \"corporate_order_id!\",\n                  p.corporate_participant_id AS \"corporate_participant_id!\", p.created_at AS result_created_at,\n                  v.id AS version_id, v.version, v.created_at AS received_at,\n                  (v.pdf_file_id IS NOT NULL) AS \"has_pdf!\",\n                  (v.payload_enc IS NOT NULL) AS \"has_values!\"\n             FROM page p\n             JOIN app.lab_result_version v ON v.lab_result_id = p.id\n            ORDER BY p.created_at DESC, p.id DESC, v.version DESC",
   "describe": {
     "columns": [
       {
@@ -99,7 +99,8 @@
         "UuidArray",
         "Timestamptz",
         "Uuid",
-        "Int8"
+        "Int8",
+        "BoolArray"
       ]
     },
     "nullable": [
@@ -114,5 +115,5 @@
       null
     ]
   },
-  "hash": "b79949f506a6c574e779548ca72e869efc8ed0b51a07763f00ad8e12596fa33a"
+  "hash": "463bfee30f0ef9cf392e55282c3db99363cc5025a2caf6810d1aee5d151a1b47"
 }

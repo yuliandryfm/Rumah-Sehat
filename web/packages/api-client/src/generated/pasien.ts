@@ -850,7 +850,9 @@ export interface paths {
         /**
          * Hasil lab pemeriksaan korporat (MCU dari perusahaan) milik akun pemanggil sebagai peserta (US-1915 AC1, AC4): hanya
          *     peserta yang tertaut ke akun ini lewat undangan, dan hanya setelah klinik atau Layanan Pelanggan mencatat peserta
-         *     hadir dengan identitas dicocokkan di lokasi layanan. Hasil yang belum memenuhi syarat itu tidak tampil. Hasil yang
+         *     hadir dengan identitas dicocokkan di lokasi layanan, dan hanya bila identitas akun ini sudah disetujui (verifikasi
+         *     identitas) dengan nama lengkap dan tanggal lahir yang sama dengan data peserta dari perusahaan. Hasil yang belum
+         *     memenuhi syarat itu tidak tampil. Hasil yang
          *     sudah tampil tetap tampil walau peserta kemudian dihapus atau dianonimkan dari pesanan perusahaan. Hasil terbaru
          *     lebih dulu, masing-masing dengan semua versinya; tanpa nilai hasil. Nilai dan PDF dibuka lewat
          *     `GET /patient/v1/lab-result-versions/{version_id}` dan `POST .../download-url`. Berpaginasi kursor per hasil.
@@ -901,7 +903,8 @@ export interface paths {
         /**
          * Beri atau tarik persetujuan berbagi ringkasan hasil (US-1913 AC2). Bukti tersimpan per versi teks; penarikan
          *     berlaku ke depan. Keputusan yang sama atas versi yang sama tidak dicatat ulang. Versi teks bukan versi berlaku =
-         *     `409 3106`.
+         *     `409 3106`. Memberi persetujuan mensyaratkan identitas Anda "Disetujui" dengan nama dan tanggal lahir sama dengan
+         *     data peserta dari perusahaan; selain itu `404` (menarik tidak bersyarat).
          */
         put: operations["patient_corporate_result_sharing_consent_put"];
         post?: never;
@@ -8577,7 +8580,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3001: pesanan tidak ada atau tidak ditautkan akun ini (KU-03). */
+            /** @description 3001: pesanan tidak ada atau tidak ditautkan akun ini (KU-03); untuk memberi persetujuan juga bila identitas akun belum Disetujui atau nama/tanggal lahirnya tidak sama dengan data peserta. */
             404: {
                 headers: {
                     [name: string]: unknown;

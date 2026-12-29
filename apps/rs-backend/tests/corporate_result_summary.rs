@@ -9,7 +9,10 @@
 //! permintaan berikutnya (AC8), ekspor CSV mengikuti persetujuan saat unduh (AC5); E-05, E-09, E-12 tercatat bertenant
 //! dan bersubjek tanpa nilai kesimpulan.
 //!
-//! Negatif: tanpa persetujuan, persetujuan ditarik, dan ringkasan belum ada dijawab SAMA (AC2); percobaan detail yang
+//! Negatif: tanpa persetujuan, persetujuan ditarik, dan ringkasan belum ada dijawab SAMA (AC2); persetujuan dari akun
+//! tertaut yang identitasnya belum "Disetujui", "Disetujui" atas nama/tanggal lahir lain, atau kembali "Menunggu
+//! verifikasi" tidak membuka kesimpulan di daftar, detail, maupun ekspor, dan akun seperti itu tidak dapat memberi
+//! persetujuan (gerbang AB-87, temuan keamanan B-1); percobaan detail yang
 //! ditolak tercatat E-05 gagal; hasil lengkap tidak ada (AC3); admin sub-peran apa pun tidak dapat membaca (AC4);
 //! tanpa agregat (AC7); perusahaan lain dan peserta pesanan lain `404 3001`; pesanan belum Terjadwal `409 3292`;
 //! sebelum hari pelaksanaan `409 3293` (juga bila jadwal dimundurkan walau jadwal awal sudah lewat, dan penjaga database
@@ -829,8 +832,8 @@ impl World {
         id
     }
 
-    /// Akun pasien beserta penerima layanannya.
-    async fn patient(&self) -> Patient {
+    /// Akun pasien dengan penerima layanan pemilik akun bernama `name` dan lahir `birth` (YYYY-MM-DD).
+    async fn patient_as(&self, name: &str, birth: &str) -> Patient {
         let sub = format!("pasien-ringkasan-{}", random_hex(8));
         let account = self.account("patient", "pasien", &sub).await;
         let patient = new_id();
@@ -845,10 +848,12 @@ impl World {
         let care_recipient = new_id();
         sqlx::query(
             "INSERT INTO app.care_recipient (id, patient_id, is_account_owner, relationship, full_name, birth_date, sex) \
-             VALUES ($1, $2, true, NULL, 'Pasien Ringkasan', DATE '1990-01-01', 'female')",
+             VALUES ($1, $2, true, NULL, $3, $4::date, 'female')",
         )
         .bind(care_recipient)
         .bind(patient)
+        .bind(name)
+        .bind(birth)
         .execute(&self.app)
         .await
         .unwrap();
@@ -927,11 +932,74 @@ impl World {
         .unwrap();
     }
 
-    /// Peserta `m` tertaut ke akun pasien baru.
+    /// Peserta `m` tertaut ke akun pasien baru yang identitasnya "Disetujui" atas nama dan tanggal lahir snapshot `m`
+    /// (syarat memberi persetujuan dan syarat HR membuka kesimpulan, gerbang AB-87 / temuan keamanan B-1).
     async fn linked(&self, c: &Company, order: Uuid, m: Member) -> Patient {
-        let p = self.patient().await;
+        let (name, birth): (String, String) = sqlx::query_as(
+            "SELECT full_name, birth_date::text FROM app.corporate_order_participant WHERE id = $1",
+        )
+        .bind(m.reference)
+        .fetch_one(&self.app)
+        .await
+        .unwrap();
+        self.linked_as(c, order, m, &name, &birth, Some("approved"))
+            .await
+    }
+
+    /// Peserta `m` tertaut ke akun pasien baru bernama `name`, lahir `birth`, dengan pengajuan identitas `status`
+    /// (`None` = belum mengunggah).
+    async fn linked_as(
+        &self,
+        c: &Company,
+        order: Uuid,
+        m: Member,
+        name: &str,
+        birth: &str,
+        status: Option<&str>,
+    ) -> Patient {
+        let p = self.patient_as(name, birth).await;
+        if let Some(st) = status {
+            common::identity_request(&self.app, p.account, p.care_recipient, st).await;
+        }
         self.accepted(c, order, m, &p).await;
         p
+    }
+
+    /// Bukti persetujuan `granted` yang tersimpan LANGSUNG (tanpa API) untuk penautan `p` ke peserta `m`: meniru
+    /// persetujuan yang tercatat sebelum gerbang identitas ada (data lama), supaya gerbang baca diuji terpisah.
+    async fn legacy_grant(&self, order: Uuid, m: Member, p: &Patient) {
+        sqlx::query(
+            "INSERT INTO app.corporate_share_consent_record \
+               (id, corporate_client_id, corporate_order_id, corporate_participant_id, corporate_invitation_id, \
+                consent_text_version_id, action, channel, correlation_id) \
+             SELECT $1, i.corporate_client_id, i.corporate_order_id, i.corporate_participant_id, i.id, $2, 'granted', \
+                    'patient_app', $3 \
+               FROM app.corporate_invitation i \
+               JOIN app.corporate_invitation_response r ON r.corporate_invitation_id = i.id \
+              WHERE i.corporate_order_id = $4 AND i.corporate_participant_id = $5 AND r.account_id = $6",
+        )
+        .bind(new_id())
+        .bind(Uuid::parse_str(TEXT_VERSION).unwrap())
+        .bind(new_id())
+        .bind(order)
+        .bind(m.participant)
+        .bind(p.account)
+        .execute(&self.app)
+        .await
+        .unwrap();
+    }
+
+    /// PUT persetujuan berbagi mentah (status dan kode diperiksa pemanggil).
+    async fn consent_raw(&self, p: &Patient, order: Uuid, decision: &str) -> Resp {
+        let t = token(&self.keys.pasien, PASIEN_ISS, PASIEN_AUD, &p.sub);
+        common::request_json(
+            self.addr,
+            "PUT",
+            &format!("/patient/v1/corporate-services/{order}/result-sharing-consent"),
+            &[&format!("Authorization: Bearer {t}")],
+            &json!({"consent_text_version_id": TEXT_VERSION, "decision": decision}),
+        )
+        .await
     }
 
     /// Keputusan persetujuan berbagi lewat API pasien (US-1913): `granted` atau `withdrawn`.
@@ -2412,4 +2480,143 @@ async fn export_shows_a_summary_as_unavailable_after_its_key_is_destroyed_by_the
         &["Bayu Musnah", "fit_with_notes"],
     );
     assert_eq!(subjects(&exported[1]).len(), 2);
+}
+
+// trace: temuan keamanan B-1 (High) / AB-87: persetujuan berbagi hanya dihormati dari akun tertaut tunggal yang
+// identitas terverifikasinya cocok dengan snapshot peserta, dihitung ulang setiap pembacaan (pola KEPUTUSAN-3823);
+// US-1914 AC1, AC2, AC5; US-1913 AC2; ADR-028 butir 3; US-201; US-105 AC3 (ubah data diri = kembali menunggu)
+#[tokio::test]
+async fn consent_from_an_unverified_or_mismatched_account_never_opens_a_conclusion() {
+    let w = world().await;
+    let (c, b, cs) = w.scheduled_order().await;
+    let cocok = w
+        .member(&c, b.order, "Cocok Gerbang", Some("EMP-G01"))
+        .await;
+    let lain = w.member(&c, b.order, "Lain Gerbang", Some("EMP-G02")).await;
+    let belum = w
+        .member(&c, b.order, "Belum Gerbang", Some("EMP-G03"))
+        .await;
+    let mundur = w
+        .member(&c, b.order, "Mundur Gerbang", Some("EMP-G04"))
+        .await;
+    let cocok_p = w.linked(&c, b.order, cocok).await;
+    // Akun yang dikuasai HR (email snapshot diganti HR): identitas "Disetujui" atas nama HR sendiri.
+    let lain_p = w
+        .linked_as(
+            &c,
+            b.order,
+            lain,
+            "Rina Personalia",
+            "1985-02-03",
+            Some("approved"),
+        )
+        .await;
+    // Nama dan tanggal lahir sama dengan snapshot, identitas masih menunggu verifikasi.
+    let belum_p = w
+        .linked_as(
+            &c,
+            b.order,
+            belum,
+            "Belum Gerbang",
+            "1990-04-12",
+            Some("pending"),
+        )
+        .await;
+    let mundur_p = w.linked(&c, b.order, mundur).await;
+
+    // Memberi persetujuan lewat API: hanya akun yang cocok (lain dan belum ditolak 404 3001 seragam, tanpa bukti).
+    w.consent(&cocok_p, b.order, "granted").await;
+    w.consent(&mundur_p, b.order, "granted").await;
+    for (who, p) in [("tidak cocok", &lain_p), ("belum terverifikasi", &belum_p)] {
+        let r = w.consent_raw(p, b.order, "granted").await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (404, "3001"),
+            "{who}: {}",
+            r.body
+        );
+    }
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.corporate_share_consent_record WHERE corporate_order_id = $1",
+    )
+    .bind(b.order)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(n, 2);
+    // Persetujuan lama yang tercatat sebelum gerbang ada (langsung di database) tetap tidak dihormati saat baca.
+    w.legacy_grant(b.order, lain, &lain_p).await;
+    w.legacy_grant(b.order, belum, &belum_p).await;
+
+    let all = [cocok, lain, belum, mundur];
+    w.attend(&cs, b.order, &all.map(|m| (m, "attended"))).await;
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path_record(b.order),
+            &json!({"records": all.map(|m| record(m, "temporarily_unfit"))}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Sebelum identitas Mundur kembali menunggu: Cocok dan Mundur terbuka; Lain dan Belum seragam tidak tersedia.
+    let r = w.get("korporat", &c.hr, &path_list(b.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(conclusion_of(&r, cocok), json!("temporarily_unfit"));
+    assert_eq!(conclusion_of(&r, mundur), json!("temporarily_unfit"));
+    for m in [lain, belum] {
+        assert!(conclusion_of(&r, m).is_null(), "{}", r.body);
+    }
+
+    // Mundur mengubah data diri: identitas kembali "Menunggu verifikasi" (pengajuan baru menjadi permintaan efektif).
+    common::identity_request(&w.app, mundur_p.account, mundur_p.care_recipient, "pending").await;
+    // Memberi persetujuan (lagi) selama menunggu juga ditolak gerbang.
+    let r = w.consent_raw(&mundur_p, b.order, "granted").await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+
+    // Daftar, detail, dan ekspor: hanya Cocok; tiga lainnya seragam "Ringkasan tidak tersedia".
+    let r = w.get("korporat", &c.hr, &path_list(b.order)).await;
+    assert_eq!(conclusion_of(&r, cocok), json!("temporarily_unfit"));
+    for m in [lain, belum, mundur] {
+        assert!(conclusion_of(&r, m).is_null(), "{}", r.body);
+    }
+    let mut shapes = Vec::new();
+    for m in [lain, belum, mundur] {
+        let r = w
+            .get("korporat", &c.hr, &path_detail(b.order, m.participant))
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let mut d = r.json()["data"].clone();
+        assert!(d["conclusion"].is_null(), "{}", r.body);
+        d["participant_id"] = Value::Null;
+        d["full_name"] = Value::Null;
+        d["employee_number"] = Value::Null;
+        shapes.push(d);
+    }
+    assert!(shapes.windows(2).all(|p| p[0] == p[1]), "{shapes:?}");
+    let r = w
+        .get("korporat", &c.hr, &path_detail(b.order, cocok.participant))
+        .await;
+    assert_eq!(r.json()["data"]["conclusion"], json!("temporarily_unfit"));
+    let r = w.get("korporat", &c.hr, &path_export(b.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let csv = r.json()["data"]["content"].as_str().unwrap().to_string();
+    assert_eq!(csv.matches("Tidak fit sementara").count(), 1, "{csv}");
+    assert!(
+        csv.contains("\"Cocok Gerbang\",\"EMP-G01\",\"Tidak fit sementara\""),
+        "{csv}"
+    );
+    assert_eq!(csv.matches("Ringkasan tidak tersedia").count(), 3, "{csv}");
+
+    // Disetujui kembali (pengajuan baru disetujui): persetujuan yang sudah ada terbuka lagi pada pembacaan berikutnya.
+    common::identity_request(
+        &w.app,
+        mundur_p.account,
+        mundur_p.care_recipient,
+        "approved",
+    )
+    .await;
+    let r = w.get("korporat", &c.hr, &path_list(b.order)).await;
+    assert_eq!(conclusion_of(&r, mundur), json!("temporarily_unfit"));
 }

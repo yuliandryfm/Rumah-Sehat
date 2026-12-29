@@ -17,8 +17,12 @@
 //!
 //! **Syarat rilis dihitung ulang di transaksi** lewat `corporate::api::participant_result_access_in_tx` (tepat satu akun
 //! tertaut, kehadiran berlaku Hadir + identitas dikonfirmasi; kehadiran peserta yang dihapus/dianonimkan tidak dapat
-//! dicatat lagi, jadi tidak ada rilis baru untuknya). Tidak dirilis = tanpa penanda dan
-//! tanpa pemberitahuan (rilis berikutnya masih dapat memberi tahu). Wadah yang sudah dimusnahkan dilewati tanpa penanda.
+//! dicatat lagi, jadi tidak ada rilis baru untuknya; identitas terverifikasi akun tertaut cocok dengan snapshot peserta,
+//! temuan P-1). Tidak dirilis = tanpa penanda dan tanpa pemberitahuan (rilis berikutnya masih dapat memberi tahu).
+//! Wadah yang sudah dimusnahkan dilewati tanpa penanda. Belum ada pemicu pemberitahuan saat identitas akun baru
+//! disetujui SESUDAH kehadiran dicatat: hasil tampil pada pembacaan berikutnya tanpa pemberitahuan DAN tanpa penanda,
+//! sehingga ditahan lagi bila baris snapshot peserta kemudian dianonimkan (penanda menggantikan pencocokan identitas untuk
+//! baris anonim, review DBA k33 BLOKIR-2; TD-2874). Baris anonim tidak pernah mendapat penanda baru.
 
 use super::repo::{self, RepoError};
 use crate::modules::corporate::api::{self as corporate, ParticipantResultError};
@@ -83,7 +87,11 @@ pub async fn notify_released_corporate_results_in_tx(
         corporate::participant_result_access_in_tx(&mut *conn, client_id, order_id, participant_id)
             .await
             .map_err(corporate_error)?;
-    let Some(owner) = access.owner.filter(|_| access.released) else {
+    // Baris snapshot dianonimkan: pencocokan identitas tidak lagi mungkin, jadi tidak ada penanda baru (BLOKIR-2).
+    let Some(owner) = access
+        .owner
+        .filter(|_| access.released && !access.release_marker_required)
+    else {
         return Ok(0);
     };
     let clock = FixedClock::new(now);

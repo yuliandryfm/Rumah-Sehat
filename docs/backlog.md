@@ -2004,7 +2004,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-2846 | Urutan antar-instans worker salinan nomor WhatsApp: simpan waktu event pengikatan dan tulis hanya bila lebih baru (atau kunci advisory per akun) | DBA + security M2ae | Terbuka |
 | TD-2847 | Standar physical-schema §11.3 untuk CHECK di tabel yang terus tumbuh sesudah go-live: ADD CONSTRAINT NOT VALID lalu VALIDATE CONSTRAINT terpisah | DBA M2ae N6 | Terbuka |
 | TD-2848 | Jalur Layanan Pelanggan beraudit untuk mencabut tautan peserta korporat ke akun pasien yang salah (entri reversal corporate_invitation_response, ADR-004) atau mengoreksi kehadiran peserta terhapus | Security M1am C-M1 | Terbuka |
-| TD-2849 | Temuan keamanan High (sudah ada sebelumnya): penautan peserta korporat ke akun pasien hanya mencocokkan email snapshot isian HR, sehingga HR dapat menerima hasil lab lengkap karyawan di akun pasien miliknya; perbaikan: rilis wajib identitas akun terverifikasi cocok dengan snapshot | Security p28 P-1 | Terbuka, dikerjakan k33 |
+| TD-2849 | Temuan keamanan High (sudah ada sebelumnya): penautan peserta korporat ke akun pasien hanya mencocokkan email snapshot isian HR, sehingga HR dapat menerima hasil lab lengkap karyawan di akun pasien miliknya; perbaikan: rilis wajib identitas akun terverifikasi cocok dengan snapshot | Security p28 P-1 | Selesai p30 |
 | TD-2850 | Galat tingkat kolom yang bercampur pesan isian belum lewat PesanGalat (DetailPendaftaranRekanan pesanGagal/galatTolak, RiwayatJadwal, BiayaPembayaran) | Back Office bo33 | Selesai p29 |
 | TD-2851 | Event hasil job idp_sync_wa_phone menandai field rs_wa_phone berubah padahal yang berubah patient.phone (E-10 sudah mencatat phone); hapus atau ganti nama field | DBA M2ae N2 | Terbuka |
 | TD-2852 | Layar atau impor kalender hari kerja untuk Super Admin dan pemantauan sisa cakupan (kurang dari 90 hari); tanpa kalender yang cukup pengajuan klaim refund menjawab 9003 (syarat go-live fitur klaim) | M1al (KEPUTUSAN-3972) | Terbuka |
@@ -2018,14 +2018,24 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-2860 | Rejoin sesudah event left: tulis joined bila event terakhir peran bukan joined (saat US-307); event left, chat EN-19, token video LiveKit | Review DBA M1an | Terbuka |
 | TD-2861 | US-307 job ketidakhadiran (PB-02/PB-03) membaca consultation_attendance_event; retensi tabel kehadiran (bukti atau ikut pembersihan, KEPUTUSAN-2027); ix account_id dijustifikasi kueri nyata | Review DBA M1an | Terbuka |
 | TD-2862 | Ruang tunggu dibuka beberapa menit sebelum jam mulai (usulan: buka 5 menit lebih awal, Berlangsung dihitung di jam mulai); penjaga persetujuan/pembatasan pemrosesan saat masuk ruang | M1an | Terbuka |
-| TD-2863 | Test ruang sesi: 3239/3240 via HTTP saat Terkonfirmasi, 3005 Dibatalkan/Kedaluwarsa, uji perlombaan nyata; salinan data pribadi US-1604 memuat kehadiran | Code review M1an | Terbuka, dikerjakan M2ah |
-| TD-2864 | Visibilitas slot: variasikan PB-02 berbeda PB-03 di test unit, test HTTP 503 9003, slot berdurasi bukan menit penuh tetap ditawarkan padahal ditolak pemesanan | Code review M2af | Terbuka, dikerjakan M2ah |
+| TD-2863 | Test ruang sesi: 3239/3240 via HTTP saat Terkonfirmasi, 3005 Dibatalkan/Kedaluwarsa, uji perlombaan nyata; salinan data pribadi US-1604 memuat kehadiran | Code review M1an | Selesai p30 |
+| TD-2864 | Visibilitas slot: variasikan PB-02 berbeda PB-03 di test unit, test HTTP 503 9003, slot berdurasi bukan menit penuh tetap ditawarkan padahal ditolak pemesanan | Code review M2af | Selesai p30 |
 | TD-2865 | blocked_consultation_slots memuat semua penahanan aktif global per permintaan (ganti NOT EXISTS korelasi bila skala tumbuh); tarif dan SIP di kueri pencarian masih now() database | M2af | Terbuka |
 | TD-2866 | Teks KEPUTUSAN-2282 "now < B - M" berbeda dengan implementasi inklusif >= (pemesanan dan pencarian); selaraskan teks | Code review M2af | Terbuka |
 | TD-2867 | DD A8.1 patient_order dan A16.1 complaint_ticket (bagian terkunci) cantumkan uq_patient_order_id_patient_id dan FK komposit (lewat CR) | M2ag, review DBA M2ag | Terbuka |
 | TD-2868 | Standar physical-schema §11.3 sesudah go-live: UNIQUE sasaran FK di tabel besar lewat CREATE UNIQUE INDEX CONCURRENTLY + USING INDEX, FK NOT VALID lalu VALIDATE terpisah (perluas TD-2847) | Review DBA M2ag | Terbuka |
 | TD-2869 | Register backlog/traceability tertinggal dari kode (TD-697, TD-720, TD-736a, TD-743a, US-1102, US-1103 AC2, pembatalan pesanan sudah ada); sinkronkan status | M2ag | Terbuka |
 | TD-2870 | Penampil galat Back Office yang masih menyimpan teks: cms/DialogAlasan, akun-pasien/PanelAkunPasien (dua state), admin/DialogAkunAdmin | bo34 | Terbuka, dikerjakan bo35 |
+| TD-2871 | shared_rows menjalankan 3-4 kueri per peserta berpersetujuan (N+1) sampai MAX_SUBJECTS pada ekspor; buat versi batch | k34, review keamanan k34 | Terbuka |
+| TD-2872 | GET result-sharing-consent: status "perlu verifikasi identitas" (KEPUTUSAN-4003) dan sharing tidak tampil true untuk persetujuan yang tidak dihormati HR | k34 TD-b, review keamanan k34 | Terbuka |
+| TD-2873 | Rapikan urutan nomor AC baru di PRD US-1913 AC3b, US-1914 AC2b, US-1915 AC4b | k34 TD-c | Terbuka |
+| TD-2874 | Tulis penanda rilis dan pemberitahuan saat identitas akun disetujui sesudah kehadiran dicatat, agar hasil tidak tertahan bila peserta kemudian dianonimkan | k33, KEPUTUSAN-3997 | Terbuka |
+| TD-2875 | Pekerja privasi (EN-23, TD-1840) wajib menganonimkan identity_verification_request_identity bersama care_recipient | k33, review DBA dan keamanan k33 | Terbuka |
+| TD-2876 | Sebelum go-live pastikan tidak ada data production dengan penanda rilis yang ditulis sebelum gerbang identitas k33 | Review DBA dan keamanan k33 | Terbuka |
+| TD-2877 | identity_verification_request_identity: kolom soft delete tidak dapat diisi role mana pun (kolom mati); jenis kelamin di layar Verifikator belum dipaku | Review DBA k33 | Terbuka |
+| TD-2878 | Persetujuan yang diberikan saat akun belum terverifikasi terbuka kembali bila akun yang sama kemudian Disetujui dan cocok; bila owner menghendaki mutlak, syaratkan bukti persetujuan sesudah waktu persetujuan identitas | Review keamanan k34 | Terbuka |
+| TD-2879 | CHECK database consultation_slot untuk durasi kelipatan menit dan maksimum 1440 menit (sesudah data diperiksa) | M2ah | Terbuka |
+| TD-2880 | Katalog nama aksi E-09 (patient_order_started dan lainnya) belum punya dokumen rujukan di luar decision-log | M2ah | Terbuka |
 
 _Belum ada._
 

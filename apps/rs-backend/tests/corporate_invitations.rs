@@ -11,7 +11,9 @@
 //! tidak lengkap `503`; gagal kirim permanen = `send_failed` (AC7); kirim ulang ke peserta yang baris snapshot-nya
 //! dihapus atau dianonimkan `404` `3001` seragam tanpa efek, dispatcher melewatinya, dan undangan antre dibatalkan tanpa
 //! email (TD-2120); tautan undangan yang sudah terkirim ke peserta yang baris snapshot-nya kemudian dihapus atau
-//! dianonimkan = `409` `3136` seragam dengan token tidak dikenal, tanpa penautan, status, maupun audit (TD-2182).
+//! dianonimkan = `409` `3136` seragam dengan token tidak dikenal, tanpa penautan, status, maupun audit (TD-2182);
+//! menerima dengan akun yang identitasnya "Disetujui" atas nama atau tanggal lahir lain = `409` `3136`, E-13 gagal
+//! `identity_mismatch`, tanpa penautan (temuan P-1).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -512,6 +514,21 @@ impl World {
         }
     }
 
+    /// Akun pasien beremail `email` dengan penerima layanan pemilik bernama `name`, lahir `birth` (`YYYY-MM-DD`), dan
+    /// pengajuan identitas berstatus `identity` (temuan P-1).
+    async fn patient_as(&self, email: &str, name: &str, birth: &str, identity: &str) -> Patient {
+        let p = self.patient(email).await;
+        sqlx::query("UPDATE app.care_recipient SET full_name = $2, birth_date = $3::text::date WHERE id = $1")
+            .bind(p.care_recipient)
+            .bind(name)
+            .bind(birth)
+            .execute(&self.app)
+            .await
+            .unwrap();
+        common::identity_request(&self.app, p.account, p.care_recipient, identity).await;
+        p
+    }
+
     async fn invitations_of(&self, order: Uuid, p: Uuid) -> Vec<(Uuid, String)> {
         sqlx::query!(
             r#"SELECT i.id, s.status FROM app.corporate_invitation i
@@ -805,6 +822,128 @@ async fn refusals_are_neutral_and_never_link() {
     assert_eq!((r.status, rc(&r)), (409, "3136".to_string()));
     assert!(!r.body.contains(&c.legal_name));
     assert!(w.responses(expired).await.is_empty());
+}
+
+// trace: temuan keamanan P-1 (email undangan diisi HR; akun yang identitas terverifikasinya orang lain tidak boleh
+// tertaut), ADR-028 butir 2-3, US-1908 AC3, US-201 (identitas "Disetujui"); identitas belum disetujui tetap boleh
+// menerima (hasil ditahan di gerbang rilis, `corporate_lab_result.rs`)
+#[tokio::test]
+async fn accepting_with_a_verified_identity_of_someone_else_never_links() {
+    let w = world().await;
+    let c = w.company().await;
+    let (order, people, _) = w.order(&c, 3).await;
+    w.mark_paid(order).await;
+    w.round().await;
+    let (a, b, d) = (&people[0], &people[1], &people[2]);
+
+    // Akun dengan email undangan A (dipasang HR) tetapi identitas disetujui atas nama dan tanggal lahir orang lain.
+    let ta = w.sender.token_for(&a.email);
+    let hr_like = w
+        .patient_as(&a.email, "Rina Personalia", "1985-02-03", "approved")
+        .await;
+    // Pratinjau tidak menautkan apa pun dan tetap diizinkan (pemeriksaan identitas hanya saat menerima).
+    let r = w.patient_post(&hr_like.sub, PREVIEWS, &ta).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = w.patient_post(&hr_like.sub, ACCEPTANCES, &ta).await;
+    assert_eq!((r.status, rc(&r)), (409, "3136".to_string()), "{}", r.body);
+    assert!(!r.body.contains(&c.legal_name));
+    assert!(!r.body.contains("Peserta Undangan"));
+    let inv_a = w.invitations_of(order, a.id).await[0].0;
+    assert!(w.responses(inv_a).await.is_empty());
+    assert_eq!(w.invitations_of(order, a.id).await[0].1, "sent");
+    let events = w.events_of(inv_a).await;
+    let refused: Vec<Value> = events
+        .iter()
+        .filter(|e| e["action_name"] == "corporate_invitation_answer_refused")
+        .cloned()
+        .collect();
+    assert_eq!(refused.len(), 1, "{events:?}");
+    assert_eq!(refused[0]["outcome"], "failure");
+    assert_eq!(refused[0]["outcome_reason_code"], "identity_mismatch");
+    audit_support::assert_corporate_events_clean(
+        &refused,
+        &["e_13"],
+        Some(&c.client.to_string()),
+        &[
+            &a.email,
+            &c.legal_name,
+            &ta,
+            "Rina Personalia",
+            "Peserta Undangan",
+        ],
+    );
+    // Tanggal lahir sama tetapi nama berbeda, dan nama sama tetapi tanggal lahir berbeda: sama-sama ditolak.
+    for (name, birth) in [
+        ("Peserta Lain", "1990-01-01"),
+        ("Peserta Undangan 0", "1990-01-02"),
+    ] {
+        let p = w.patient_as(&a.email, name, birth, "approved").await;
+        let r = w.patient_post(&p.sub, ACCEPTANCES, &ta).await;
+        assert_eq!((r.status, rc(&r)), (409, "3136".to_string()), "{name}");
+    }
+    assert!(w.responses(inv_a).await.is_empty());
+
+    // BLOKIR-1 review DBA k33: identitas Disetujui atas nama sendiri -> KTP baru Menunggu -> profil diubah ke nama dan
+    // tanggal lahir A -> batal. Status kembali "Disetujui" dan profil memuat data A, tetapi yang disetujui tetap nama
+    // sendiri (nilai yang dipaku saat pengajuan): ditolak 3136, tanpa penautan.
+    let swapped = w
+        .patient_as(&a.email, "Rina Personalia", "1985-02-03", "approved")
+        .await;
+    common::approved_identity_then_profile_swapped(
+        &w.app,
+        swapped.account,
+        swapped.care_recipient,
+        "Peserta Undangan 0",
+        "1990-01-01",
+    )
+    .await;
+    let r = w.patient_post(&swapped.sub, ACCEPTANCES, &ta).await;
+    assert_eq!((r.status, rc(&r)), (409, "3136".to_string()), "{}", r.body);
+    assert!(w.responses(inv_a).await.is_empty());
+
+    // Peserta A sebenarnya (identitas disetujui, kapitalisasi berbeda) tetap dapat menerima undangannya.
+    let real_a = w
+        .patient_as(&a.email, "peserta undangan 0", "1990-01-01", "approved")
+        .await;
+    let r = w.patient_post(&real_a.sub, ACCEPTANCES, &ta).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        w.responses(inv_a).await,
+        vec![("accepted".to_string(), Some(real_a.care_recipient))]
+    );
+
+    // Identitas belum disetujui (menunggu atau ditolak), walau namanya berbeda: penautan tetap terjadi; hasil lab ditahan
+    // di gerbang rilis sampai identitas disetujui dan cocok.
+    for (p, status) in [(b, "pending"), (d, "rejected")] {
+        let t = w.sender.token_for(&p.email);
+        let acc = w
+            .patient_as(&p.email, "Nama Lain Sama Sekali", "1980-05-05", status)
+            .await;
+        let r = w.patient_post(&acc.sub, ACCEPTANCES, &t).await;
+        assert_eq!(r.status, 200, "{status}: {}", r.body);
+        let inv = w.invitations_of(order, p.id).await[0].0;
+        assert_eq!(
+            w.responses(inv).await,
+            vec![("accepted".to_string(), Some(acc.care_recipient))]
+        );
+    }
+
+    // Menolak undangan tidak memeriksa identitas (tanpa penautan).
+    let (order2, people2, _) = w.order(&c, 1).await;
+    w.mark_paid(order2).await;
+    w.round().await;
+    let e = &people2[0];
+    let te = w.sender.token_for(&e.email);
+    let other = w
+        .patient_as(&e.email, "Bukan Peserta", "1970-07-07", "approved")
+        .await;
+    let r = w.patient_post(&other.sub, DECLINES, &te).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let inv_e = w.invitations_of(order2, e.id).await[0].0;
+    assert_eq!(
+        w.responses(inv_e).await,
+        vec![("declined".to_string(), None)]
+    );
 }
 
 // trace: US-1908 AC1b (kirim ulang: status, batas laju per peserta, pesanan belum lunas), KU-03 (perusahaan lain 404)

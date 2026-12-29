@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id AS request_id, r.care_recipient_id, r.trigger_type, r.created_at AS submitted_at,\n                  d.id AS document_id, d.document_type, d.nik_enc, d.data_key_id,\n                  cr.full_name, cr.birth_date, cr.sex, cr.is_account_owner, p.account_id AS owner_account_id,\n                  r.created_by AS requested_by, s.status, e.reason_code, e.created_at AS status_changed_at,\n                  cr.relationship, o.full_name AS \"owner_full_name?\", o.birth_date AS \"owner_birth_date?\",\n                  os.status AS \"owner_identity_status?\"\n           FROM app.identity_verification_request r\n           JOIN app.identity_verification_request_state s ON s.identity_verification_request_id = r.id\n           JOIN app.identity_verification_request_status_event e\n                ON e.identity_verification_request_id = r.id AND e.version = s.version\n           JOIN app.identity_document d ON d.id = r.identity_document_id\n           JOIN app.care_recipient cr ON cr.id = r.care_recipient_id\n           JOIN app.patient p ON p.id = cr.patient_id\n           LEFT JOIN app.care_recipient o\n                  ON NOT cr.is_account_owner AND o.patient_id = p.id AND o.is_account_owner\n                     AND o.deleted_at IS NULL\n           LEFT JOIN app.identity_verification_request_state os\n                  ON os.identity_verification_request_id = o.latest_verification_request_id\n           WHERE r.id = $1 AND cr.deleted_at IS NULL AND p.deleted_at IS NULL AND d.deleted_at IS NULL",
+  "query": "SELECT r.id AS request_id, r.care_recipient_id, r.trigger_type, r.created_at AS submitted_at,\n                  d.id AS document_id, d.document_type, d.nik_enc, d.data_key_id,\n                  COALESCE(v.full_name, cr.full_name) AS \"full_name!\",\n                  COALESCE(v.birth_date, cr.birth_date) AS \"birth_date!\", cr.sex,\n                  cr.is_account_owner, p.account_id AS owner_account_id,\n                  r.created_by AS requested_by, s.status, e.reason_code, e.created_at AS status_changed_at,\n                  cr.relationship, o.full_name AS \"owner_full_name?\", o.birth_date AS \"owner_birth_date?\",\n                  os.status AS \"owner_identity_status?\"\n           FROM app.identity_verification_request r\n           JOIN app.identity_verification_request_state s ON s.identity_verification_request_id = r.id\n           JOIN app.identity_verification_request_status_event e\n                ON e.identity_verification_request_id = r.id AND e.version = s.version\n           JOIN app.identity_document d ON d.id = r.identity_document_id\n           JOIN app.care_recipient cr ON cr.id = r.care_recipient_id\n           LEFT JOIN app.identity_verification_request_identity v\n                  ON v.identity_verification_request_id = r.id AND v.care_recipient_id = r.care_recipient_id\n           JOIN app.patient p ON p.id = cr.patient_id\n           LEFT JOIN app.care_recipient o\n                  ON NOT cr.is_account_owner AND o.patient_id = p.id AND o.is_account_owner\n                     AND o.deleted_at IS NULL\n           LEFT JOIN app.identity_verification_request_state os\n                  ON os.identity_verification_request_id = o.latest_verification_request_id\n           WHERE r.id = $1 AND cr.deleted_at IS NULL AND p.deleted_at IS NULL AND d.deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -93,25 +93,15 @@
       },
       {
         "ordinal": 8,
-        "name": "full_name",
+        "name": "full_name!",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "care_recipient",
-            "name": "full_name"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 9,
-        "name": "birth_date",
+        "name": "birth_date!",
         "type_info": "Date",
-        "origin": {
-          "Table": {
-            "table": "care_recipient",
-            "name": "birth_date"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 10,
@@ -249,8 +239,8 @@
       false,
       false,
       false,
-      false,
-      false,
+      null,
+      null,
       false,
       false,
       false,
@@ -264,5 +254,5 @@
       true
     ]
   },
-  "hash": "7f40a1f2d864eb4c8dbe1da0047fe516315ca008d3b5fc029fb35bd3548ac5b1"
+  "hash": "f036a4bc1764ff0284f7028e94b5d19d4c802c762be24f4815aa61710ea75a8a"
 }

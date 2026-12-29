@@ -9,7 +9,8 @@
 //!   dibuat dan tidak ada di kontrak.
 //! - Isi: profil, identitas, dan anggota keluarga dari modul `profile`; pendaftaran klinik/lab dan pemesanan konsultasi
 //!   beserta riwayat statusnya (dengan keterangan yang dibuka, TD-2361) dan isi keluhan awal konsultasi yang dibuka
-//!   (TD-2360) dari modul `ordering`, pembayaran yang diterima, percobaan pembayaran yang tidak dibayar (TD-2361), dana
+//!   (TD-2360) serta kehadiran pihak pasien di sesi konsultasi (`attendance`: jenis kejadian dan jam server, tanpa
+//!   kejadian atau data tenaga kesehatan) dari modul `ordering`, pembayaran yang diterima, percobaan pembayaran yang tidak dibayar (TD-2361), dana
 //!   diterima yang tidak mengonfirmasi pesanan (TD-2561), dan refundnya dari modul `payment`; isi kotak
 //!   notifikasi di dalam aplikasi beserta jenis pesanan tujuannya (TD-2460) dari modul `notification` (TD-1420,
 //!   KEPUTUSAN-3440..3443). Kategori lain di US-1604 AC1 (isi chat, catatan konsultasi, resep) belum ada di sistem
@@ -213,6 +214,16 @@ pub(super) struct ConsultationDetail<'a> {
     /// Isi keluhan awal yang sudah dibuka (TD-2360); `None` bila tidak diisi atau wadahnya sudah dimusnahkan. Tidak
     /// pernah ke log.
     pub(super) chief_complaint: Option<&'a str>,
+    /// Kehadiran pihak pasien di sesi, urut waktu (US-305/US-306). Tanpa ID akun dan tanpa kejadian tenaga kesehatan.
+    pub(super) patient_attendance: Vec<AttendanceRecord<'a>>,
+}
+
+/// Satu kejadian kehadiran pihak pasien di sesi konsultasi.
+pub(super) struct AttendanceRecord<'a> {
+    /// `joined` | `left`.
+    pub(super) event_type: &'a str,
+    /// Jam server kejadian.
+    pub(super) occurred_at: OffsetDateTime,
 }
 
 /// Detail per jenis pesanan; `None` = detail tidak ditemukan (pesanannya tetap disalin).
@@ -434,6 +445,19 @@ fn order(o: &OrderRecord<'_>) -> Result<Value, DocumentError> {
                 "chief_complaint".into(),
                 json!(d.and_then(|d| d.chief_complaint)),
             );
+            let attendance = d
+                .map(|d| d.patient_attendance.as_slice())
+                .unwrap_or_default()
+                .iter()
+                .map(|a| {
+                    Ok(json!({
+                        "participant_role": "patient",
+                        "event_type": a.event_type,
+                        "occurred_at": ts(a.occurred_at)?,
+                    }))
+                })
+                .collect::<Result<Vec<_>, DocumentError>>()?;
+            obj.insert("attendance".into(), Value::Array(attendance));
         }
     }
     Ok(v)
@@ -759,6 +783,10 @@ mod tests {
                         health_worker_profession: Some("doctor"),
                         has_chief_complaint: true,
                         chief_complaint: Some("Keluhan sintetis"),
+                        patient_attendance: vec![AttendanceRecord {
+                            event_type: "joined",
+                            occurred_at: datetime!(2027-03-06 03:01 UTC),
+                        }],
                     })),
                     payment: None,
                     refunds: vec![],
@@ -845,6 +873,12 @@ mod tests {
         assert_eq!(consults[0]["has_chief_complaint"], true);
         // TD-2360: isi keluhan awal yang sudah dibuka.
         assert_eq!(consults[0]["chief_complaint"], "Keluhan sintetis");
+        // Kehadiran pihak pasien (US-305/US-306): peran, jenis kejadian, jam server; tanpa ID akun.
+        assert_eq!(
+            consults[0]["attendance"],
+            json!([{"participant_role": "patient", "event_type": "joined",
+                    "occurred_at": "2027-03-06T03:01:00Z"}])
+        );
         assert_eq!(
             consults[0]["unconfirmed_payment_receipts"][0]["outcome"],
             "amount_mismatch"

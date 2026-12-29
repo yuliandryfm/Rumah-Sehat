@@ -6,7 +6,10 @@
 //! Positif: bawaan tidak berbagi; beri lalu tarik tercatat per versi teks, berlaku ke depan (baris lama tetap); E-13
 //! bertenant perusahaan dan bersubjek peserta + penerima layanan tanpa nilai mentah; keputusan sama tidak dicatat ulang.
 //!
-//! Negatif: versi teks bukan versi berlaku `409 3106` tanpa efek; isian rusak `422`/`404`; akun pasien lain, akun yang
+//! Negatif: akun tertaut yang identitasnya belum "Disetujui" (belum diunggah, menunggu, ditolak) atau "Disetujui" atas
+//! nama/tanggal lahir lain dari snapshot peserta tidak dapat MEMBERI persetujuan (`404 3001` seragam, tanpa bukti, E-13
+//! hasil gagal tanpa nama), tetapi tetap dapat menarik (gerbang AB-87, temuan keamanan B-1);
+//! versi teks bukan versi berlaku `409 3106` tanpa efek; isian rusak `422`/`404`; akun pasien lain, akun yang
 //! menolak undangan, pesanan tidak ada, ID rusak `404 3001` yang sama tanpa efek (AC3); HR, admin, tanpa token, token
 //! realm lain `401`; akun nonaktif dan sesi dicabut ditolak; teks draf di production `503`.
 #![allow(
@@ -179,6 +182,11 @@ impl World {
     }
 
     async fn patient(&self) -> Patient {
+        self.patient_as("Pasien Berbagi", "1990-01-01").await
+    }
+
+    /// Akun pasien dengan penerima layanan pemilik akun bernama `name` dan lahir `birth` (YYYY-MM-DD).
+    async fn patient_as(&self, name: &str, birth: &str) -> Patient {
         let sub = format!("pasien-berbagi-{}", random_hex(8));
         let account = self.account("patient", "pasien", &sub).await;
         let patient = new_id();
@@ -188,12 +196,17 @@ impl World {
         )
         .await;
         let care_recipient = new_id();
-        self.exec(
+        sqlx::query(
             "INSERT INTO app.care_recipient (id, patient_id, is_account_owner, relationship, full_name, birth_date, sex) \
-             VALUES ($1, $2, true, NULL, 'Pasien Berbagi', DATE '1990-01-01', 'female')",
-            &[care_recipient, patient],
+             VALUES ($1, $2, true, NULL, $3, $4::date, 'female')",
         )
-        .await;
+        .bind(care_recipient)
+        .bind(patient)
+        .bind(name)
+        .bind(birth)
+        .execute(&self.app)
+        .await
+        .unwrap();
         Patient {
             sub,
             account,
@@ -367,7 +380,10 @@ impl World {
             .unwrap();
             people.push(id);
         }
-        let linked = self.patient().await;
+        // Peserta tertaut berhak memberi persetujuan: identitas "Disetujui" sama dengan snapshot peserta (gerbang AB-87).
+        let linked = self
+            .verified_patient("Peserta Berbagi 0", "1990-01-01", "approved")
+            .await;
         let declined = self.patient().await;
         self.answered(client, order, people[0], &linked, "accepted")
             .await;
@@ -382,6 +398,27 @@ impl World {
             linked,
             declined,
         }
+    }
+
+    /// Akun pasien bernama `name`, lahir `birth`, dengan pengajuan identitas sintetis berstatus `status`.
+    async fn verified_patient(&self, name: &str, birth: &str, status: &str) -> Patient {
+        let p = self.patient_as(name, birth).await;
+        common::identity_request(&self.app, p.account, p.care_recipient, status).await;
+        p
+    }
+
+    /// E-13 hasil gagal (penolakan gerbang identitas) untuk peserta `participant`, urut waktu.
+    async fn refusals_of(&self, participant: Uuid) -> Vec<Value> {
+        sqlx::query_scalar::<_, Value>(
+            "SELECT payload FROM app.audit_outbox \
+             WHERE payload ->> 'action_name' = 'corporate_result_sharing_granted' \
+               AND payload ->> 'outcome' = 'failure' AND payload::text LIKE '%' || $1 || '%' \
+             ORDER BY occurred_at, id",
+        )
+        .bind(participant.hyphenated().to_string())
+        .fetch_all(&self.relay)
+        .await
+        .unwrap()
     }
 
     /// Bukti tersimpan (aksi, versi teks) untuk pesanan `order`, urut waktu.
@@ -759,4 +796,133 @@ async fn draft_text_is_refused_in_production() {
         .await;
     assert_eq!((r.status, rc(&r).as_str()), (503, "9003"), "{}", r.body);
     assert!(w.records(f.order).await.is_empty());
+}
+
+// trace: AB-87 / US-1913 AC2 + US-1914 AC1 (gerbang identitas pemberi persetujuan, temuan keamanan B-1),
+// ADR-028 butir 3 (HR tidak boleh membuka kesimpulan lewat akun yang dikuasainya), US-201, ADR-009/ADR-005 (E-13 gagal
+// tanpa data pribadi), KU-03 (404 seragam)
+#[tokio::test]
+async fn only_an_account_with_a_matching_approved_identity_can_grant() {
+    let w = world(false).await;
+    let grant = body(TEXT_VERSION, "granted");
+    // Peserta "Peserta Berbagi 2" (lahir 1990-01-01) di fixture belum dijawab: setiap kasus menautkan akun baru ke
+    // peserta itu di pesanan barunya sendiri.
+    let cases = [
+        (
+            "HR atas namanya sendiri",
+            "Rina Personalia",
+            "1985-02-03",
+            Some("approved"),
+            "identity_mismatch",
+        ),
+        (
+            "nama sama, tanggal lahir lain",
+            "Peserta Berbagi 2",
+            "1990-01-02",
+            Some("approved"),
+            "identity_mismatch",
+        ),
+        (
+            "nama lain, tanggal lahir sama",
+            "Peserta Berbagi Dua",
+            "1990-01-01",
+            Some("approved"),
+            "identity_mismatch",
+        ),
+        (
+            "cocok tetapi menunggu verifikasi",
+            "Peserta Berbagi 2",
+            "1990-01-01",
+            Some("pending"),
+            "identity_not_verified",
+        ),
+        (
+            "cocok tetapi ditolak",
+            "Peserta Berbagi 2",
+            "1990-01-01",
+            Some("rejected"),
+            "identity_not_verified",
+        ),
+        (
+            "cocok tetapi belum mengunggah",
+            "Peserta Berbagi 2",
+            "1990-01-01",
+            None,
+            "identity_not_verified",
+        ),
+    ];
+    for (who, name, birth, status, reason) in cases {
+        // Pesanan baru per kasus supaya tepat satu penautan per peserta (pola data produksi).
+        let g = w.fixture().await;
+        let peer: Uuid = sqlx::query_scalar(
+            "SELECT corporate_participant_id FROM app.corporate_order_participant \
+             WHERE corporate_order_id = $1 AND full_name = 'Peserta Berbagi 2'",
+        )
+        .bind(g.order)
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+        let p = match status {
+            Some(st) => w.verified_patient(name, birth, st).await,
+            None => w.patient_as(name, birth).await,
+        };
+        w.answered(g.client, g.order, peer, &p, "accepted").await;
+        // Membaca keadaan tetap boleh (keputusan akunnya sendiri; tanpa data hasil).
+        let r = w.get(&p.sub, g.order).await;
+        assert_eq!(r.status, 200, "GET {who}: {}", r.body);
+        let r = w.put(&p.sub, g.order, &grant).await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (404, "3001"),
+            "PUT {who}: {}",
+            r.body
+        );
+        assert_eq!(r.header("cache-control"), Some("no-store"));
+        // Jawaban tidak membedakan alasan (sama persis dengan pesanan yang tidak ditautkan).
+        let foreign = w.put(&p.sub, new_id(), &grant).await;
+        let msg = |r: &Resp| r.json()["metadata"]["message"].clone();
+        assert_eq!(msg(&r), msg(&foreign), "{who}");
+        assert!(w.records(g.order).await.is_empty(), "{who}");
+        // E-13 hasil gagal: tenant perusahaan, subjek peserta + penerima layanan, alasan kode, tanpa nama atau email.
+        let ev = w.refusals_of(peer).await;
+        assert_eq!(ev.len(), 1, "{who}: {ev:?}");
+        audit_support::assert_corporate_events_clean(
+            &ev,
+            &["e_13"],
+            Some(&g.client.to_string()),
+            &[name, &g.legal_name, &p.sub],
+        );
+        assert_eq!(ev[0]["outcome_reason_code"], reason, "{who}");
+        assert!(!ev[0].to_string().contains(birth), "{who}: {}", ev[0]);
+        assert!(ev[0].to_string().contains(&p.care_recipient.to_string()));
+        // Menarik tidak digerbang (mengurangi pembagian selalu aman); tanpa pernah memberi = tanpa tulisan.
+        let r = w
+            .put(&p.sub, g.order, &body(TEXT_VERSION, "withdrawn"))
+            .await;
+        assert_eq!(r.status, 200, "withdraw {who}: {}", r.body);
+        assert!(w.records(g.order).await.is_empty());
+    }
+
+    // Positif: identitas yang semula menunggu lalu disetujui (pengajuan baru) membuka pemberian persetujuan.
+    let g = w.fixture().await;
+    let peer: Uuid = sqlx::query_scalar(
+        "SELECT corporate_participant_id FROM app.corporate_order_participant \
+         WHERE corporate_order_id = $1 AND full_name = 'Peserta Berbagi 2'",
+    )
+    .bind(g.order)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    // Kapitalisasi dan spasi berbeda tetap cocok (normalisasi nama yang sama dengan rilis hasil).
+    let p = w
+        .verified_patient("peserta  BERBAGI 2", "1990-01-01", "pending")
+        .await;
+    w.answered(g.client, g.order, peer, &p, "accepted").await;
+    let r = w.put(&p.sub, g.order, &grant).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    common::identity_request(&w.app, p.account, p.care_recipient, "approved").await;
+    let r = w.put(&p.sub, g.order, &grant).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["sharing"], true);
+    assert_eq!(w.records(g.order).await.len(), 1);
 }

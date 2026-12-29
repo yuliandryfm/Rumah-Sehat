@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id AS request_id, r.care_recipient_id, r.trigger_type, r.created_at AS submitted_at,\n                  d.document_type, d.nik_last4 AS \"nik_last4!\", cr.full_name, cr.birth_date, cr.sex,\n                  cr.is_account_owner\n           FROM app.identity_verification_request_state s\n           JOIN app.identity_verification_request r ON r.id = s.identity_verification_request_id\n           JOIN app.identity_document d ON d.id = r.identity_document_id\n           JOIN app.care_recipient cr ON cr.id = r.care_recipient_id\n           WHERE s.status = 'pending' AND cr.deleted_at IS NULL AND d.deleted_at IS NULL\n             AND ($1::uuid IS NULL OR (r.created_at, r.id) >\n                  (SELECT c.created_at, c.id FROM app.identity_verification_request c WHERE c.id = $1))\n           ORDER BY r.created_at, r.id\n           LIMIT $2",
+  "query": "SELECT r.id AS request_id, r.care_recipient_id, r.trigger_type, r.created_at AS submitted_at,\n                  d.document_type, d.nik_last4 AS \"nik_last4!\", COALESCE(v.full_name, cr.full_name) AS \"full_name!\",\n                  COALESCE(v.birth_date, cr.birth_date) AS \"birth_date!\", cr.sex,\n                  cr.is_account_owner\n           FROM app.identity_verification_request_state s\n           JOIN app.identity_verification_request r ON r.id = s.identity_verification_request_id\n           JOIN app.identity_document d ON d.id = r.identity_document_id\n           JOIN app.care_recipient cr ON cr.id = r.care_recipient_id\n           LEFT JOIN app.identity_verification_request_identity v\n                  ON v.identity_verification_request_id = r.id AND v.care_recipient_id = r.care_recipient_id\n           WHERE s.status = 'pending' AND cr.deleted_at IS NULL AND d.deleted_at IS NULL\n             AND ($1::uuid IS NULL OR (r.created_at, r.id) >\n                  (SELECT c.created_at, c.id FROM app.identity_verification_request c WHERE c.id = $1))\n           ORDER BY r.created_at, r.id\n           LIMIT $2",
   "describe": {
     "columns": [
       {
@@ -71,25 +71,15 @@
       },
       {
         "ordinal": 6,
-        "name": "full_name",
+        "name": "full_name!",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "care_recipient",
-            "name": "full_name"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 7,
-        "name": "birth_date",
+        "name": "birth_date!",
         "type_info": "Date",
-        "origin": {
-          "Table": {
-            "table": "care_recipient",
-            "name": "birth_date"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 8,
@@ -127,11 +117,11 @@
       false,
       false,
       false,
-      false,
-      false,
+      null,
+      null,
       false,
       false
     ]
   },
-  "hash": "ca537aef8590e5a042b6a23fa1256f9d94ae650bdcf14efff142c70b11594b2f"
+  "hash": "728b8cd2a2afccf944ecdfe7a2fcacbcd70d0688bb8551542c79c504d534efa7"
 }

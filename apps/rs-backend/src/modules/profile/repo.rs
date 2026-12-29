@@ -1,11 +1,11 @@
 //! Query sqlx atas tabel milik modul `profile` (DD A2): `patient` (A2.1, M), `care_recipient` (A2.2, M),
-//! `identity_document` (A2.4, M), `identity_verification_request` (A2.5, T) beserta riwayat (A2.6, R) dan
+//! `identity_document` (A2.4, M), `identity_verification_request` (A2.5, T) beserta salinan data diri yang diajukan (A2.5a, MS), riwayat (A2.6, R), dan
 //! proyeksinya (A2.7, P), dan `account_owner_nik_registry` (A2.8, M). Query Master memfilter baris
 //! terhapus (ADR-003). Tabel T/R hanya `INSERT` (ADR-004, ADR-008); status lewat [`IvrStatusStore`] yang
 //! dijalankan pustaka `status-flow` (ADR-008 butir 2-3).
 
 use super::domain::{DocumentType, TriggerType, VerificationStatus};
-use foundation::{CorrelationId, Uuid};
+use foundation::{CorrelationId, Uuid, new_id};
 use sqlx::{PgConnection, PgPool};
 use status_flow::{Appended, Current, StatusStore, Step};
 use time::OffsetDateTime;
@@ -404,9 +404,30 @@ pub(super) async fn insert_request(
         identity_document_id,
         trigger.as_str(),
     )
-    .execute(conn)
+    .execute(&mut *conn)
     .await
     .map_err(map_db)?;
+    // Nama lengkap dan tanggal lahir yang diajukan dipaku di transaksi yang sama, dari baris penerima layanan yang sama
+    // (temuan P-1, review DBA k33 BLOKIR-1, review keamanan B-2): yang disetujui Verifikator adalah nilai ini, bukan
+    // nilai care_recipient sesudahnya. Semua jalur pembuat permintaan (pengajuan pemilik akun dan anggota keluarga,
+    // verifikasi ulang karena ubah profil, koreksi Petugas PDP) lewat fungsi ini, sesudah data diri ditulis.
+    let pinned = sqlx::query!(
+        "INSERT INTO app.identity_verification_request_identity \
+             (id, created_by, updated_by, identity_verification_request_id, care_recipient_id, full_name, birth_date) \
+         SELECT $1, $2, $2, $3, cr.id, cr.full_name, cr.birth_date \
+           FROM app.care_recipient cr WHERE cr.id = $4",
+        new_id(),
+        created_by,
+        id,
+        care_recipient_id,
+    )
+    .execute(conn)
+    .await
+    .map_err(map_db)?
+    .rows_affected();
+    if pinned != 1 {
+        return Err(RepoError::Corrupt);
+    }
     Ok(())
 }
 
@@ -588,6 +609,42 @@ pub(super) async fn identity_status(
     .map_err(map_db)
 }
 
+/// Data diri terverifikasi satu penerima layanan (status permintaan efektif `approved`, US-201).
+pub(super) struct VerifiedIdentityRow {
+    pub(super) care_recipient_id: Uuid,
+    pub(super) full_name: String,
+    pub(super) birth_date: time::Date,
+}
+
+/// Nama dan tanggal lahir YANG DIAJUKAN dan disetujui (salinan beku `identity_verification_request_identity` milik
+/// permintaan efektif berstatus `approved`, US-201 AC2) untuk penerima layanan `ids`, dengan penerima layanan dan
+/// pasiennya aktif (ADR-003). Sengaja TIDAK membaca `care_recipient.full_name/birth_date`: nilai itu dapat berubah selagi
+/// permintaan Menunggu lalu kembali ke permintaan Disetujui lama lewat pembatalan, atau diubah sebelum Verifikator
+/// memutuskan (temuan P-1, review DBA k33 BLOKIR-1, review keamanan B-2). Permintaan lama tanpa salinan, salinan yang
+/// dianonimkan atau dihapus, dan ID lain (belum diunggah, menunggu, ditolak, terhapus, tidak ada) tidak ada di hasil
+/// (gagal-tertutup).
+pub(super) async fn verified_identities(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<Vec<VerifiedIdentityRow>, RepoError> {
+    sqlx::query_as!(
+        VerifiedIdentityRow,
+        r#"SELECT cr.id AS care_recipient_id, v.full_name, v.birth_date
+           FROM app.care_recipient cr
+           JOIN app.patient p ON p.id = cr.patient_id AND p.deleted_at IS NULL
+           JOIN app.identity_verification_request_state s
+             ON s.identity_verification_request_id = cr.latest_verification_request_id
+           JOIN app.identity_verification_request_identity v
+             ON v.identity_verification_request_id = s.identity_verification_request_id AND v.care_recipient_id = cr.id
+            AND v.deleted_at IS NULL AND v.anonymized_at IS NULL
+           WHERE cr.id = ANY($1::uuid[]) AND cr.deleted_at IS NULL AND s.status = 'approved'"#,
+        ids,
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(map_db)
+}
+
 /// Bahan gerbang layanan berverifikasi (US-107): status permintaan efektif dan konfirmasi data diri akun.
 pub(super) struct EligibilityRow {
     pub(super) status: Option<String>,
@@ -665,12 +722,15 @@ pub(super) async fn pending_queue(
     sqlx::query_as!(
         QueueRow,
         r#"SELECT r.id AS request_id, r.care_recipient_id, r.trigger_type, r.created_at AS submitted_at,
-                  d.document_type, d.nik_last4 AS "nik_last4!", cr.full_name, cr.birth_date, cr.sex,
+                  d.document_type, d.nik_last4 AS "nik_last4!", COALESCE(v.full_name, cr.full_name) AS "full_name!",
+                  COALESCE(v.birth_date, cr.birth_date) AS "birth_date!", cr.sex,
                   cr.is_account_owner
            FROM app.identity_verification_request_state s
            JOIN app.identity_verification_request r ON r.id = s.identity_verification_request_id
            JOIN app.identity_document d ON d.id = r.identity_document_id
            JOIN app.care_recipient cr ON cr.id = r.care_recipient_id
+           LEFT JOIN app.identity_verification_request_identity v
+                  ON v.identity_verification_request_id = r.id AND v.care_recipient_id = r.care_recipient_id
            WHERE s.status = 'pending' AND cr.deleted_at IS NULL AND d.deleted_at IS NULL
              AND ($1::uuid IS NULL OR (r.created_at, r.id) >
                   (SELECT c.created_at, c.id FROM app.identity_verification_request c WHERE c.id = $1))
@@ -805,6 +865,10 @@ pub(super) struct DetailRow {
     pub(super) owner_identity_status: Option<String>,
 }
 
+/// Detail pengajuan untuk Verifikator. Nama dan tanggal lahir = nilai YANG DIAJUKAN (salinan beku
+/// `identity_verification_request_identity`), sehingga yang disetujui sama dengan yang dibaca gerbang identitas
+/// terverifikasi walau profil diubah selagi Menunggu (review keamanan B-2); permintaan lama tanpa salinan menampilkan
+/// nilai `care_recipient`. Antrean ([`pending_queue`]) memakai aturan yang sama.
 pub(super) async fn verification_detail(
     pool: &PgPool,
     request_id: Uuid,
@@ -813,7 +877,9 @@ pub(super) async fn verification_detail(
         DetailRow,
         r#"SELECT r.id AS request_id, r.care_recipient_id, r.trigger_type, r.created_at AS submitted_at,
                   d.id AS document_id, d.document_type, d.nik_enc, d.data_key_id,
-                  cr.full_name, cr.birth_date, cr.sex, cr.is_account_owner, p.account_id AS owner_account_id,
+                  COALESCE(v.full_name, cr.full_name) AS "full_name!",
+                  COALESCE(v.birth_date, cr.birth_date) AS "birth_date!", cr.sex,
+                  cr.is_account_owner, p.account_id AS owner_account_id,
                   r.created_by AS requested_by, s.status, e.reason_code, e.created_at AS status_changed_at,
                   cr.relationship, o.full_name AS "owner_full_name?", o.birth_date AS "owner_birth_date?",
                   os.status AS "owner_identity_status?"
@@ -823,6 +889,8 @@ pub(super) async fn verification_detail(
                 ON e.identity_verification_request_id = r.id AND e.version = s.version
            JOIN app.identity_document d ON d.id = r.identity_document_id
            JOIN app.care_recipient cr ON cr.id = r.care_recipient_id
+           LEFT JOIN app.identity_verification_request_identity v
+                  ON v.identity_verification_request_id = r.id AND v.care_recipient_id = r.care_recipient_id
            JOIN app.patient p ON p.id = cr.patient_id
            LEFT JOIN app.care_recipient o
                   ON NOT cr.is_account_owner AND o.patient_id = p.id AND o.is_account_owner

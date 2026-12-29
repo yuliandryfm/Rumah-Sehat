@@ -4,6 +4,14 @@
 //! 1. penautan pemanggil ke pesanan dibaca dari akun token (bukan dari permintaan): akun yang tidak menautkan peserta
 //!    pesanan itu (pesanan tidak ada, milik perusahaan lain, undangan ditolak, akun pasien lain) = `404 3001` yang sama
 //!    dan security log (AC3, KU-03); HR dan admin sudah ditolak kebijakan rute (`401`/`403`);
+//!    Sesudahnya gerbang identitas (hanya untuk MEMBERI persetujuan; temuan keamanan B-1, AB-87): penerima layanan
+//!    penautan pemanggil wajib berstatus identitas "Disetujui" (US-201) dengan nama dan tanggal lahir sama dengan
+//!    snapshot peserta, aturan yang sama dengan rilis hasil lengkap (`participant_result::identity_match`). Belum
+//!    terverifikasi atau tidak cocok = `404 3001` yang sama dengan langkah 1 (KU-03; tidak membedakan "bukan peserta"
+//!    dari "identitas belum cocok"), tanpa bukti, dengan E-13 hasil gagal tanpa data pribadi (alasan berupa kode). Tidak
+//!    cocok juga tercatat di security log. MENARIK tidak digerbang: mengurangi pembagian selalu aman dan peserta yang
+//!    identitasnya kembali "Menunggu verifikasi" tetap dapat menarik. Pembacaan HR menghitung ulang gerbang yang sama
+//!    (`result_summary::shared_rows`), jadi persetujuan lama dari akun yang tidak cocok tidak pernah dihormati;
 //! 2. teks persetujuan jenis `corporate_result_sharing` yang berlaku dibaca lewat `privacy::api` (draf ditolak di
 //!    production, KEPUTUSAN-289); versi yang dikirim klien harus versi itu, selain itu `409 3106` tanpa efek (AC2);
 //! 3. satu transaksi beraudit: kunci penautan, baca bukti terakhir, lalu tulis bukti baru + E-13 hanya bila keputusan
@@ -16,6 +24,9 @@
 
 use super::repo::{self, LinkRow, NewRecord};
 use crate::modules::corporate::error::CorporateError;
+use crate::modules::corporate::order::participant_result::{
+    self as participant_result, IdentityMatch, ParticipantResultError,
+};
 use crate::modules::privacy::api::{
     ActiveConsentText, ConsentType, DraftPolicy, PrivacyError, active_consent_text,
 };
@@ -42,6 +53,10 @@ pub(super) static SHARE_CONSENT_POLICY: ObjectPolicy = ObjectPolicy::non_clinica
 /// Nama aksi audit.
 pub(super) const ACTION_GRANTED: &str = "corporate_result_sharing_granted";
 pub(super) const ACTION_WITHDRAWN: &str = "corporate_result_sharing_withdrawn";
+/// Alasan E-13 hasil gagal: identitas penerima layanan penautan belum "Disetujui".
+pub(super) const REFUSED_NOT_VERIFIED: &str = "identity_not_verified";
+/// Alasan E-13 hasil gagal: identitas "Disetujui" tetapi nama atau tanggal lahir berbeda dari snapshot peserta.
+pub(super) const REFUSED_MISMATCH: &str = "identity_mismatch";
 
 /// Keputusan peserta.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,6 +247,81 @@ fn event(
     )))
 }
 
+/// E-13 hasil gagal untuk pemberian persetujuan yang ditolak gerbang identitas. Objek = ID percobaan baru (tidak ada
+/// bukti yang ditulis); subjek = peserta dan penerima layanan (ID, bukan nama atau tanggal lahir); alasan berupa kode.
+/// Gagal mencatat hanya di log: jawaban tetap `404` seragam.
+async fn record_refusal(deps: &Deps<'_>, principal: &Principal, l: &LinkRow, reason: &'static str) {
+    let build = || -> Result<AuditEvent, CorporateError> {
+        Ok(AuditEvent::new(
+            EventCode::E13,
+            audit_code(ACTION_GRANTED)?,
+            Actor::account(
+                principal.account_id(),
+                audit_code(principal.account_type().as_str())?,
+                Vec::new(),
+            ),
+            ObjectRef::with_uuid(&SHARE_CONSENT_POLICY, new_id()),
+        )
+        .tenant(l.corporate_client_id)
+        .subject(Subject::corporate_participant(l.corporate_participant_id))
+        .subject(Subject::care_recipient(l.care_recipient_id))
+        .outcome(Outcome::failure(audit_code(reason)?))
+        .context(&context(principal)))
+    };
+    let Ok(ev) = build() else {
+        tracing::error!(reason, "corporate_share_consent_refusal_audit_failed");
+        return;
+    };
+    let written = in_audited_tx(deps.pool, deps.clock, move |_conn| {
+        Box::pin(async move { Ok::<_, std::convert::Infallible>(((), vec![ev])) })
+    })
+    .await;
+    if written.is_err() {
+        tracing::error!(reason, "corporate_share_consent_refusal_audit_failed");
+    }
+}
+
+/// Gerbang identitas sebelum memberi persetujuan (langkah 1, gerbang identitas). Lihat dokumentasi modul.
+async fn require_matching_identity(
+    deps: &Deps<'_>,
+    principal: &Principal,
+    l: &LinkRow,
+) -> Result<(), CorporateError> {
+    let mut conn = deps
+        .pool
+        .acquire()
+        .await
+        .map_err(|_| CorporateError::Database)?;
+    let matched = participant_result::identity_match(
+        &mut conn,
+        l.corporate_client_id,
+        l.corporate_order_id,
+        l.corporate_participant_id,
+        l.care_recipient_id,
+    )
+    .await
+    .map_err(|e| match e {
+        ParticipantResultError::Unavailable => CorporateError::Database,
+        ParticipantResultError::Internal(w) => CorporateError::Internal(w),
+    })?;
+    drop(conn);
+    let reason = match matched {
+        IdentityMatch::Matched => return Ok(()),
+        IdentityMatch::NotVerified => REFUSED_NOT_VERIFIED,
+        IdentityMatch::Mismatch => {
+            security::access_denied(
+                Some(principal.account_id()),
+                ROUTE,
+                AccessDenial::ForeignResourceId,
+            );
+            REFUSED_MISMATCH
+        }
+    };
+    record_refusal(deps, principal, l, reason).await;
+    tracing::info!(reason, "corporate_share_consent_identity_refused");
+    Err(CorporateError::NotFound)
+}
+
 /// Hasil langkah transaksi yang tidak di-commit: keputusan tidak berubah (tanpa tulisan) atau gagal.
 enum Step {
     Unchanged(Option<Decided>),
@@ -253,6 +343,9 @@ pub(super) async fn decide(
     decision: Decision,
 ) -> Result<ShareConsentView, CorporateError> {
     let l = link(deps.pool, principal, corporate_order_id).await?;
+    if decision == Decision::Granted {
+        require_matching_identity(deps, principal, &l).await?;
+    }
     let text = current_text(deps).await?;
     if text.version_id != text_version_id {
         return Err(CorporateError::ConsentOutdated);
@@ -358,7 +451,12 @@ mod tests {
     #[test]
     fn policy_and_actions_are_valid() {
         assert!(SHARE_CONSENT_POLICY.validate().is_ok());
-        for a in [ACTION_GRANTED, ACTION_WITHDRAWN] {
+        for a in [
+            ACTION_GRANTED,
+            ACTION_WITHDRAWN,
+            REFUSED_NOT_VERIFIED,
+            REFUSED_MISMATCH,
+        ] {
             assert!(Code::new(a).is_ok(), "{a}");
         }
         for d in [Decision::Granted, Decision::Withdrawn] {

@@ -610,6 +610,52 @@ pub async fn service_eligibility_in_tx(
     super::eligibility::eligibility_in_tx(conn, recipient).await
 }
 
+/// Nama lengkap dan tanggal lahir penerima layanan yang sudah DISETUJUI Verifikator (US-201 AC2).
+#[derive(Clone, PartialEq, Eq)]
+pub struct VerifiedIdentity {
+    /// Nama lengkap (nilai yang disetujui).
+    pub full_name: String,
+    /// Tanggal lahir (nilai yang disetujui).
+    pub birth_date: time::Date,
+}
+
+impl fmt::Debug for VerifiedIdentity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VerifiedIdentity").finish_non_exhaustive()
+    }
+}
+
+/// Data diri terverifikasi penerima layanan `care_recipient_ids` (status identitas "Disetujui", US-201) di
+/// koneksi/transaksi pemanggil, untuk pencocokan identitas oleh modul lain (rilis hasil lab peserta korporat, temuan
+/// keamanan P-1). Nilainya adalah nama dan tanggal lahir YANG DIAJUKAN pada permintaan efektif yang disetujui (salinan
+/// beku per permintaan), bukan data profil saat ini, yang dapat berubah selagi Menunggu (review DBA k33 BLOKIR-1,
+/// review keamanan B-2). Yang belum diunggah, menunggu, ditolak, terhapus, permintaan lama tanpa salinan, atau tidak ada
+/// tidak masuk peta (gagal-tertutup). Hanya baca, bukan aksi sensitif; pemanggil tidak boleh mencatat nilainya ke log
+/// atau audit.
+pub async fn verified_identities(
+    conn: &mut PgConnection,
+    care_recipient_ids: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, VerifiedIdentity>, ProfileError> {
+    if care_recipient_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let rows = repo::verified_identities(conn, care_recipient_ids)
+        .await
+        .map_err(|_| ProfileError::Database)?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            (
+                r.care_recipient_id,
+                VerifiedIdentity {
+                    full_name: r.full_name,
+                    birth_date: r.birth_date,
+                },
+            )
+        })
+        .collect())
+}
+
 /// US-106 AC3 (F1-T61): slot unggah foto KTP untuk akun pemanggil (modul `platform`, ADR-018).
 pub async fn create_ktp_upload_slot(
     services: &IdentityServices,

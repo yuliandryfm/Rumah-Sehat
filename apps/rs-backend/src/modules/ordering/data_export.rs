@@ -10,6 +10,9 @@
 //!   melayani, sudah tampil di riwayat pasien), penanda ada/tidaknya keluhan awal, dan isi keluhan awal (TD-2360). Tidak
 //!   ikut: kode check-in (kode pakai di lokasi rekanan, setara kredensial), ID eksternal dan referensi rekanan, harga
 //!   rekanan dan margin (AB-13).
+//! - Kehadiran sesi konsultasi (US-305/US-306): hanya kejadian peran pasien (jenis kejadian dan jam server), dibaca
+//!   modul `consultation` lewat [`consultation::patient_attendance_for_data_subject`] untuk pesanan yang sudah disaring di
+//!   sini. Kejadian tenaga kesehatan dan ID akun peserta tidak pernah ikut.
 //! - Isi keluhan awal (TD-2360) dibuka modul `consultation` lewat
 //!   [`consultation::chief_complaints_for_data_subject`] hanya untuk pesanan yang sudah disaring di sini (pesanan
 //!   pasien pemohon, atau anggota keluarga subjek salinan): DEK wadah `consultation_chat` sesi itu, AAD = ID sesi.
@@ -80,6 +83,17 @@ pub struct ExportedConsultation {
     pub has_chief_complaint: bool,
     /// Isi keluhan awal (TD-2360); `None` bila tidak diisi atau wadahnya sudah dimusnahkan. Tidak pernah ke log.
     pub chief_complaint: Option<Sensitive<String>>,
+    /// Kehadiran pihak pasien di sesi, urut waktu (US-305/US-306); kosong bila pasien belum pernah masuk ruang sesi.
+    pub patient_attendance: Vec<ExportedAttendanceEvent>,
+}
+
+/// Satu kejadian kehadiran pihak pasien di sesi konsultasi (tanpa ID akun).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportedAttendanceEvent {
+    /// `joined` | `left`.
+    pub event_type: String,
+    /// Jam server kejadian.
+    pub occurred_at: OffsetDateTime,
 }
 
 /// Satu baris riwayat status pesanan di salinan (TD-2361). `Debug` tidak pernah memuat isi keterangan.
@@ -192,8 +206,21 @@ async fn export_page(
         .filter(|r| r.order_kind == CONSULTATION_KIND)
         .map(|r| r.order_id)
         .collect();
-    let (sessions, labels) = {
+    let (sessions, labels, mut attendance) = {
         let mut conn = pool.acquire().await.map_err(db)?;
+        let mut attendance: HashMap<Uuid, Vec<ExportedAttendanceEvent>> = HashMap::new();
+        for e in consultation::patient_attendance_for_data_subject(&mut conn, &consultation_ids)
+            .await
+            .map_err(db)?
+        {
+            attendance
+                .entry(e.order_id)
+                .or_default()
+                .push(ExportedAttendanceEvent {
+                    event_type: e.event_type,
+                    occurred_at: e.occurred_at,
+                });
+        }
         let sessions: HashMap<Uuid, consultation::Session> =
             consultation::sessions_of_orders(&mut conn, &consultation_ids)
                 .await
@@ -209,7 +236,7 @@ async fn export_page(
                 .into_iter()
                 .map(|l| (l.id, l))
                 .collect();
-        (sessions, labels)
+        (sessions, labels, attendance)
     };
     let mut complaints = chief_complaints(pool, keyring, &sessions).await?;
     let order_ids: Vec<Uuid> = rows.iter().map(|r| r.order_id).collect();
@@ -254,6 +281,7 @@ async fn export_page(
                         Some(consultation::SubjectChiefComplaint::Text(t)) => Some(t),
                         Some(consultation::SubjectChiefComplaint::Destroyed) | None => None,
                     },
+                    patient_attendance: attendance.remove(&r.order_id).unwrap_or_default(),
                 }
             });
             ExportedOrder {

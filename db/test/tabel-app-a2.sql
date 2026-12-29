@@ -1,6 +1,6 @@
 -- db/test/tabel-app-a2.sql: test tabel A2 profil dan verifikasi identitas + A6.7 reason_code (F1-T18)
 -- di database ruang_sehat: patient, care_recipient, address, identity_document,
--- identity_verification_request (+ _status_event, _state), account_owner_nik_registry, reason_code.
+-- identity_verification_request (+ _status_event, _state, _identity), account_owner_nik_registry, reason_code.
 -- Didahului db/test/lib.sql; dijalankan superuser setelah migrasi. Aturan kelas generik
 -- (T-06/T-07/T-08) di db/test/kelas-app.sql bagian A, T-20 generik di db/test/katalog.sql, DDL umum
 -- §4.1 di db/test/tabel-app-a1.sql. Berkas ini memeriksa struktur khusus (komentar kelas, kolom
@@ -17,6 +17,7 @@ SELECT pg_temp.uji_nol('A2/A6.7 komentar kelas dan alias (§1.2): M profil, T/R/
           FROM (VALUES ('patient', 'class:M module:profil'), ('care_recipient', 'class:M module:profil'),
                        ('address', 'class:M module:profil'), ('identity_document', 'class:M module:profil'),
                        ('identity_verification_request', 'class:T module:profil alias:ivr'),
+                       ('identity_verification_request_identity', 'class:MS module:profil alias:ivr_identity'),
                        ('identity_verification_request_status_event', 'class:R module:profil alias:ivr_status_event'),
                        ('identity_verification_request_state', 'class:P module:profil alias:ivr_state'),
                        ('account_owner_nik_registry', 'class:M module:profil alias:owner_nik_registry'),
@@ -29,6 +30,7 @@ SELECT pg_temp.uji_nol('A2 kolom anonymize persis kolom "Anonimkan" DD A2.1-A2.4
                        ('address', 'address_line,city_code,district_code,latitude,longitude,notes,postal_code,province_code,recipient_name,recipient_phone'),
                        ('identity_document', 'nik_bidx,nik_last4'),
                        ('identity_verification_request', NULL), ('identity_verification_request_status_event', NULL),
+                       ('identity_verification_request_identity', 'birth_date,full_name'),
                        ('identity_verification_request_state', NULL),
                        ('account_owner_nik_registry', 'nik_bidx'), ('reason_code', NULL)) v(t, k),
                LATERAL (SELECT string_agg(attname::text, ',' ORDER BY attname) AS k FROM pg_attribute
@@ -36,7 +38,8 @@ SELECT pg_temp.uji_nol('A2 kolom anonymize persis kolom "Anonimkan" DD A2.1-A2.4
                            AND col_description(attrelid, attnum) = 'anonymize') a
          WHERE a.k IS DISTINCT FROM v.k));
 SELECT pg_temp.uji_nol('A2 kolom anonymized_at ada di setiap tabel Master ber-"Anonimkan" (DD §0.2/§0.6 A, T-07)',
-  ARRAY(SELECT t FROM unnest(ARRAY['patient', 'care_recipient', 'address', 'identity_document', 'account_owner_nik_registry']) t
+  ARRAY(SELECT t FROM unnest(ARRAY['patient', 'care_recipient', 'address', 'identity_document', 'account_owner_nik_registry',
+                              'identity_verification_request_identity']) t
          WHERE NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('app.' || t) AND attname = 'anonymized_at'
                               AND atttypid = 'timestamptz'::regtype AND NOT attnotnull AND NOT attisdropped)));
 SELECT pg_temp.uji_nol('A2 hak per kolom pekerja privasi persis (T-07 DD §0.6 A; T: id, created_at, FK subjek; R: id, note_data_key_id)',
@@ -47,6 +50,7 @@ SELECT pg_temp.uji_nol('A2 hak per kolom pekerja privasi persis (T-07 DD §0.6 A
                        ('identity_document', 'UPDATE', 'anonymized_at,nik_bidx,nik_last4,updated_at,updated_by'),
                        ('account_owner_nik_registry', 'UPDATE', 'anonymized_at,delete_reason,deleted_at,deleted_by,nik_bidx,updated_at,updated_by'),
                        ('identity_verification_request', 'SELECT', 'care_recipient_id,created_at,id'),
+                       ('identity_verification_request_identity', 'UPDATE', 'anonymized_at,birth_date,full_name,updated_at,updated_by'),
                        ('identity_verification_request_status_event', 'SELECT', 'id,note_data_key_id')) v(t, hak, k),
                LATERAL (SELECT string_agg(att.attname::text, ',' ORDER BY att.attname) AS k
                           FROM pg_attribute att, aclexplode(att.attacl) x
@@ -58,7 +62,7 @@ SELECT pg_temp.uji_nol('A2/A6.7 tanpa hak untuk rs_audit_relay, rs_key_rotation,
           FROM pg_class c, aclexplode(c.relacl) a
          WHERE c.oid = ANY (ARRAY['app.patient', 'app.care_recipient', 'app.address', 'app.identity_document',
                                   'app.identity_verification_request', 'app.identity_verification_request_status_event',
-                                  'app.identity_verification_request_state', 'app.account_owner_nik_registry',
+                                  'app.identity_verification_request_identity', 'app.identity_verification_request_state', 'app.account_owner_nik_registry',
                                   'app.reason_code']::regclass[]::oid[])
            AND (a.grantee = 0 OR pg_get_userbyid(a.grantee) IN ('rs_audit_relay', 'rs_key_rotation', 'rs_ops_monitor'))
         UNION ALL
@@ -66,7 +70,7 @@ SELECT pg_temp.uji_nol('A2/A6.7 tanpa hak untuk rs_audit_relay, rs_key_rotation,
           FROM pg_attribute att, aclexplode(att.attacl) a
          WHERE att.attrelid = ANY (ARRAY['app.patient', 'app.care_recipient', 'app.address', 'app.identity_document',
                                          'app.identity_verification_request', 'app.identity_verification_request_status_event',
-                                         'app.identity_verification_request_state', 'app.account_owner_nik_registry',
+                                         'app.identity_verification_request_identity', 'app.identity_verification_request_state', 'app.account_owner_nik_registry',
                                          'app.reason_code']::regclass[]::oid[])
            AND (a.grantee = 0 OR pg_get_userbyid(a.grantee) <> 'rs_privacy_worker')));
 SELECT pg_temp.uji_nol('T-20 tidak hampa: 37 kolom terenkripsi/blind index skema app diperiksa persis (A2 + NIK staf A1.1, KEPUTUSAN-294; + tiket keluhan A16 US-1103; + pemulihan akses HR A32-T13; + catatan riwayat pesanan korporat CR-047 Paket 2; + NIK peserta perusahaan CR-051 P1, nonaktif KEPUTUSAN-1428; + NIK snapshot peserta pesanan CR-051 P4, nonaktif; + nomor rekening settlement klinik CR-057 P1A; + keterangan dan catatan riwayat permintaan hak subjek data A17 US-1602; + tanggapan Petugas PDP A17.4 US-1603; + rahasia webhook klien integrasi A18.1 US-1401; + catatan riwayat pesanan pasien A8.2 US-402; + ringkasan catatan penyelesaian dan alasan penutupan manual A22 US-1925; + nilai dan alasan koreksi hasil lab A10 US-901; + keluhan awal sesi konsultasi A9.1 US-304; + kesimpulan kelaikan peserta korporat A22 US-1914; + alasan pengajuan pembalikan kewajiban rekanan A14.13a TD-2740; + alasan klaim dan catatan riwayat klaim A14.6-A14.7 US-807)',
@@ -144,6 +148,10 @@ SELECT pg_temp.uji_nol('A2.5 identity_verification_request: index persis pk, uq 
     'CREATE UNIQUE INDEX pk_identity_verification_request ON app.identity_verification_request USING btree (id)',
     'CREATE UNIQUE INDEX uq_identity_verification_request_id_care_recipient_id ON app.identity_verification_request USING btree (id, care_recipient_id)',
     'CREATE INDEX ix_ivr_care_recipient_id_created_at ON app.identity_verification_request USING btree (care_recipient_id, created_at DESC)'])));
+SELECT pg_temp.uji_nol('A2.5a identity_verification_request_identity: index persis pk, uq satu salinan per permintaan (P-1, BLOKIR-1 DBA k33)',
+  ARRAY(SELECT pg_temp.uji_indeks('app.identity_verification_request_identity', ARRAY[
+    'CREATE UNIQUE INDEX pk_identity_verification_request_identity ON app.identity_verification_request_identity USING btree (id)',
+    'CREATE UNIQUE INDEX uq_ivr_identity_identity_verification_request_id ON app.identity_verification_request_identity USING btree (identity_verification_request_id)'])));
 SELECT pg_temp.uji_nol('A2.6 status_event: index persis pk, uq (request, version) AB-36, uq (request, version, to_status) sasaran FK proyeksi',
   ARRAY(SELECT pg_temp.uji_indeks('app.identity_verification_request_status_event', ARRAY[
     'CREATE UNIQUE INDEX pk_identity_verification_request_status_event ON app.identity_verification_request_status_event USING btree (id)',
@@ -169,7 +177,9 @@ SELECT pg_temp.uji_nol('A2 FK khusus: sirkular care_recipient -> request terkini
       -- TD-08 (F1-T59): FK komposit (id, care_recipient_id) mencegah kaitan lintas penerima layanan.
       ('app.identity_verification_request', 'fk_ivr_identity_document_id_care_recipient_id', 'FOREIGN KEY (identity_document_id, care_recipient_id) REFERENCES app.identity_document(id, care_recipient_id)'),
       ('app.care_recipient', 'fk_care_recipient_latest_verification_request_id_id', 'FOREIGN KEY (latest_verification_request_id, id) REFERENCES app.identity_verification_request(id, care_recipient_id)'),
-      ('app.account_owner_nik_registry', 'fk_owner_nik_registry_request_id_care_recipient_id', 'FOREIGN KEY (identity_verification_request_id, care_recipient_id) REFERENCES app.identity_verification_request(id, care_recipient_id)')) v(t, n, def),
+      ('app.account_owner_nik_registry', 'fk_owner_nik_registry_request_id_care_recipient_id', 'FOREIGN KEY (identity_verification_request_id, care_recipient_id) REFERENCES app.identity_verification_request(id, care_recipient_id)'),
+      -- P-1 (BLOKIR-1 DBA k33): salinan data diri yang diajukan tidak pernah menunjuk penerima layanan lain.
+      ('app.identity_verification_request_identity', 'fk_ivr_identity_request_id_care_recipient_id', 'FOREIGN KEY (identity_verification_request_id, care_recipient_id) REFERENCES app.identity_verification_request(id, care_recipient_id)')) v(t, n, def),
         LATERAL (SELECT format('%s: %s', v.n, coalesce(pg_get_constraintdef(k.oid), '<tidak ada>')) AS x
                    FROM (SELECT 1) d LEFT JOIN pg_constraint k ON k.conname = v.n AND k.conrelid = v.t::regclass) z
          WHERE x IS DISTINCT FROM format('%s: %s', v.n, v.def)));
@@ -178,6 +188,7 @@ SELECT pg_temp.uji_nol('A2 tanpa trigger non-util dan tanpa fungsi app.* baru (p
           FROM pg_trigger g
          WHERE g.tgrelid = ANY (ARRAY['app.patient', 'app.care_recipient', 'app.address', 'app.identity_document',
                                       'app.identity_verification_request', 'app.identity_verification_request_status_event',
+                                      'app.identity_verification_request_identity',
                                       'app.identity_verification_request_state', 'app.account_owner_nik_registry',
                                       'app.reason_code']::regclass[]::oid[])
            AND NOT g.tgisinternal AND g.tgfoid::regproc::text NOT LIKE 'util.%'
@@ -392,6 +403,29 @@ SELECT pg_temp.uji_boleh('A2.5 pekerja privasi membaca kolom ID, FK subjek, crea
 SELECT pg_temp.uji_tolak('A2.5 NEG pekerja privasi membaca trigger_type', 'rs_privacy_worker_login',
   'SELECT trigger_type FROM app.identity_verification_request', '42501', 'permission denied for table identity_verification_request');
 
+-- identity_verification_request_identity (MS, A2.5a): salinan beku nama dan tanggal lahir yang diajukan (P-1).
+SELECT pg_temp.uji_boleh('A2.5a rs_api memaku data diri yang diajukan dari care_recipient yang sama', 'rs_api',
+  'INSERT INTO app.identity_verification_request_identity (id, created_by, updated_by, identity_verification_request_id, care_recipient_id, full_name, birth_date) '
+  || 'SELECT ''00000000-0000-7000-8000-0000000a2651'', NULL, NULL, ''00000000-0000-7000-8000-0000000a2601'', cr.id, cr.full_name, cr.birth_date '
+  || 'FROM app.care_recipient cr WHERE cr.id = ''00000000-0000-7000-8000-0000000a2201''', 1);
+SELECT pg_temp.uji_tolak('A2.5a NEG salinan kedua untuk permintaan yang sama', 'rs_api',
+  'INSERT INTO app.identity_verification_request_identity (id, identity_verification_request_id, care_recipient_id, full_name, birth_date) VALUES (''00000000-0000-7000-8000-0000000a2652'', ''00000000-0000-7000-8000-0000000a2601'', ''00000000-0000-7000-8000-0000000a2201'', ''Nama Lain Sintetis'', ''1990-01-01'')',
+  '23505', 'uq_ivr_identity_identity_verification_request_id');
+SELECT pg_temp.uji_tolak('A2.5a NEG salinan menunjuk penerima layanan lain dari permintaannya', 'rs_api',
+  'INSERT INTO app.identity_verification_request_identity (id, identity_verification_request_id, care_recipient_id, full_name, birth_date) VALUES (''00000000-0000-7000-8000-0000000a2653'', ''00000000-0000-7000-8000-0000000a2602'', ''00000000-0000-7000-8000-0000000a2201'', ''Nama Lain Sintetis'', ''1990-01-01'')',
+  '23503', 'fk_ivr_identity_request_id_care_recipient_id');
+SELECT pg_temp.uji_tolak('A2.5a NEG nama dengan spasi tepi', 'rs_api',
+  'INSERT INTO app.identity_verification_request_identity (id, identity_verification_request_id, care_recipient_id, full_name, birth_date) VALUES (''00000000-0000-7000-8000-0000000a2654'', ''00000000-0000-7000-8000-0000000a2602'', ''00000000-0000-7000-8000-0000000a2203'', '' Nama Sintetis'', ''1990-01-01'')',
+  '23514', 'ck_identity_verification_request_identity_full_name');
+SELECT pg_temp.uji_tolak('A2.5a NEG rs_api menimpa nama yang diajukan (salinan beku)', 'rs_api',
+  'UPDATE app.identity_verification_request_identity SET full_name = ''Nama Korban Sintetis''', '42501', 'permission denied for table identity_verification_request_identity');
+SELECT pg_temp.uji_tolak('A2.5a NEG rs_api DELETE salinan', 'rs_api',
+  'DELETE FROM app.identity_verification_request_identity', '42501', 'permission denied for table identity_verification_request_identity');
+SELECT pg_temp.uji_tolak('A2.5a NEG pekerja privasi memindahkan salinan ke permintaan lain', 'rs_privacy_worker_login',
+  'UPDATE app.identity_verification_request_identity SET identity_verification_request_id = ''00000000-0000-7000-8000-0000000a2602''', '42501', 'permission denied for table identity_verification_request_identity');
+SELECT pg_temp.uji_boleh('A2.5a pekerja privasi menganonimkan nama dan tanggal lahir yang diajukan', 'rs_privacy_worker_login',
+  'UPDATE app.identity_verification_request_identity SET full_name = ''Anonim'', birth_date = ''1900-01-01'', anonymized_at = now(), updated_at = now() WHERE id = ''00000000-0000-7000-8000-0000000a2651''', 1);
+
 SELECT pg_temp.uji_boleh('A2.6 rs_api mencatat transisi pertama pending (version 1) untuk dua permintaan', 'rs_api',
   'INSERT INTO app.identity_verification_request_status_event (id, identity_verification_request_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id) VALUES '
   || '(''00000000-0000-7000-8000-0000000a2701'', ''00000000-0000-7000-8000-0000000a2601'', 1, NULL, ''pending'', ''patient'', ''00000000-0000-7000-8000-0000000a2001'', ''00000000-0000-7000-8000-0000000c0001''), '
@@ -512,6 +546,7 @@ BEGIN
      OR EXISTS (SELECT 1 FROM app.identity_document) OR EXISTS (SELECT 1 FROM app.identity_verification_request)
      OR EXISTS (SELECT 1 FROM app.identity_verification_request_status_event)
      OR EXISTS (SELECT 1 FROM app.identity_verification_request_state)
+     OR EXISTS (SELECT 1 FROM app.identity_verification_request_identity)
      OR EXISTS (SELECT 1 FROM app.account_owner_nik_registry)
      -- reason_code hanya boleh berisi data acuan migrasi data: tujuh ID seed identity_rejection (F1-T62)
      -- empat ID seed corporate_rejection (F1-T104), dan lima ID seed health_worker_rejection (US-203).

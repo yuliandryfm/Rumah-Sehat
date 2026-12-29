@@ -6,7 +6,11 @@
 //!    dianonimkan, TD-2182), undangan final (`accepted`, `declined`, `cancelled`), lewat batas berlaku, atau pesanan
 //!    tidak lagi memenuhi syarat = `409` `3136` yang sama, tanpa nama perusahaan atau pesanan (AC5);
 //! 2. email akun pasien (salinan terverifikasi di `app.account`, KEPUTUSAN-46) berbeda dari email undangan di snapshot
-//!    pesanan, atau akun tanpa email = `409` `3137`, E-13 gagal, security log (AC4). Tanpa penautan;
+//!    pesanan, atau akun tanpa email = `409` `3137`, E-13 gagal, security log (AC4). Tanpa penautan. Khusus menerima:
+//!    identitas pemilik akun sudah "Disetujui" (US-201) tetapi nama lengkap atau tanggal lahirnya berbeda dari snapshot
+//!    peserta = `409` `3136` seragam, E-13 gagal `identity_mismatch`, security log (temuan keamanan P-1). Identitas
+//!    yang belum disetujui TIDAK ditolak di sini; hasil lab peserta tetap ditahan di gerbang rilis
+//!    (`order/participant_result.rs`) sampai identitas akun disetujui dan cocok;
 //! 3. lolos: pratinjau menampilkan nama perusahaan dan layanan (AC2); menerima menautkan akun (jawaban `accepted` +
 //!    penerima layanan pemilik akun, status `accepted`, E-13 + E-10; AC3); menolak mencatat `declined` tanpa alasan
 //!    dan tanpa penautan (E-13; AC6).
@@ -21,6 +25,9 @@ use super::domain::{
 use super::repo::{self, NewResponse, RepoError, TokenFacts};
 use super::service::{FlowError, repo_error, transition};
 use crate::modules::corporate::error::CorporateError;
+use crate::modules::corporate::order::participant_result::{
+    IdentityMatch, ParticipantResultError, identity_match,
+};
 use crate::modules::identity::api::patient_notification_email;
 use crate::modules::profile::api::{owner_care_recipient_of_patient, patient_id_of_account};
 use crate::rate_limit::{RateBudget, RateLimiter, Verdict};
@@ -47,6 +54,7 @@ pub const INVITATION_ANSWER_BUDGET: RateBudget = RateBudget {
 };
 
 const REASON_EMAIL_MISMATCH: &str = "email_mismatch";
+const REASON_IDENTITY_MISMATCH: &str = "identity_mismatch";
 
 /// Dependensi undangan di `AppState`: pengaturan dan pembatas laju jawaban peserta.
 pub struct CorporateInvitations {
@@ -209,6 +217,81 @@ async fn require_email_match(
     }
     security::access_denied(Some(account_id), route, AccessDenial::ForeignResourceId);
     let care_recipient_id = owner_recipient(pool, account_id).await?;
+    record_refusal(
+        pool,
+        clock,
+        principal,
+        facts,
+        care_recipient_id,
+        REASON_EMAIL_MISMATCH,
+    )
+    .await?;
+    Err(CorporateError::InvitationEmailMismatch)
+}
+
+/// Menerima undangan dengan akun yang identitasnya sudah "Disetujui" (US-201) tetapi nama lengkap atau tanggal lahirnya
+/// berbeda dari snapshot peserta (temuan P-1): E-13 gagal `identity_mismatch` (transaksi sendiri), security log, `3136`
+/// seragam tanpa membedakan sebab (tidak membocorkan data peserta). Penautan seperti itu tidak akan pernah merilis hasil
+/// (`participant_result.rs`) dan hanya menghalangi peserta sebenarnya menerima undangannya, jadi ditolak lebih awal.
+/// Identitas yang belum disetujui tidak ditolak di sini: hasil tetap ditahan di gerbang rilis sampai disetujui dan cocok.
+/// Pemeriksaan awal di luar transaksi penautan; gerbang keras tetap pada rilis hasil.
+async fn refuse_verified_identity_mismatch(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+    facts: &TokenFacts,
+    care_recipient_id: Uuid,
+    route: &'static str,
+) -> Result<(), CorporateError> {
+    let mut conn = pool.acquire().await.map_err(|_| CorporateError::Database)?;
+    let matched = identity_match(
+        &mut conn,
+        facts.corporate_client_id,
+        facts.corporate_order_id,
+        facts.corporate_participant_id,
+        care_recipient_id,
+    )
+    .await
+    .map_err(|e| match e {
+        ParticipantResultError::Unavailable => CorporateError::Database,
+        ParticipantResultError::Internal(w) => CorporateError::Internal(w),
+    })?;
+    drop(conn);
+    if matched != IdentityMatch::Mismatch {
+        return Ok(());
+    }
+    // Tanpa nama, tanggal lahir, token, atau ID undangan di log.
+    tracing::info!(
+        route,
+        reason = REASON_IDENTITY_MISMATCH,
+        "corporate_invitation_refused"
+    );
+    security::access_denied(
+        Some(principal.account_id()),
+        route,
+        AccessDenial::ForeignResourceId,
+    );
+    record_refusal(
+        pool,
+        clock,
+        principal,
+        facts,
+        Some(care_recipient_id),
+        REASON_IDENTITY_MISMATCH,
+    )
+    .await?;
+    Err(CorporateError::InvitationInvalid)
+}
+
+/// E-13 hasil gagal atas undangan `facts` dengan kode alasan `reason`, di transaksi sendiri.
+async fn record_refusal(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+    facts: &TokenFacts,
+    care_recipient_id: Option<Uuid>,
+    reason: &'static str,
+) -> Result<(), CorporateError> {
     let actor = patient_actor(principal)?;
     let ctx = context(principal);
     let (client_id, invitation_id, participant_id) = (
@@ -225,14 +308,14 @@ async fn require_email_match(
                 invitation_id,
                 participant_id,
                 care_recipient_id,
-                REASON_EMAIL_MISMATCH,
+                reason,
             )?;
             Ok::<_, CorporateError>(((), vec![ev]))
         })
     })
     .await;
     match recorded {
-        Ok(()) => Err(CorporateError::InvitationEmailMismatch),
+        Ok(()) => Ok(()),
         Err(AuditedTxError::Work(e)) => Err(e),
         Err(AuditedTxError::Audit(_)) => Err(CorporateError::Internal("audit")),
         Err(AuditedTxError::Database { .. }) => Err(CorporateError::Database),
@@ -287,8 +370,12 @@ pub(super) async fn answer(
     require_email_match(pool, clock, principal, &facts, route).await?;
     let care_recipient_id = owner_recipient(pool, account_id).await?;
     // Menerima menautkan ke penerima layanan pemilik akun: akun tanpa data pasien belum dapat ditautkan.
-    if answer == Answer::Accept && care_recipient_id.is_none() {
-        return Err(CorporateError::NotFound);
+    if answer == Answer::Accept {
+        let Some(cr) = care_recipient_id else {
+            return Err(CorporateError::NotFound);
+        };
+        // Identitas terverifikasi yang berbeda dari snapshot peserta = tidak ditautkan (temuan P-1).
+        refuse_verified_identity_mismatch(pool, clock, principal, &facts, cr, route).await?;
     }
     let settings = deps.settings;
     let actor = patient_actor(principal)?;

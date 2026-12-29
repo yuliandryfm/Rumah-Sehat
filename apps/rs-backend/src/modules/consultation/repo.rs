@@ -231,3 +231,29 @@ pub(super) async fn first_joins(
     .fetch_all(conn)
     .await
 }
+
+/// Satu kejadian kehadiran peran pasien untuk salinan data pribadi (US-1604 AC1).
+pub(super) struct PatientAttendanceRow {
+    pub(super) patient_order_id: Uuid,
+    pub(super) event_type: String,
+    pub(super) created_at: OffsetDateTime,
+}
+
+/// Kejadian kehadiran peran `patient` di sesi pesanan-pesanan `order_ids`, urut pesanan lalu waktu. Baris peran
+/// `health_worker` tidak pernah dibaca. Kepemilikan pesanan diperiksa pemanggil.
+pub(super) async fn patient_attendance_of_orders(
+    conn: &mut PgConnection,
+    order_ids: &[Uuid],
+) -> Result<Vec<PatientAttendanceRow>, sqlx::Error> {
+    sqlx::query_as!(
+        PatientAttendanceRow,
+        "SELECT s.patient_order_id, a.event_type, a.created_at \
+           FROM app.consultation_attendance_event a \
+           JOIN app.consultation_session s ON s.id = a.consultation_session_id \
+          WHERE s.patient_order_id = ANY($1::uuid[]) AND a.participant_role = 'patient' \
+          ORDER BY s.patient_order_id, a.created_at, a.id",
+        order_ids,
+    )
+    .fetch_all(conn)
+    .await
+}

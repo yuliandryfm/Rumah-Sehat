@@ -186,11 +186,14 @@ pub(super) fn non_refundable_cancellation(
     start_at - now < pb_01
 }
 
-/// Durasi slot dalam menit (kelipatan menit penuh, 1..=1440); selain itu slot dianggap rusak.
+/// Durasi slot terpanjang yang dapat dipesan (menit); dipakai juga penyaring slot yang ditawarkan (US-303, TD-1002).
+pub(super) const SLOT_MAX_MINUTES: i64 = 1_440;
+
+/// Durasi slot dalam menit (kelipatan menit penuh, 1..=[`SLOT_MAX_MINUTES`]); selain itu slot dianggap rusak.
 pub(super) fn slot_minutes(start_at: OffsetDateTime, end_at: OffsetDateTime) -> Option<i32> {
     let d = end_at - start_at;
     let m = d.whole_minutes();
-    (d == Duration::minutes(m) && (1..=1_440).contains(&m))
+    (d == Duration::minutes(m) && (1..=SLOT_MAX_MINUTES).contains(&m))
         .then(|| i32::try_from(m).ok())
         .flatten()
 }

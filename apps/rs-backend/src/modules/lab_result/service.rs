@@ -18,9 +18,10 @@
 //!   Wadah yang sudah dimusnahkan = `404` (isinya sudah tidak ada).
 //! - Hasil peserta pesanan korporat (US-1915; `GET /patient/v1/corporate-lab-results`, detail dan unduh lewat rute versi
 //!   yang sama): hanya untuk akun pasien yang tertaut ke peserta (ADR-028 butir 2) dan hanya setelah DIRILIS (kehadiran
-//!   berlaku Hadir dengan konfirmasi identitas di lokasi, AC4, UP-87), diperiksa setiap permintaan lewat
+//!   berlaku Hadir dengan konfirmasi identitas di lokasi, AC4, UP-87; identitas terverifikasi akun tertaut cocok dengan
+//!   nama dan tanggal lahir snapshot peserta, temuan P-1), diperiksa setiap permintaan lewat
 //!   `corporate::api`. Peserta yang kemudian dihapus atau dianonimkan dari pesanan tetap melihat hasilnya yang sudah
-//!   dirilis (`[USER]` jawaban B, 2026-12-29); hanya kaitan perusahaan dan akses HR yang dicabut. Hasil yang belum dirilis, milik peserta lain, atau dibuka akun lain dijawab
+//!   dirilis (KEPUTUSAN-3963); hanya kaitan perusahaan dan akses HR yang dicabut. Hasil yang belum dirilis, milik peserta lain, atau dibuka akun lain dijawab
 //!   `404` yang sama dengan "tidak ada" (AC2, KU-03); percobaan atas hasil yang ada dicatat E-05 hasil gagal. Audit sama
 //!   dengan US-902: membuka hasil sendiri tidak diaudit, unduh PDF dicatat E-12 sebelum URL terbit. HR, akun perusahaan,
 //!   dan admin Ruang Sehat tidak punya jalur baca (rute pasien saja; ADR-028 butir 3).
@@ -341,10 +342,13 @@ pub(super) async fn list_corporate(
     if released.is_empty() {
         return Ok(empty());
     }
-    let (orders, participants): (Vec<Uuid>, Vec<Uuid>) = released
+    let orders: Vec<Uuid> = released.iter().map(|p| p.corporate_order_id).collect();
+    let participants: Vec<Uuid> = released
         .iter()
-        .map(|p| (p.corporate_order_id, p.corporate_participant_id))
-        .unzip();
+        .map(|p| p.corporate_participant_id)
+        .collect();
+    // Peserta yang baris snapshotnya dianonimkan: hanya hasil berpenanda rilis (review DBA k33 BLOKIR-2).
+    let marker_required: Vec<bool> = released.iter().map(|p| p.release_marker_required).collect();
     let by_key: HashMap<(Uuid, Uuid), ReleasedParticipant> = released
         .into_iter()
         .map(|p| ((p.corporate_order_id, p.corporate_participant_id), p))
@@ -352,9 +356,14 @@ pub(super) async fn list_corporate(
     let fetch = limit
         .checked_add(1)
         .ok_or(LabResultError::Internal("limit"))?;
-    let rows = repo::versions_page_of_participants(ctx.pool, &orders, &participants, after, fetch)
-        .await
-        .map_err(repo_error)?;
+    let rows = repo::versions_page_of_participants(
+        ctx.pool,
+        (&orders, &participants, &marker_required),
+        after,
+        fetch,
+    )
+    .await
+    .map_err(repo_error)?;
     let mut items = group_corporate(rows, &by_key)?;
     let keep = usize::try_from(limit).map_err(|_| LabResultError::Internal("limit"))?;
     let has_more = items.len() > keep;
@@ -494,7 +503,8 @@ async fn owned_recipient(
 
 /// Penerima layanan hasil peserta korporat `lab_result_id` bila hasil itu DIRILIS ke akun pemanggil (US-1915 AC1, AC2,
 /// AC4). Tertaut ke akun lain atau belum dirilis = `404` dengan E-05 hasil gagal (subjek = penerima layanan akun
-/// tertaut, KU-03); peserta tanpa akun tertaut = `404` tanpa event (tidak ada subjek data akun).
+/// tertaut, KU-03); peserta tanpa akun tertaut = `404` tanpa event (tidak ada subjek data akun). Peserta yang baris
+/// snapshotnya dianonimkan: dirilis hanya bila hasil ini sudah punya penanda rilis (review DBA k33 BLOKIR-2).
 async fn corporate_recipient(
     ctx: &Ctx<'_>,
     principal: &Principal,
@@ -506,12 +516,17 @@ async fn corporate_recipient(
         corporate::participant_result_access(ctx.pool, client_id, order_id, participant_id)
             .await
             .map_err(corporate_error)?;
+    let released = access.released
+        && (!access.release_marker_required
+            || repo::release_marked(ctx.pool, lab_result_id)
+                .await
+                .map_err(repo_error)?);
     let caller = principal.account_id();
     let owner = visible_sensitive_object(
         principal,
         route,
         access.owner,
-        |o| access.released && o.account_id == caller,
+        |o| released && o.account_id == caller,
         |o| SensitiveTarget {
             object_type: OBJECT_TYPE,
             object_id: lab_result_id,
@@ -908,6 +923,7 @@ mod tests {
                 order_number: Some("PK-270301-AAAAAA".to_owned()),
                 company_name: "PT Sintetis".to_owned(),
                 service_name: Some("Paket MCU".to_owned()),
+                release_marker_required: false,
             },
         )]);
         let out = group_corporate(

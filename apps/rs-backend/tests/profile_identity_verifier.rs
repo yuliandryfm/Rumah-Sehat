@@ -1123,3 +1123,103 @@ async fn verifier_cannot_decide_own_account() {
     assert_eq!(f.approve(&tw, fam).await.status, 200);
     assert_eq!(request_status(&f, owner_pending).await, "pending");
 }
+
+/// Nama dan tanggal lahir (`YYYY-MM-DD`) terverifikasi penerima layanan menurut pembaca lintas modul
+/// (`profile::api::verified_identities`, gerbang rilis hasil lab korporat temuan P-1); `None` = tidak terverifikasi.
+async fn verified_identity(f: &Fixture, care_recipient_id: Uuid) -> Option<(String, String)> {
+    let mut conn = f.env.pool.acquire().await.unwrap();
+    let map =
+        rs_backend::modules::profile::api::verified_identities(&mut conn, &[care_recipient_id])
+            .await
+            .unwrap();
+    map.get(&care_recipient_id)
+        .map(|v| (v.full_name.clone(), v.birth_date.to_string()))
+}
+
+async fn put_profile(f: &Fixture, p: &Patient, name: &str, birth: &str) -> Resp {
+    request_json(
+        f.addr,
+        "PUT",
+        "/patient/v1/profile",
+        &[&format!("Authorization: Bearer {}", f.patient_token(p))],
+        &json!({ "full_name": name, "birth_date": birth, "sex": "female" }),
+    )
+    .await
+}
+
+// trace: temuan keamanan P-1 + review keamanan B-2 (TOCTOU Verifikator vs ubah profil selagi Menunggu), US-201 AC2,
+// ADR-028 butir 3. NEGATIF: pengajuan atas nama X, profil diubah ke nama/tanggal lahir korban selagi Menunggu, lalu
+// Verifikator menyetujui: detail menampilkan X (nilai yang dipaku saat pengajuan), dan identitas terverifikasi = X,
+// bukan data korban.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn approval_covers_the_submitted_name_and_birth_date_not_edits_made_while_pending() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let (_, t) = f.verifier().await;
+    let p = new_patient(&f.env.pool).await;
+    let cr = p.owner_care_recipient_id;
+    let (name, birth) = owner_profile(&f, cr).await;
+    let id = f.submit(&p, cr, &synthetic_nik()).await;
+
+    let r = put_profile(&f, &p, "Korban Sintetis", "1979-09-09").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        owner_profile(&f, cr).await,
+        ("Korban Sintetis".to_owned(), "1979-09-09".to_owned())
+    );
+    assert_eq!(request_status(&f, id).await, "pending");
+
+    let r = f.get(&format!("{BASE}/{id}"), &t).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let d = r.json()["data"].clone();
+    assert_eq!(d["full_name"], name.as_str(), "{d}");
+    assert_eq!(d["birth_date"], birth.as_str(), "{d}");
+
+    assert_eq!(f.approve(&t, id).await.status, 200);
+    assert_eq!(verified_identity(&f, cr).await, Some((name, birth)));
+}
+
+// trace: temuan keamanan P-1, review DBA k33 BLOKIR-1, US-106 AC5 (batal kembali ke permintaan efektif sebelumnya).
+// NEGATIF: identitas Disetujui -> ajukan KTP baru (Menunggu) -> ubah nama/tanggal lahir ke data korban (tanpa
+// verifikasi ulang selama Menunggu) -> batalkan: status kembali "Disetujui", tetapi identitas terverifikasi tetap nama
+// dan tanggal lahir yang dulu disetujui, bukan data korban di profil.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelling_a_pending_resubmission_never_verifies_profile_edits_made_meanwhile() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let (_, t) = f.verifier().await;
+    let p = new_patient(&f.env.pool).await;
+    let cr = p.owner_care_recipient_id;
+    let (name, birth) = owner_profile(&f, cr).await;
+    let first = f.submit(&p, cr, &synthetic_nik()).await;
+    assert_eq!(f.approve(&t, first).await.status, 200);
+    assert_eq!(
+        verified_identity(&f, cr).await,
+        Some((name.clone(), birth.clone()))
+    );
+
+    let second = f.submit(&p, cr, &synthetic_nik()).await;
+    assert_eq!(
+        verified_identity(&f, cr).await,
+        None,
+        "Menunggu = belum terverifikasi"
+    );
+    let r = put_profile(&f, &p, "Korban Sintetis", "1979-09-09").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(request_status(&f, second).await, "pending");
+
+    let r = f
+        .post(
+            &format!("/patient/v1/care-recipients/{cr}/identity-submissions/cancel"),
+            &f.patient_token(&p),
+            &json!({}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(f.patient_status(&p, cr).await["status"], "approved");
+    assert_eq!(
+        owner_profile(&f, cr).await,
+        ("Korban Sintetis".to_owned(), "1979-09-09".to_owned())
+    );
+    assert_eq!(verified_identity(&f, cr).await, Some((name, birth)));
+}

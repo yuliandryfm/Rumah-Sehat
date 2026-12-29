@@ -18,10 +18,10 @@
 use super::dsr_domain::{DataSubjectRequestType, RequestStatus};
 use super::dsr_repo::{self, RepoError, RequestHeader};
 use super::export_domain::{
-    AccountContact, AddressRecord, ConsultationDetail, DocumentInput, ExportFormat, IdentityRecord,
-    NotificationRecord, OrderDetail, OrderRecord, PaymentRecord, PersonRecord, RefundRecord,
-    RegistrationDetail, StatusEventRecord, UnconfirmedReceiptRecord, UnpaidAttemptRecord,
-    available_until, build_document, produces_copy, still_downloadable,
+    AccountContact, AddressRecord, AttendanceRecord, ConsultationDetail, DocumentInput,
+    ExportFormat, IdentityRecord, NotificationRecord, OrderDetail, OrderRecord, PaymentRecord,
+    PersonRecord, RefundRecord, RegistrationDetail, StatusEventRecord, UnconfirmedReceiptRecord,
+    UnpaidAttemptRecord, available_until, build_document, produces_copy, still_downloadable,
 };
 use super::export_repo::{self as repo, NewPackage};
 use crate::modules::corporate::api as corporate;
@@ -313,15 +313,25 @@ fn order_record<'a>(
 ) -> OrderRecord<'a> {
     let paid = payments.get(&o.order_id);
     let detail = if o.is_consultation() {
-        OrderDetail::Consultation(o.consultation.as_ref().map(|c| ConsultationDetail {
-            consultation_mode: &c.consultation_mode,
-            scheduled_start_at: c.scheduled_start_at,
-            scheduled_end_at: c.scheduled_end_at,
-            duration_minutes: c.duration_minutes,
-            health_worker_name: c.health_worker_name.as_deref(),
-            health_worker_profession: c.health_worker_profession,
-            has_chief_complaint: c.has_chief_complaint,
-            chief_complaint: c.chief_complaint.as_ref().map(|t| t.expose().as_str()),
+        OrderDetail::Consultation(o.consultation.as_ref().map(|c| {
+            ConsultationDetail {
+                consultation_mode: &c.consultation_mode,
+                scheduled_start_at: c.scheduled_start_at,
+                scheduled_end_at: c.scheduled_end_at,
+                duration_minutes: c.duration_minutes,
+                health_worker_name: c.health_worker_name.as_deref(),
+                health_worker_profession: c.health_worker_profession,
+                has_chief_complaint: c.has_chief_complaint,
+                chief_complaint: c.chief_complaint.as_ref().map(|t| t.expose().as_str()),
+                patient_attendance: c
+                    .patient_attendance
+                    .iter()
+                    .map(|a| AttendanceRecord {
+                        event_type: &a.event_type,
+                        occurred_at: a.occurred_at,
+                    })
+                    .collect(),
+            }
         }))
     } else {
         OrderDetail::Registration(o.registration.as_ref().map(|r| RegistrationDetail {

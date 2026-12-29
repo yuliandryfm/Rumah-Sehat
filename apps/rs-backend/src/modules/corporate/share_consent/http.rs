@@ -113,7 +113,8 @@ async fn get_share_consent(
 
 /// Beri atau tarik persetujuan berbagi ringkasan hasil (US-1913 AC2). Bukti tersimpan per versi teks; penarikan
 /// berlaku ke depan. Keputusan yang sama atas versi yang sama tidak dicatat ulang. Versi teks bukan versi berlaku =
-/// `409 3106`.
+/// `409 3106`. Memberi persetujuan mensyaratkan identitas Anda "Disetujui" dengan nama dan tanggal lahir sama dengan
+/// data peserta dari perusahaan; selain itu `404` (menarik tidak bersyarat).
 #[utoipa::path(
     put,
     path = "/patient/v1/corporate-services/{corporate_order_id}/result-sharing-consent",
@@ -127,7 +128,7 @@ async fn get_share_consent(
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Bukan akun pasien.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 404, description = "3001: pesanan tidak ada atau tidak ditautkan akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: pesanan tidak ada atau tidak ditautkan akun ini (KU-03); untuk memberi persetujuan juga bila identitas akun belum Disetujui atau nama/tanggal lahirnya tidak sama dengan data peserta.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "3106: teks persetujuan telah berubah; muat ulang lalu putuskan kembali.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan terlalu besar.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),

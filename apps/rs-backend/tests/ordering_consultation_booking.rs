@@ -21,7 +21,10 @@
 //! akun lain `3001` identik dengan "tidak ada" + E-05 hasil gagal. TD-1640: detail pesanan anggota keluarga (juga yang
 //! sudah dihapus) dicatat E-05 hasil berhasil; detail sendiri dan akun lain tidak.
 //! US-303 AC1 (TD-1002, TD-1204): daftar slot dan kartu tenaga kesehatan hanya menawarkan slot yang akan diterima
-//! pemesanan (tidak sedang ditahan, sisa waktu bayar ≥ 5 menit menurut jam aplikasi, profesi bertanda PPN `exempt`).
+//! pemesanan (tidak sedang ditahan, sisa waktu bayar ≥ 5 menit menurut jam aplikasi, profesi bertanda PPN `exempt`,
+//! durasi kelipatan menit penuh); PB belum berlaku = `9003`. US-305/US-306 (bagian pasien): masuk ruang sesi `3239`/`3240`
+//! di luar jendela (juga saat masih Terkonfirmasi), `3005` untuk status lain (termasuk Dibatalkan pasien dan
+//! Kedaluwarsa), dan dua permintaan bersamaan memulai sesi dan mencatat kehadiran tepat sekali.
 //! Tanpa variabel database, test GAGAL (tidak dilewati).
 #![allow(
     clippy::unwrap_used,
@@ -4271,4 +4274,229 @@ async fn patients_are_offered_only_slots_the_booking_would_accept() {
     );
     let r = w.book(&b, taxable.health_worker_id, taxable_slot).await;
     assert_eq!((r.status, rc(&r).as_str()), (409, "3213"), "{}", r.body);
+}
+
+// trace: US-303 AC1 negatif (TD-1204: PB-02/03/07 dibaca dengan fungsi yang sama dengan pemesanan; tanpa baris yang
+// berlaku pada jam aplikasi = 503 9003 di pencarian, kartu, dan daftar slot, bukan daftar kosong atau slot yang lolos)
+#[tokio::test]
+async fn slot_visibility_without_pb_parameters_is_unavailable_9003() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let hw = f.health_worker_id;
+    let slot = w.slot(hw, 60).await;
+    assert_eq!(offered_slots(&w, &p, hw).await.unwrap(), [slot]);
+
+    // Jam aplikasi sebelum baris PB pertama mana pun (seed PRD §3.7 dan baris PB-01 masa lalu TD-2808 sesudahnya).
+    let before = time::OffsetDateTime::parse(
+        "2019-06-01T00:00:00Z",
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    let effective: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.business_parameter \
+          WHERE param_code IN ('pb_01', 'pb_02', 'pb_03', 'pb_07') AND effective_from <= $1",
+    )
+    .bind(before)
+    .fetch_one(&w.owner)
+    .await
+    .unwrap();
+    assert_eq!(effective, 0, "skenario butuh PB yang belum berlaku");
+    let past = world_with(Some(LIMITS), Arc::new(FixedClock::new(before))).await;
+    let pp = past.same_patient(&p).await;
+    for path in [
+        "/patient/v1/health-workers?limit=5".to_string(),
+        format!("/patient/v1/health-workers/{hw}"),
+        format!("/patient/v1/health-workers/{hw}/slots?limit=100"),
+    ] {
+        let r = past.get(&pp, &path).await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (503, "9003"),
+            "{path}: {}",
+            r.body
+        );
+        // Amplop galat tanpa isi: tidak ada kartu atau slot yang lolos.
+        assert_eq!(r.json()["data"], json!({}), "{path}: {}", r.body);
+    }
+}
+
+// trace: US-303 AC1 diselaraskan dengan US-304 AC1 (TD-1002: slot yang durasinya bukan kelipatan menit penuh ditolak
+// pemesanan `3208` (`slot_minutes`), jadi juga tidak ditawarkan di daftar slot dan kartu)
+#[tokio::test]
+async fn slots_whose_duration_is_not_whole_minutes_are_not_offered() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let hw = f.health_worker_id;
+    // Lebih awal dari slot yang sah, supaya kartu menunjukkan slot terdekat yang benar-benar dapat dipesan.
+    let odd = new_id();
+    sqlx::query(
+        "INSERT INTO app.consultation_slot (id, health_worker_id, consultation_mode, start_at, end_at) \
+         VALUES ($1, $2, 'chat', date_trunc('minute', now()) + interval '60 minutes', \
+                 date_trunc('minute', now()) + interval '90 minutes 30 seconds')",
+    )
+    .bind(odd)
+    .bind(hw)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let whole = w.slot(hw, 120).await;
+
+    assert_eq!(offered_slots(&w, &p, hw).await.unwrap(), [whole]);
+    assert_eq!(
+        card_next_slot(&w, &p, hw).await.unwrap(),
+        slot_start_text(&w, whole).await
+    );
+    let r = w.book(&p, hw, odd).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3208"), "{}", r.body);
+
+    // Tenaga kesehatan yang satu-satunya slotnya berdurasi tidak bulat (selisih setengah detik) tidak tampil.
+    let lone = w.health_worker("doctor", 365).await;
+    sqlx::query(
+        "INSERT INTO app.consultation_slot (id, health_worker_id, consultation_mode, start_at, end_at) \
+         VALUES ($1, $2, 'chat', date_trunc('minute', now()) + interval '60 minutes', \
+                 date_trunc('minute', now()) + interval '90 minutes 0.5 seconds')",
+    )
+    .bind(new_id())
+    .bind(lone.health_worker_id)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        offered_slots(&w, &p, lone.health_worker_id)
+            .await
+            .unwrap_err(),
+        (404, "3001".to_string())
+    );
+}
+
+// trace: US-305 AC4 / US-306 AC3 negatif pada pesanan yang masih "Terkonfirmasi" (belum ada yang bergabung): satu detik
+// sebelum mulai = 3239, sesudah akhir jadwal = 3240; tanpa kehadiran, tanpa event status, tanpa E-09
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn room_entry_outside_the_window_leaves_a_confirmed_session_untouched() {
+    let clock = Arc::new(ShiftClock::default());
+    let w = world_with(Some(LIMITS), Arc::clone(&clock) as Arc<dyn Clock>).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let (order, _) = w.confirmed(&p, &f, 120).await;
+    let version = w.version_of(order).await;
+    let start = session_start(&w, order).await;
+    let end = start + time::Duration::minutes(30);
+    let now = SystemClock.now();
+
+    // Sebelum mulai (geseran ShiftClock per detik; sisa detik jam sungguhan tidak melewati mulai).
+    clock.shift(start - now - time::Duration::seconds(2));
+    let r = w.enter_room(&p, order).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3239"), "{}", r.body);
+    w.assert_room_untouched(order, version).await;
+
+    // Sesudah akhir jadwal tanpa ada yang pernah bergabung: 3240, status tetap "Terkonfirmasi".
+    for after_end in [time::Duration::seconds(1), time::Duration::minutes(30)] {
+        clock.shift(end - now + after_end);
+        let r = w.enter_room(&p, order).await;
+        assert_eq!((r.status, rc(&r).as_str()), (409, "3240"), "{}", r.body);
+        w.assert_room_untouched(order, version).await;
+    }
+}
+
+impl World {
+    /// Masuk ruang yang ditolak tidak meninggalkan efek: tanpa kehadiran, status dan versi tetap, tanpa E-09.
+    async fn assert_room_untouched(&self, order: Uuid, version: i32) {
+        assert!(self.attendance(order).await.is_empty());
+        assert_eq!(self.version_of(order).await, version);
+        assert_eq!(World::started_events(&self.events_of(order).await), 0);
+    }
+}
+
+// trace: PRD §3.6 (ruang hanya untuk Terkonfirmasi/Berlangsung): pesanan "Dibatalkan pasien" sesudah bayar dan
+// "Kedaluwarsa" tanpa bayar = 3005 di dalam jendela waktu sesinya, tanpa kehadiran dan tanpa event status baru
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn room_entry_is_refused_for_cancelled_and_expired_orders() {
+    let clock = Arc::new(ShiftClock::default());
+    let w = world_with(Some(LIMITS), Arc::clone(&clock) as Arc<dyn Clock>).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let g = w.health_worker("doctor", 365).await;
+    let start_minutes = 3 * 24 * 60;
+    let (cancelled, _) = w.confirmed(&p, &f, start_minutes).await;
+    let r = w.cancel_paid(&p, cancelled, json!(PRICE)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(w.status(cancelled).await.0, "cancelled_by_patient");
+    let slot = w.slot(g.health_worker_id, start_minutes).await;
+    let expired = order_of(&w.book(&p, g.health_worker_id, slot).await);
+    w.elapse_hold(expired).await;
+    match expire_unpaid_registration(&w.app, &SystemClock, expired)
+        .await
+        .unwrap()
+    {
+        UnpaidExpiry::Expired { .. } => {}
+        other => panic!("kedaluwarsa: {other:?}"),
+    }
+    assert_eq!(w.status(expired).await.0, "expired");
+
+    // Di dalam jendela waktu kedua sesi (1 menit sesudah mulai).
+    clock.shift(time::Duration::minutes(i64::from(start_minutes) + 1));
+    for order in [cancelled, expired] {
+        let version = w.version_of(order).await;
+        let before = w.status(order).await;
+        let r = w.enter_room(&p, order).await;
+        assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+        w.assert_room_untouched(order, version).await;
+        assert_eq!(w.status(order).await, before);
+    }
+}
+
+// trace: US-305 AC1 / US-306 AC1, KU-05 (dua permintaan masuk ruang yang benar-benar bersamaan dari pasien yang sama
+// pada pesanan "Terkonfirmasi": tepat satu event status `in_progress`, satu E-09, dan satu baris kehadiran; keduanya 200
+// dengan waktu bergabung yang sama). Diulang pada beberapa pesanan agar urutan penjadwalan berbeda ikut teruji
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn simultaneous_room_entries_start_the_session_and_record_the_join_exactly_once() {
+    let clock = Arc::new(ShiftClock::default());
+    let w = world_with(Some(LIMITS), Arc::clone(&clock) as Arc<dyn Clock>).await;
+    let p = w.patient().await;
+    let mut orders = Vec::new();
+    for i in 0..4 {
+        let f = w.health_worker("doctor", 365).await;
+        orders.push(w.confirmed(&p, &f, 120 + 60 * i).await.0);
+    }
+    for (i, order) in orders.iter().copied().enumerate() {
+        let start = session_start(&w, order).await;
+        clock.shift(start - SystemClock.now() + time::Duration::minutes(1));
+        let version = w.version_of(order).await;
+        let barrier = tokio::sync::Barrier::new(2);
+        // Kedua permintaan dilepas bersamaan; server melayani keduanya di task terpisah (runtime multi-thread).
+        let (a, b) = tokio::join!(
+            async {
+                barrier.wait().await;
+                w.enter_room(&p, order).await
+            },
+            async {
+                barrier.wait().await;
+                w.enter_room(&p, order).await
+            }
+        );
+        for r in [&a, &b] {
+            assert_eq!((r.status, rc(r).as_str()), (200, "0000"), "{i}: {}", r.body);
+            assert_eq!(r.json()["data"]["status"], "in_progress", "{}", r.body);
+        }
+        assert_eq!(
+            a.json()["data"]["patient_joined_at"],
+            b.json()["data"]["patient_joined_at"]
+        );
+        let in_progress: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM app.order_status_event \
+              WHERE patient_order_id = $1 AND to_status = 'in_progress'",
+        )
+        .bind(order)
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+        assert_eq!(in_progress, 1, "{i}");
+        assert_eq!(w.version_of(order).await, version + 1, "{i}");
+        let rows = w.attendance(order).await;
+        assert_eq!(rows.len(), 1, "{i}: {rows:?}");
+        assert_eq!((rows[0].0.as_str(), rows[0].1), ("patient", p.account_id));
+        assert_eq!(World::started_events(&w.events_of(order).await), 1, "{i}");
+    }
 }
