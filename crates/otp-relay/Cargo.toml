@@ -7,6 +7,7 @@ publish = false
 # Relay kode masuk WhatsApp (A32-T3, ADR-032 butir 3-5; modul kritis T1). Tanpa crate baru: hyper 1.12.0 (fitur
 # server), hyper-util 0.1.21, http-body-util 0.1.5, bytes 1.12.2 [SRC-484], TLS rustls 0.23.46 + tokio-rustls
 # 0.26.6 [SRC-582], versi sama dengan Cargo.lock. Kripto hanya lewat crate `crypto` (KEPUTUSAN-129).
+# A32-T10 (adaptor WABLAS): fitur `client` hyper ditambahkan (sudah dipakai crate ses/crypto; tanpa crate baru).
 [dependencies]
 foundation = { path = "../foundation" }
 crypto = { path = "../crypto" }
@@ -16,7 +17,7 @@ base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }
 bytes = { version = "=1.12.2", default-features = false, features = ["std"] }
 http = "=1.5.0"
 http-body-util = { version = "=0.1.5", default-features = false }
-hyper = { version = "=1.12.0", default-features = false, features = ["server", "http1"] }
+hyper = { version = "=1.12.0", default-features = false, features = ["server", "client", "http1"] }
 hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-pki-types = { version = "=1.16.0", default-features = false, features = ["std"] }

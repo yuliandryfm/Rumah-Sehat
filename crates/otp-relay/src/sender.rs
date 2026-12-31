@@ -11,7 +11,8 @@ pub const CODE_LEN: usize = 6;
 /// staging wajib berbeda dari contoh dan diputar berkala (syarat pra-production 5, review keamanan b83bd8c).
 pub const PUBLISHED_EXAMPLE_CODES: &[&str] = &["A1B2C3"];
 
-/// Jenis pengirim yang dilaporkan ke Keycloak (`sender_mode`). Enum tertutup; `whatsapp` menyusul A32-T10.
+/// Jenis pengirim yang dilaporkan ke Keycloak (`sender_mode`). Enum tertutup, sama dengan `SenderMode` provider
+/// Keycloak (`static`, `whatsapp`); `none` tidak pernah sampai ke Keycloak karena rutenya 404.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SenderMode {
     /// Kode tetap demo, tanpa pengiriman.
@@ -19,6 +20,8 @@ pub enum SenderMode {
     /// Jalur kode keluar mati (`OTP_SENDER=none`, ADR-037 butir 8a): rute `/otp/v1/challenges` 404. Satu-satunya
     /// pengirim yang boleh di production (TD-785), bersama `OTP_INBOUND=meta_cloud_api`.
     Disabled,
+    /// Kode acak CSPRNG yang dikirim lewat WhatsApp (A32-T10; penyedia demo/staging: WABLAS, KEPUTUSAN-4010).
+    Whatsapp,
 }
 
 impl SenderMode {
@@ -27,6 +30,7 @@ impl SenderMode {
         match self {
             Self::Static => "static",
             Self::Disabled => "none",
+            Self::Whatsapp => "whatsapp",
         }
     }
 }
@@ -84,6 +88,32 @@ pub fn is_code_format(code: &str) -> bool {
         && code
             .bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+/// Kode acak [`CODE_LEN`] simbol dari [`crate::reverse::ALPHABET`] (31 simbol, ADR-032 butir 5), *rejection
+/// sampling* dari CSPRNG OS. `None` bila CSPRNG gagal (gagal sementara).
+pub fn random_code() -> Option<SecretBytes> {
+    random_symbols(CODE_LEN).ok().map(secret_bytes)
+}
+
+/// `n` simbol acak dari [`crate::reverse::ALPHABET`] (dipakai juga token reverse OTP).
+pub(crate) fn random_symbols(n: usize) -> Result<Vec<u8>, crypto::CryptoError> {
+    let alphabet = crate::reverse::ALPHABET;
+    let mut out = Vec::with_capacity(n);
+    while out.len() < n {
+        let mut buf = [0u8; 32];
+        crypto::fill_random(&mut buf)?;
+        for b in buf {
+            // 248 = 31 x 8: sisa di atasnya dibuang agar sebaran rata.
+            if b < 248
+                && out.len() < n
+                && let Some(c) = alphabet.get(usize::from(b % 31))
+            {
+                out.push(*c);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Adaptor kode tetap demo.
@@ -153,6 +183,8 @@ pub enum ConfiguredSender {
     Static(StaticSender),
     /// `none`.
     Disabled(DisabledSender),
+    /// `wablas` (hanya [`DemoEnv`], KEPUTUSAN-4010).
+    Wablas(crate::wablas::WablasSender),
 }
 
 impl OtpSender for ConfiguredSender {
@@ -160,6 +192,7 @@ impl OtpSender for ConfiguredSender {
         match self {
             Self::Static(s) => s.mode(),
             Self::Disabled(s) => s.mode(),
+            Self::Wablas(s) => s.mode(),
         }
     }
 
@@ -167,6 +200,7 @@ impl OtpSender for ConfiguredSender {
         match self {
             Self::Static(s) => s.new_code(),
             Self::Disabled(s) => s.new_code(),
+            Self::Wablas(s) => s.new_code(),
         }
     }
 
@@ -174,6 +208,7 @@ impl OtpSender for ConfiguredSender {
         match self {
             Self::Static(s) => s.send(recipient, code).await,
             Self::Disabled(s) => s.send(recipient, code).await,
+            Self::Wablas(s) => s.send(recipient, code).await,
         }
     }
 }
@@ -194,6 +229,25 @@ mod tests {
         let s = StaticSender::new(DemoEnv::Staging, "ZZ9ZZ9").unwrap();
         assert!(!format!("{s:?}").contains("ZZ9"));
         assert!(!InvalidStaticCode.to_string().contains("ZZ9"));
+    }
+
+    // trace: ADR-032 butir 5 (alfabet 31 simbol, 6 karakter), A32-T10
+    #[test]
+    fn random_code_uses_the_31_symbol_alphabet() {
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..200 {
+            let c = random_code().unwrap();
+            assert_eq!(c.expose().len(), CODE_LEN);
+            assert!(
+                c.expose()
+                    .iter()
+                    .all(|b| crate::reverse::ALPHABET.contains(b))
+            );
+            assert!(is_code_format(std::str::from_utf8(c.expose()).unwrap()));
+            seen.insert(c.expose().to_vec());
+        }
+        assert!(seen.len() > 190, "kode acak berulang terlalu sering");
+        assert_eq!(SenderMode::Whatsapp.as_str(), "whatsapp");
     }
 
     // trace: review keamanan b83bd8c, syarat pra-production 5 (kode contoh publik dilarang di staging)

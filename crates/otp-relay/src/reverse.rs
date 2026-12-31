@@ -383,21 +383,11 @@ fn hex32(s: &str) -> Option<[u8; 32]> {
 fn random_token() -> Result<String, CryptoError> {
     let mut out = String::with_capacity(TOKEN_PREFIX.len() + TOKEN_LEN);
     out.push_str(TOKEN_PREFIX);
-    let mut n = 0;
-    while n < TOKEN_LEN {
-        let mut buf = [0u8; 32];
-        fill_random(&mut buf)?;
-        for b in buf {
-            // 248 = 31 x 8: sisa di atasnya dibuang agar sebaran rata.
-            if b < 248
-                && n < TOKEN_LEN
-                && let Some(c) = ALPHABET.get(usize::from(b % 31))
-            {
-                out.push(char::from(*c));
-                n += 1;
-            }
-        }
-    }
+    out.extend(
+        crate::sender::random_symbols(TOKEN_LEN)?
+            .into_iter()
+            .map(char::from),
+    );
     Ok(out)
 }
 

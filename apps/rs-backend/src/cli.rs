@@ -430,7 +430,7 @@ async fn otp_relay_parts(config: &OtpRelayConfig) -> Result<OtpRelayParts, &'sta
         .zip(kv.take("mac_key_id"))
         .ok_or("mac_key")?;
     let key = otp_relay::MacKey::new(id.expose(), key.expose()).map_err(|_| "mac_key")?;
-    // Kode tetap hanya dengan DemoEnv (production: `None`, konfigurasi sudah menolak `static`).
+    // Kode tetap dan WABLAS hanya dengan DemoEnv (production: `None`, konfigurasi sudah menolak keduanya).
     let sender = match (config.sender, &config.static_code, config.demo_env) {
         (OtpSenderKind::Disabled, _, _) => {
             otp_relay::ConfiguredSender::Disabled(otp_relay::DisabledSender)
@@ -452,6 +452,31 @@ async fn otp_relay_parts(config: &OtpRelayConfig) -> Result<OtpRelayParts, &'sta
             )
         }
         (OtpSenderKind::Static, _, _) => return Err("static_sender"),
+        // WABLAS hanya dengan DemoEnv (production: konfigurasi sudah menolak; A32-T10, KEPUTUSAN-4010). Kredensial dari
+        // entri KV terpisah `OTP_RELAY_WABLAS_KV_PATH` (field `token`, `secret_key`).
+        (OtpSenderKind::Wablas, _, Some(demo_env)) => {
+            let w = config.wablas.as_ref().ok_or("wablas_sender")?;
+            let mut kv = crypto::read_kv_secret(&openbao, &config.kv_mount, &w.kv_path)
+                .await
+                .map_err(|_| "openbao")?;
+            let (token, secret_key) = kv
+                .take("token")
+                .zip(kv.take("secret_key"))
+                .ok_or("wablas_sender")?;
+            otp_relay::ConfiguredSender::Wablas(
+                otp_relay::wablas::WablasSender::new(
+                    demo_env,
+                    otp_relay::wablas::WablasSettings {
+                        endpoint: &w.base_url,
+                        ca_file: &w.ca_file,
+                        timeout: otp_relay::wablas::MAX_TIMEOUT,
+                        credentials: otp_relay::wablas::WablasCredentials { token, secret_key },
+                    },
+                )
+                .map_err(|_| "wablas_sender")?,
+            )
+        }
+        (OtpSenderKind::Wablas, _, None) => return Err("wablas_sender"),
     };
     // Angka ADR-032 butir 5; anggaran global dari konfigurasi.
     let limits = otp_relay::RelayLimits {

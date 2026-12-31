@@ -82,3 +82,65 @@ App Secret hanya dapat di-reset manual di App Dashboard (Basic Settings). Urutan
 > 7. Kabari kami di Telegram cukup dengan "sudah", tanpa mengirim nilai apa pun. Kami cek dari sisi server bahwa verifikasi berhasil, lalu uji masuk dengan akun uji.
 >
 > Bila suatu saat App Secret di-reset di Meta, kabari kami sebelum atau segera sesudahnya, karena verifikasi masuk berhenti sampai nilai baru dipasang di server.
+
+# otp-relay: kode keluar lewat WABLAS (demo dan staging)
+
+A32-T10, KEPUTUSAN-4010 s.d. 4013 `[USER]` (2026-12-31); sumber API `[SRC-1992]` (https://smg.wablas.com/documentation/api#send-message-otp) ditambah uji langsung owner 2026-12-31. Adaptor: `crates/otp-relay/src/wablas.rs`.
+
+- **Hanya `local` dan staging.** `OTP_SENDER=wablas` dengan `DEPLOY_ENV=production` = relay gagal start (lapis 1; `WablasSender::new` juga hanya menerima `DemoEnv`). Production tetap `OTP_SENDER=none` sampai owner memutuskan lain.
+- **Kode keluar (*forward OTP*):** relay membangkitkan kode 6 karakter (CSPRNG, alfabet 31 simbol ADR-032 butir 5), mengirim teks berisi kode ke WABLAS, dan Keycloak memverifikasi lewat MAC seperti biasa (`sender_mode=whatsapp`). Webhook WABLAS tidak dipakai (tanpa tanda tangan terdokumentasi).
+- **Nomor pengirim:** nomor WhatsApp khusus OTP yang ditautkan ke WABLAS lewat pindai QR (KEPUTUSAN-4011). WABLAS bukan API resmi Meta; nomor dapat diblokir WhatsApp.
+- **Permintaan:** `POST <OTP_WABLAS_BASE_URL>/api/send-message`, header `Authorization: TOKEN.SECRET_KEY` (tidak pernah di query string), form `phone` (62..., tanpa `+`), `message`, `flag=instant`. Satu koneksi per kode, tanpa coba ulang, sambung TCP ≤ 2 detik, total ≤ 5 detik.
+- **Sukses** = HTTP 2xx dengan `"status": true` (pesan masuk antrean WABLAS, `pending`; bukan bukti terkirim). Jawaban WABLAS memantulkan nomor lengkap dan teks pesan berisi kode, jadi badan jawaban tidak pernah dicatat.
+- **Teks pesan (DRAF, TD-2881):** "Kode masuk Ruang Sehat: XXXXXX. Berlaku 5 menit. Jangan berikan kode ini kepada siapa pun, termasuk petugas Ruang Sehat."
+
+## Variabel `rs-backend otp-relay` (mode WABLAS)
+
+| Variabel | Nilai | Catatan |
+| --- | --- | --- |
+| `OTP_SENDER` | `wablas` | Hanya `DEPLOY_ENV=local`/`staging` |
+| `OTP_WABLAS_BASE_URL` | bawaan `https://smg.wablas.com` | Staging: hanya `https://<...>.wablas.com` port 443; host lain (tiruan) hanya `local` |
+| `OTP_RELAY_WABLAS_KV_PATH` | bawaan `ruang-sehat/otp-relay-wablas` | Entri KV v2 (mount `OTP_RELAY_KV_MOUNT`, bawaan `secret`), field `token` dan `secret_key`. Terpisah dari `OTP_RELAY_KV_PATH`, yang ditimpa penyemai demo setiap start |
+| `OTP_WABLAS_CA_FILE` | bawaan `/etc/ssl/certs/ca-certificates.crt` | Bundel CA untuk TLS ke WABLAS |
+| `OTP_STATIC_CODE`, `OTP_STATIC_CODE_KV_PATH` | tidak diset | Ada bersama `wablas` = gagal start |
+| `OPENBAO_ADDR`, `OPENBAO_TOKEN` | tidak berubah | Token relay hanya-baca; policy demo/staging wajib memberi `read` pada `secret/data/<OTP_RELAY_WABLAS_KV_PATH>` |
+
+Variabel `OTP_WABLAS_*`/`OTP_RELAY_WABLAS_KV_PATH` tanpa `OTP_SENDER=wablas` = gagal start. Keycloak: `factor-mode=outbound` (bawaan bila tidak diset); tidak ada perubahan realm.
+
+## Menyimpan token dan secret key (operator menjalankan sendiri; nilai asli tidak pernah masuk repo, chat, atau `.env`)
+
+Staging/demo dengan OpenBao bersesi `bao` yang berhak menulis:
+
+```sh
+export BAO_ADDR=https://<openbao>   # sesi bao sudah login
+sh infra/otp-relay/wablas-rahasia.sh secret ruang-sehat/otp-relay-wablas
+# restart kontainer otp-relay
+```
+
+Lokal (OpenBao dev in-memory; ulangi setiap OpenBao di-restart), lihat `infra/local/compose.wablas.yaml`:
+
+```sh
+cargo build -p rs-backend --bin rs-backend
+docker compose -f infra/local/compose.yaml -f infra/local/compose.wablas.yaml up -d --wait openbao
+set -a; . infra/local/.env; set +a; export BAO_TOKEN="$BAO_DEV_ROOT_TOKEN"
+docker compose -f infra/local/compose.yaml -f infra/local/compose.wablas.yaml exec -it -e BAO_TOKEN openbao \
+  sh /opt/rs/wablas-rahasia.sh secret ruang-sehat/otp-relay-wablas
+docker compose -f infra/local/compose.yaml -f infra/local/compose.wablas.yaml --profile otp up -d --wait
+```
+
+Skrip meminta token dan secret key tanpa menampilkannya. Rotasi: ganti di dasbor WABLAS, jalankan skrip lagi, restart relay.
+
+## Pemantauan (app log relay, `provider=wablas`)
+
+| Log | `reason` | Tindakan operator |
+| --- | --- | --- |
+| `otp_sender_failed` | `device_disconnected` | Buka dasbor WABLAS, pindai ulang kode QR nomor OTP |
+| `otp_sender_failed` | `quota` | Isi ulang kuota WABLAS |
+| `otp_sender_failed` | `credentials` | Token/secret key salah, perangkat kedaluwarsa, atau paket tidak mendukung: periksa dasbor, simpan ulang lewat skrip |
+| `otp_sender_failed` | `ip_denied` | Daftarkan IP keluar server di WABLAS |
+| `otp_sender_failed` | `throttled` | Batas WABLAS (bawaan 200 permintaan per kredensial per menit `[SRC-1992]`) |
+| `otp_sender_failed` | `phone_invalid` | Nomor ditolak WABLAS (Keycloak menampilkan kode tidak dapat dikirim ke nomor itu); satu-satunya kelas permanen |
+| `otp_sender_failed` | `timeout`, `unavailable`, `tls`, `server_error`, `invalid_response`, `rejected` | Gangguan jaringan/WABLAS; bila berulang periksa status WABLAS dan `OTP_WABLAS_BASE_URL` |
+| `challenge_relay_setup_failed` | `stage=wablas_sender` / `openbao` | Field KV kosong, kredensial memuat spasi, CA tidak terbaca, atau path/policy KV salah |
+
+Kegagalan selain `phone_invalid` dijawab 503 ke Keycloak ("Kode belum dapat dikirim, coba lagi"), tanpa jalan pintas melewati faktor kedua.

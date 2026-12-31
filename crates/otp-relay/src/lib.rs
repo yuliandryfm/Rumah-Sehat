@@ -5,7 +5,8 @@
 //! pernah keluar dari proses selain ke pengirim. Kode, nomor, dan badan permintaan tidak pernah dicatat.
 //!
 //! Penjaga kode tetap lapis 1: [`StaticSender`] hanya dapat dibuat dengan [`DemoEnv`], yang tidak punya nilai
-//! production. Adaptor `whatsapp` (A32-T10) belum ada.
+//! production. Adaptor kode keluar WhatsApp lewat WABLAS ([`wablas`], A32-T10) juga hanya dapat dibuat dengan
+//! [`DemoEnv`] (demo dan staging, KEPUTUSAN-4010); production tetap `OTP_SENDER=none`.
 //!
 //! Reverse OTP (ADR-037): listener kedua [`webhook`] khusus webhook WhatsApp Cloud API (Meta) di belakang Caddy,
 //! memakai penyimpanan tantangan yang sama; di production hanya bersama [`DisabledSender`] (`OTP_SENDER=none`, TD-785).
@@ -22,6 +23,7 @@ pub mod reverse;
 mod sender;
 mod server;
 mod tls;
+pub mod wablas;
 pub mod webhook;
 
 pub use challenge::{
@@ -31,7 +33,7 @@ pub use challenge::{
 pub use mac::{MacFields, MacKey, MacKeyError};
 pub use sender::{
     ConfiguredSender, DemoEnv, DisabledSender, InvalidStaticCode, OtpSender, SendOutcome,
-    SenderMode, StaticSender, is_code_format,
+    SenderMode, StaticSender, is_code_format, random_code,
 };
 pub use server::{
     BearerKey, HEADER_READ_TIMEOUT, MAX_BODY_BYTES, ServerSettings, TLS_HANDSHAKE_TIMEOUT, serve,

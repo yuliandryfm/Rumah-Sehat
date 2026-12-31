@@ -2036,6 +2036,10 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-2878 | Persetujuan yang diberikan saat akun belum terverifikasi terbuka kembali bila akun yang sama kemudian Disetujui dan cocok; bila owner menghendaki mutlak, syaratkan bukti persetujuan sesudah waktu persetujuan identitas | Review keamanan k34 | Terbuka |
 | TD-2879 | CHECK database consultation_slot untuk durasi kelipatan menit dan maksimum 1440 menit (sesudah data diperiksa) | M2ah | Terbuka |
 | TD-2880 | Katalog nama aksi E-09 (patient_order_started dan lainnya) belum punya dokumen rujukan di luar decision-log | M2ah | Terbuka |
+| TD-2881 | A32-T10: teks pesan kode WABLAS `otp_relay::wablas::MESSAGE_TEMPLATE` masih DRAF; ganti dengan teks final (terkait TD-452) | A32-T10 (KEPUTUSAN-4010) | Terbuka |
+| TD-2882 | A32-T10: alert Loki untuk `otp_sender_failed` provider=wablas dengan reason `device_disconnected`, `quota`, `credentials` (HP OTP terputus, kuota habis, token salah) setelah aturan alert ada (KEPUTUSAN-80) | A32-T10 | Terbuka |
+| TD-2883 | A32-T10: WABLAS bukan BSP terdaftar Meta (perangkat ditautkan scan QR); gerbang production ADR-032 butir 10 tetap tertutup untuk adaptor ini, production tetap `OTP_SENDER=none` sampai owner memutuskan (KEPUTUSAN-4010) | A32-T10 | Terbuka |
+| TD-2884 | A32-T10: WABLAS tidak mendokumentasikan idempotensi; timeout sesudah pesan masuk antrean WABLAS dapat menghasilkan pesan kedua bila pengguna menekan kirim ulang (kode lama tetap tidak berlaku sesudah tantangan baru) | A32-T10 | Terbuka |
 
 _Belum ada._
 

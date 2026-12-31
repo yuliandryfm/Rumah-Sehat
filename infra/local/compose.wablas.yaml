@@ -1,0 +1,32 @@
+# Override compose lokal/demo: relay OTP mengirim kode keluar lewat gateway WhatsApp WABLAS (A32-T10, KEPUTUSAN-4010
+# s.d. 4013). Bawaan compose.yaml TIDAK berubah (kode tetap `static`). Pesan WhatsApp NYATA terkirim ke nomor akun
+# yang login: hanya untuk akun uji yang nomornya milik tim.
+#
+# Pakai:
+#   cargo build -p rs-backend --bin rs-backend
+#   docker compose -f infra/local/compose.yaml -f infra/local/compose.wablas.yaml up -d --wait openbao
+#   # Kredensial asli TIDAK pernah di repo atau infra/local/.env; tulis ke KV OpenBao dev (in-memory: ulangi setiap
+#   # OpenBao di-restart). BAO_TOKEN = nilai BAO_DEV_ROOT_TOKEN di infra/local/.env.
+#   docker compose -f infra/local/compose.yaml -f infra/local/compose.wablas.yaml exec -it -e BAO_TOKEN openbao \
+#     sh /opt/rs/wablas-rahasia.sh secret ruang-sehat/otp-relay-wablas
+#   docker compose -f infra/local/compose.yaml -f infra/local/compose.wablas.yaml --profile otp up -d --wait
+#
+# Keycloak memakai mode faktor `outbound` (bawaan RS_WA_FACTOR_MODE), sehingga layar kode WhatsApp meminta kode yang
+# dikirim relay; jawaban relay `sender_mode=whatsapp`.
+
+services:
+  openbao:
+    volumes:
+      - ../otp-relay/wablas-rahasia.sh:/opt/rs/wablas-rahasia.sh:ro
+
+  otp-relay:
+    # Kode tetap tidak boleh ada bersama `wablas` (relay gagal start); variabel dari compose.yaml dibuang di sini.
+    entrypoint: ["env", "-u", "OTP_STATIC_CODE", "/relay/rs-backend", "otp-relay"]
+    environment:
+      OTP_SENDER: wablas
+      OTP_WABLAS_BASE_URL: ${OTP_WABLAS_BASE_URL:-https://smg.wablas.com}
+      OTP_RELAY_WABLAS_KV_PATH: ruang-sehat/otp-relay-wablas
+      OTP_WABLAS_CA_FILE: /run/ca/ca-certificates.crt
+    volumes:
+      # Bundel CA host untuk TLS ke WABLAS (isi CA image postgres tidak diandalkan).
+      - ${RS_HOST_CA_FILE:-/etc/ssl/certs/ca-certificates.crt}:/run/ca/ca-certificates.crt:ro

@@ -208,6 +208,7 @@ Teks siap kirim ada di laporan TD-785 dan di `infra/otp-relay/README.md` bagian 
 
 - **Usulan bawaan:** jalur kode keluar (`static` dan, nanti, `whatsapp` keluar) dipertahankan di kode tetapi dimatikan lewat konfigurasi. Opsi SPI Keycloak `factor-mode` = `outbound` atau `reverse`. **Tidak ada nilai = `outbound`** selama masa transisi, supaya login sekarang tidak berubah sampai konfigurasi lingkungan diganti; sesudah transisi, bawaannya diusulkan berubah menjadi wajib diisi (tanpa bawaan, gagal-tertutup), pertanyaan Q2.
 - Relay melayani kedua jenis rute bila dikonfigurasi; rute reverse hanya aktif bila `OTP_INBOUND` diisi.
+- Catatan 2026-12-31 (A32-T10, KEPUTUSAN-4010 dan 4013 `[USER]`): demo dan staging memakai jalur kode keluar dengan adaptor WABLAS (`OTP_SENDER=wablas`, `factor-mode=outbound`); webhook WABLAS tidak dipakai untuk reverse OTP karena tidak punya tanda tangan terdokumentasi. Production tidak berubah (`OTP_SENDER=none`, `OTP_INBOUND=meta_cloud_api`). Rincian: ADR-032 "Addendum 2026-12-31".
 - Kelebihan mempertahankan: cadangan bila penyedia hanya mendukung pesan keluar, atau untuk pengguna bernama pengguna (R-1). Kekurangan: dua jalur yang harus diuji.
 
 ### 13. Pemulihan dan cadangan
@@ -255,3 +256,4 @@ Tidak berubah: kode pemulihan (opsional, ADR-032 butir 7.1), pemulihan lewat tik
 | 2026-12-19 | Diusulkan | `[USER]` Telegram 2026-12-19 10:08 UTC; CR-062 |
 | 2026-12-19 | R4, R5, TD-773, TD-774 sebagian, inti R6 (Meta langsung) | TD-771 s.d. TD-774; KEPUTUSAN-1849 `[USER]` |
 | 2026-12-19 | Butir 8a dan 8b: webhook Cloud API (listener publik di relay, Caddy, rahasia, penjaga production, instruksi owner); batas badan 64 KB butir 8 diganti 3 MiB | TD-785; KEPUTUSAN-1849, KEPUTUSAN-1855 `[USER]`; KEPUTUSAN-1864 |
+| 2026-12-31 | Catatan butir 12: demo/staging memakai kode keluar lewat WABLAS (A32-T10) | KEPUTUSAN-4010, KEPUTUSAN-4013 `[USER]` |

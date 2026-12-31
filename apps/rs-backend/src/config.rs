@@ -1000,15 +1000,17 @@ impl EmailRelayConfig {
     }
 }
 
-/// Pengirim kode relay (`OTP_SENDER`): `static` (kode tetap demo) atau `none` (jalur kode keluar mati; satu-satunya
-/// pilihan production, ADR-037 butir 8a, TD-785). `whatsapp` keluar menyusul A32-T10 dan sampai saat itu menggagalkan
-/// start.
+/// Pengirim kode relay (`OTP_SENDER`): `static` (kode tetap demo), `wablas` (kode CSPRNG lewat gateway WhatsApp
+/// WABLAS, hanya local/staging; A32-T10, KEPUTUSAN-4010), atau `none` (jalur kode keluar mati; satu-satunya pilihan
+/// production, ADR-037 butir 8a, TD-785). Nilai lain menggagalkan start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OtpSenderKind {
     /// Kode tetap demo.
     Static,
     /// `none`: rute `/otp/v1/challenges` 404.
     Disabled,
+    /// `wablas`: kode keluar lewat WABLAS (`sender_mode=whatsapp`).
+    Wablas,
 }
 
 impl std::str::FromStr for OtpSenderKind {
@@ -1018,6 +1020,7 @@ impl std::str::FromStr for OtpSenderKind {
         match s {
             "static" => Ok(Self::Static),
             "none" => Ok(Self::Disabled),
+            "wablas" => Ok(Self::Wablas),
             _ => Err(()),
         }
     }
@@ -1064,6 +1067,22 @@ pub struct OtpWebhookConfig {
     pub kv_path: String,
 }
 
+/// Bawaan `OTP_RELAY_WABLAS_KV_PATH` (demo/staging; terpisah dari `OTP_RELAY_KV_PATH` yang ditimpa penyemai demo).
+pub const DEFAULT_WABLAS_KV_PATH: &str = "ruang-sehat/otp-relay-wablas";
+
+/// Pengirim WABLAS (`OTP_SENDER=wablas`; A32-T10, KEPUTUSAN-4010 s.d. 4013).
+#[derive(Debug, Clone)]
+pub struct OtpWablasConfig {
+    /// `OTP_WABLAS_BASE_URL` (bawaan `https://smg.wablas.com`); di staging hanya domain `wablas.com` port 443, host
+    /// lain (tiruan) hanya `DEPLOY_ENV=local`.
+    pub base_url: String,
+    /// `OTP_WABLAS_CA_FILE` (bawaan `/etc/ssl/certs/ca-certificates.crt`).
+    pub ca_file: PathBuf,
+    /// `OTP_RELAY_WABLAS_KV_PATH` (bawaan [`DEFAULT_WABLAS_KV_PATH`]): entri KV OpenBao (mount `OTP_RELAY_KV_MOUNT`),
+    /// field `token` dan `secret_key`.
+    pub kv_path: String,
+}
+
 /// Konfigurasi `rs-backend otp-relay` (A32-T3, ADR-032 butir 3-5; ADR-037 butir 8a). Penjaga lapis 1: kode tetap dan
 /// simulator tidak pernah di production; production hanya dapat start dengan `OTP_SENDER=none` dan
 /// `OTP_INBOUND=meta_cloud_api` (TD-785).
@@ -1078,6 +1097,8 @@ pub struct OtpRelayConfig {
     pub sender: OtpSenderKind,
     /// Sumber kode tetap; ada tepat bila `OTP_SENDER=static`.
     pub static_code: Option<StaticCodeSource>,
+    /// Pengirim WABLAS; ada tepat bila `OTP_SENDER=wablas`.
+    pub wablas: Option<OtpWablasConfig>,
     /// `OTP_INBOUND` (opsional): sumber pesan masuk reverse OTP; `None` = rute reverse mati.
     pub inbound: Option<OtpInboundKind>,
     /// Listener webhook publik; ada tepat bila `OTP_INBOUND=meta_cloud_api`.
@@ -1156,13 +1177,13 @@ impl OtpRelayConfig {
             return Err(ConfigError::invalid("OTP_INBOUND"));
         }
         let static_code = match sender {
-            OtpSenderKind::Disabled if from_env.is_some() => {
+            OtpSenderKind::Disabled | OtpSenderKind::Wablas if from_env.is_some() => {
                 return Err(ConfigError::invalid("OTP_STATIC_CODE"));
             }
-            OtpSenderKind::Disabled if from_kv.is_some() => {
+            OtpSenderKind::Disabled | OtpSenderKind::Wablas if from_kv.is_some() => {
                 return Err(ConfigError::invalid("OTP_STATIC_CODE_KV_PATH"));
             }
-            OtpSenderKind::Disabled => None,
+            OtpSenderKind::Disabled | OtpSenderKind::Wablas => None,
             OtpSenderKind::Static => Some(match (from_env, from_kv) {
                 (Some(code), None) if deploy_env == DeployEnv::Local => {
                     if !otp_relay::is_code_format(code.expose()) {
@@ -1179,6 +1200,40 @@ impl OtpRelayConfig {
                     .required("OTP_STATIC_CODE_KV_PATH")
                     .map(StaticCodeSource::Kv)?,
             }),
+        };
+        // Variabel WABLAS tanpa `OTP_SENDER=wablas` = gagal start (konfigurasi yang tidak dipakai tidak didiamkan).
+        let wablas = match (sender, demo_env) {
+            (OtpSenderKind::Wablas, Some(demo)) => {
+                let base_url = env.optional_or(
+                    "OTP_WABLAS_BASE_URL",
+                    otp_relay::wablas::DEFAULT_ENDPOINT.to_string(),
+                )?;
+                otp_relay::wablas::Endpoint::parse(&base_url, demo)
+                    .map_err(|_| ConfigError::invalid("OTP_WABLAS_BASE_URL"))?;
+                let kv_path = env.optional_or(
+                    "OTP_RELAY_WABLAS_KV_PATH",
+                    DEFAULT_WABLAS_KV_PATH.to_string(),
+                )?;
+                Some(OtpWablasConfig {
+                    base_url,
+                    ca_file: env
+                        .optional_or("OTP_WABLAS_CA_FILE", PathBuf::from(DEFAULT_CA_FILE))?,
+                    kv_path,
+                })
+            }
+            (OtpSenderKind::Wablas, None) => return Err(ConfigError::invalid("OTP_SENDER")),
+            _ => {
+                for name in [
+                    "OTP_WABLAS_BASE_URL",
+                    "OTP_WABLAS_CA_FILE",
+                    "OTP_RELAY_WABLAS_KV_PATH",
+                ] {
+                    if present(env, name).is_some() {
+                        return Err(ConfigError::invalid(name));
+                    }
+                }
+                None
+            }
         };
         let bind: std::net::SocketAddr = env.required("OTP_RELAY_BIND")?;
         let webhook_bind = present(env, "OTP_WEBHOOK_BIND");
@@ -1212,6 +1267,7 @@ impl OtpRelayConfig {
             demo_env,
             sender,
             static_code,
+            wablas,
             inbound,
             webhook,
             bind,
@@ -2172,6 +2228,71 @@ mod tests {
                 Some(StaticCodeSource::Kv(_))
             ));
         }
+    }
+
+    // trace: A32-T10 (KEPUTUSAN-4010): `wablas` hanya local/staging, variabelnya hanya bersama `OTP_SENDER=wablas`
+    #[test]
+    fn otp_relay_wablas_sender_combinations() {
+        let wablas = ("OTP_SENDER", "wablas");
+        let no_code = ["OTP_STATIC_CODE"];
+        for env in ["local", "staging"] {
+            let c =
+                OtpRelayConfig::load(&otp_env(&[wablas, ("DEPLOY_ENV", env)], &no_code)).unwrap();
+            assert_eq!(c.sender, OtpSenderKind::Wablas);
+            assert!(c.static_code.is_none());
+            let w = c.wablas.unwrap();
+            assert_eq!(w.base_url, "https://smg.wablas.com");
+            assert_eq!(w.kv_path, "ruang-sehat/otp-relay-wablas");
+            assert_eq!(
+                w.ca_file,
+                PathBuf::from("/etc/ssl/certs/ca-certificates.crt")
+            );
+        }
+        // Tiruan lokal hanya `local`; staging hanya domain WABLAS.
+        let fake = ("OTP_WABLAS_BASE_URL", "https://localhost:9443");
+        assert!(OtpRelayConfig::load(&otp_env(&[wablas, fake], &no_code)).is_ok());
+        let invalid = |set: &[(&'static str, &'static str)], drop: &[&str]| {
+            let e = OtpRelayConfig::load(&otp_env(set, drop)).unwrap_err();
+            assert_eq!(e.kind(), ConfigErrorKind::Invalid, "{}", e.name());
+            e.name().to_string()
+        };
+        assert_eq!(
+            invalid(&[wablas, fake, ("DEPLOY_ENV", "staging")], &no_code),
+            "OTP_WABLAS_BASE_URL"
+        );
+        assert_eq!(
+            invalid(
+                &[wablas, ("OTP_WABLAS_BASE_URL", "http://smg.wablas.com")],
+                &no_code
+            ),
+            "OTP_WABLAS_BASE_URL"
+        );
+        // Kode tetap bersama `wablas` ditolak.
+        assert_eq!(invalid(&[wablas], &[]), "OTP_STATIC_CODE");
+        assert_eq!(invalid(&[wablas, KV], &no_code), "OTP_STATIC_CODE_KV_PATH");
+        // Variabel WABLAS tanpa `wablas` ditolak.
+        for var in [
+            "OTP_WABLAS_BASE_URL",
+            "OTP_WABLAS_CA_FILE",
+            "OTP_RELAY_WABLAS_KV_PATH",
+        ] {
+            assert_eq!(invalid(&[(var, "x")], &[]), var);
+        }
+        let e = OtpRelayConfig::load(&otp_env(
+            &[wablas, ("OTP_RELAY_WABLAS_KV_PATH", "")],
+            &no_code,
+        ))
+        .unwrap_err();
+        assert_eq!(e.name(), "OTP_RELAY_WABLAS_KV_PATH");
+        // Production: `wablas` tidak pernah (lapis 1), juga bersama inbound Meta yang sah.
+        let prod = [
+            wablas,
+            ("DEPLOY_ENV", "production"),
+            ("OTP_INBOUND", "meta_cloud_api"),
+            ("OTP_WEBHOOK_BIND", "127.0.0.1:8080"),
+            ("OTP_META_KV_PATH", "rs/otp-relay/meta-webhook"),
+        ];
+        assert_eq!(invalid(&prod, &no_code), "OTP_SENDER");
     }
 
     // trace: ADR-032 butir 4 (penjaga lapis 1: kode tetap mustahil di production)
