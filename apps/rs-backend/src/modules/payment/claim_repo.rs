@@ -201,6 +201,189 @@ pub(super) async fn description(pool: &PgPool, claim_id: Uuid) -> Result<Vec<u8>
     .map_err(map_db)
 }
 
+/// Klaim untuk keputusan admin (US-807 AC3-AC5): kepala klaim, status terkini, dan tanda eskalasi.
+pub(super) struct DecisionRow {
+    pub(super) id: Uuid,
+    pub(super) patient_id: Uuid,
+    pub(super) patient_order_id: Uuid,
+    pub(super) claim_case: String,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) data_key_id: Uuid,
+    pub(super) decision_due_at: OffsetDateTime,
+    pub(super) status: String,
+    pub(super) version: i32,
+    pub(super) status_since: OffsetDateTime,
+    /// Sudah ditandai job eskalasi (A14.10).
+    pub(super) escalated_at: Option<OffsetDateTime>,
+}
+
+/// Klaim `claim_id` untuk keputusan admin, tanpa kunci (pemeriksaan awal dan detail Back Office).
+pub(super) async fn claim_for_decision(
+    pool: &PgPool,
+    claim_id: Uuid,
+) -> Result<Option<DecisionRow>, RepoError> {
+    sqlx::query_as!(
+        DecisionRow,
+        r#"SELECT c.id, c.patient_id, c.patient_order_id, c.claim_case, c.created_at, c.data_key_id,
+                  c.decision_due_at, s.status, s.version, s.updated_at AS status_since,
+                  e.created_at AS "escalated_at?"
+             FROM app.claim c
+             JOIN app.claim_state s ON s.claim_id = c.id
+             LEFT JOIN app.claim_escalation e ON e.claim_id = c.id
+            WHERE c.id = $1"#,
+        claim_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Seperti [`claim_for_decision`] di transaksi keputusan, dengan proyeksi klaim dikunci `FOR UPDATE`: keputusan lain dan
+/// job eskalasi atas klaim yang sama menunggu transaksi ini (satu keputusan per klaim, AB-36).
+pub(super) async fn lock_claim_for_decision(
+    conn: &mut PgConnection,
+    claim_id: Uuid,
+) -> Result<Option<DecisionRow>, RepoError> {
+    sqlx::query_as!(
+        DecisionRow,
+        r#"SELECT c.id, c.patient_id, c.patient_order_id, c.claim_case, c.created_at, c.data_key_id,
+                  c.decision_due_at, s.status, s.version, s.updated_at AS status_since,
+                  e.created_at AS "escalated_at?"
+             FROM app.claim c
+             JOIN app.claim_state s ON s.claim_id = c.id
+             LEFT JOIN app.claim_escalation e ON e.claim_id = c.id
+            WHERE c.id = $1
+              FOR UPDATE OF s"#,
+        claim_id,
+    )
+    .fetch_optional(conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Antrean klaim Back Office (US-807 AC3-AC5, wireframe C03): klaim berstatus `status`, urut batas keputusan terdekat
+/// lalu ID, sesudah klaim `after` (cursor = ID klaim terakhir halaman sebelumnya; posisinya `(decision_due_at, id)`
+/// tidak berubah, jadi klaim kursor yang diputuskan admin lain di antara dua halaman tetap menjadi acuan; ID yang bukan
+/// klaim = halaman kosong). `escalated` = hanya yang tereskalasi (`true`) atau belum (`false`) pada jam `now`.
+pub(super) async fn admin_claims(
+    pool: &PgPool,
+    status: &str,
+    escalated: Option<bool>,
+    now: OffsetDateTime,
+    after: Option<Uuid>,
+    limit: i64,
+) -> Result<Vec<DecisionRow>, RepoError> {
+    sqlx::query_as!(
+        DecisionRow,
+        r#"SELECT c.id, c.patient_id, c.patient_order_id, c.claim_case, c.created_at, c.data_key_id,
+                  c.decision_due_at, s.status, s.version, s.updated_at AS status_since,
+                  e.created_at AS "escalated_at?"
+             FROM app.claim c
+             JOIN app.claim_state s ON s.claim_id = c.id
+             LEFT JOIN app.claim_escalation e ON e.claim_id = c.id
+            WHERE s.status = $1
+              AND ($2::boolean IS NULL OR $2 = (e.claim_id IS NOT NULL OR c.decision_due_at < $3))
+              AND ($4::uuid IS NULL OR (c.decision_due_at, c.id) >
+                   (SELECT p.decision_due_at, p.id FROM app.claim p WHERE p.id = $4))
+            ORDER BY c.decision_due_at, c.id
+            LIMIT $5"#,
+        status,
+        escalated,
+        now,
+        after,
+        limit,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Penolakan klaim (kode alasan dan keterangan terenkripsi DEK wadah klaim yang sama, FK komposit A14.7).
+pub(super) struct RejectionRow {
+    pub(super) reason_code: Option<String>,
+    pub(super) note_enc: Option<Vec<u8>>,
+}
+
+/// Riwayat penolakan klaim `claim_id` (paling banyak satu: keputusan final di versi 2).
+pub(super) async fn rejection(
+    pool: &PgPool,
+    claim_id: Uuid,
+) -> Result<Option<RejectionRow>, RepoError> {
+    sqlx::query_as!(
+        RejectionRow,
+        "SELECT reason_code, note_enc FROM app.claim_status_event \
+          WHERE claim_id = $1 AND to_status = 'rejected'",
+        claim_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Pelaku dan waktu keputusan klaim (versi 2), bila sudah diputuskan.
+pub(super) struct DecisionEventRow {
+    pub(super) actor_account_id: Option<Uuid>,
+    pub(super) created_at: OffsetDateTime,
+}
+
+/// Keputusan klaim `claim_id` (Disetujui atau Ditolak), bila ada.
+pub(super) async fn decision_event(
+    pool: &PgPool,
+    claim_id: Uuid,
+) -> Result<Option<DecisionEventRow>, RepoError> {
+    sqlx::query_as!(
+        DecisionEventRow,
+        "SELECT actor_account_id, created_at FROM app.claim_status_event \
+          WHERE claim_id = $1 AND to_status IN ('approved', 'rejected')",
+        claim_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Klaim Diajukan yang batas keputusannya sudah lewat pada `now` tanpa tanda eskalasi (job AB-33), batas terlama dulu.
+pub(super) async fn overdue_unescalated(
+    pool: &PgPool,
+    now: OffsetDateTime,
+    limit: i64,
+) -> Result<Vec<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT c.id FROM app.claim c \
+           JOIN app.claim_state s ON s.claim_id = c.id \
+          WHERE c.decision_due_at < $1 AND s.status = 'submitted' \
+            AND NOT EXISTS (SELECT 1 FROM app.claim_escalation e WHERE e.claim_id = c.id) \
+          ORDER BY c.decision_due_at, c.id \
+          LIMIT $2",
+        now,
+        limit,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Menandai klaim `claim_id` tereskalasi (A14.10) di transaksi pemanggil. `false` = sudah ditandai (job lain lebih dulu).
+pub(super) async fn insert_escalation(
+    conn: &mut PgConnection,
+    id: Uuid,
+    claim_id: Uuid,
+    at: OffsetDateTime,
+) -> Result<bool, RepoError> {
+    let n = sqlx::query!(
+        "INSERT INTO app.claim_escalation (id, created_at, claim_id) VALUES ($1, $2, $3) \
+         ON CONFLICT ON CONSTRAINT uq_claim_escalation_claim_id DO NOTHING",
+        id,
+        at,
+        claim_id,
+    )
+    .execute(conn)
+    .await
+    .map_err(map_db)?
+    .rows_affected();
+    Ok(n == 1)
+}
+
 /// Keterangan satu event status yang akan ditulis.
 pub(super) struct EventDetails {
     pub(super) event_id: Uuid,
@@ -209,6 +392,10 @@ pub(super) struct EventDetails {
     pub(super) correlation_id: CorrelationId,
     /// Waktu dari `Clock` untuk `created_at` event dan `updated_at` proyeksi.
     pub(super) at: OffsetDateTime,
+    /// Kode alasan penolakan (A6.7 konteks `claim_rejection`); `None` selain penolakan.
+    pub(super) reason_code: Option<String>,
+    /// Keterangan penolakan terenkripsi DEK wadah klaim beserta ID DEK-nya (DD A14.7); `None` selain penolakan.
+    pub(super) note: Option<(Vec<u8>, Uuid)>,
 }
 
 /// [`StatusStore`] satu klaim di transaksi pemanggil (jalur tulis ADR-008 butir 2).
@@ -243,8 +430,8 @@ impl StatusStore<ClaimStatus> for ClaimStatusStore<'_> {
         let n = sqlx::query!(
             "INSERT INTO app.claim_status_event \
                  (id, claim_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id, \
-                  created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+                  created_at, reason_code, note_enc, note_data_key_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
              ON CONFLICT ON CONSTRAINT uq_claim_status_event_claim_id_version DO NOTHING",
             self.details.event_id,
             self.claim_id,
@@ -255,6 +442,9 @@ impl StatusStore<ClaimStatus> for ClaimStatusStore<'_> {
             self.details.actor_account_id,
             self.details.correlation_id.as_uuid(),
             self.details.at,
+            self.details.reason_code.as_deref(),
+            self.details.note.as_ref().map(|(enc, _)| enc.as_slice()),
+            self.details.note.as_ref().map(|(_, key)| *key),
         )
         .execute(&mut *self.conn)
         .await

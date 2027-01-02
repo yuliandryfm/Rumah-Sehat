@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT actor_account_id, created_at FROM app.claim_status_event WHERE claim_id = $1 AND to_status IN ('approved', 'rejected')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "actor_account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "claim_status_event",
+            "name": "actor_account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "claim_status_event",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "245449540a4df1a866dd03739b82a83f8538a9afc540dc2896dec7ab7674b8be"
+}

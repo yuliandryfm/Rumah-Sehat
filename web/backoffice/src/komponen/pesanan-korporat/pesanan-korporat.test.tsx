@@ -678,15 +678,17 @@ describe("kehadiran peserta (US-1912, KEPUTUSAN-1788)", () => {
   });
 
   test("negatif: sebelum hari pelaksanaan pilihan nonaktif tanpa tombol simpan; 409 3291 dari server tampil", async () => {
+    const belumHadir = daftarKehadiran().items.filter((p) => p.attendance_status !== "attended");
     render(
       <DetailPesananKorporat
         csrfToken="c"
         pesananId={ID}
-        klien={klien({ detail: () => ok(terjadwal()), kehadiran: () => ok(daftarKehadiran({ recordable: false })) })}
+        klien={klien({ detail: () => ok(terjadwal()), kehadiran: () => ok(daftarKehadiran({ recordable: false, items: belumHadir })) })}
       />,
     );
     expect(await screen.findByText("Belum hari pelaksanaan")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Simpan kehadiran/ })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Kehadiran Bunga Lestari" }).hasAttribute("disabled")).toBe(true);
     expect(galatPesanan(409, amplopGalat(RC.kehadiranSebelumHariLayanan)).pesan).toBe(
       "Kehadiran baru dapat dicatat mulai hari pelaksanaan.",
     );
@@ -812,17 +814,41 @@ describe("ringkasan hasil peserta (US-1914, KEPUTUSAN-2600)", () => {
     expect(catatRingkasan).not.toHaveBeenCalled();
   });
 
-  test("negatif: sebelum hari pelaksanaan pilihan nonaktif tanpa tombol tinjau", async () => {
+  test("negatif: sebelum hari pelaksanaan tanpa peserta Hadir tidak ada pilihan dan tombol tinjau", async () => {
+    const belumHadir = daftarKehadiran().items.filter((p) => p.attendance_status !== "attended");
     render(
       <DetailPesananKorporat
         csrfToken="c"
         pesananId={ID}
-        klien={klien({ detail: () => ok(terjadwal()), kehadiran: () => ok(daftarKehadiran({ recordable: false })) })}
+        klien={klien({ detail: () => ok(terjadwal()), kehadiran: () => ok(daftarKehadiran({ recordable: false, items: belumHadir })) })}
       />,
     );
     expect(await screen.findByText("Ringkasan hasil dapat dicatat mulai hari pelaksanaan pesanan.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Tinjau ringkasan/ })).toBeNull();
-    expect(screen.getByRole("combobox", { name: "Kesimpulan Andi Pratama" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("combobox", { name: /^Kesimpulan / })).toBeNull();
+  });
+
+  // trace: KEPUTUSAN-4032 (jadwal diundur sesudah sebagian peserta hadir: peserta Hadir langsung diproses)
+  test("jadwal diundur: peserta yang sudah Hadir tetap dapat dikoreksi kehadirannya dan diberi kesimpulan", async () => {
+    const catatRingkasan = vi.fn(() => ok({ recorded_count: 1 }));
+    render(
+      <DetailPesananKorporat
+        csrfToken="c"
+        pesananId={ID}
+        klien={klien({ detail: () => ok(terjadwal()), kehadiran: () => ok(daftarKehadiran({ recordable: false })), catatRingkasan })}
+      />,
+    );
+    expect(await screen.findByText(/Peserta yang sudah tercatat Hadir tetap dapat dikoreksi/)).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Kehadiran Andi Pratama" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("combobox", { name: "Kehadiran Bunga Lestari" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: /^Simpan kehadiran/ })).toBeTruthy();
+    expect(screen.queryByText("Ringkasan hasil dapat dicatat mulai hari pelaksanaan pesanan.")).toBeNull();
+    pilihKesimpulan("Andi Pratama", "Fit");
+    fireEvent.click(screen.getByRole("button", { name: "Tinjau ringkasan (1)" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Catat ringkasan hasil ini?" })).getByRole("button", { name: "Catat ringkasan" }));
+    await waitFor(() => {
+      expect(catatRingkasan).toHaveBeenCalledTimes(1);
+    });
   });
 
   test("negatif: galat 3292, 3293, dan 3005 dari server tampil dengan teks sendiri; pilihan tetap", async () => {

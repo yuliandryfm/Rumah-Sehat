@@ -576,3 +576,64 @@ pub(super) async fn blocking_consultation_holds(
     .await
     .map_err(map_db)
 }
+
+/// Pesanan konsultasi "Terkonfirmasi" atau "Berlangsung" sesudah ID `after`, paling banyak `limit`, urut ID (halaman
+/// calon job ketidakhadiran US-307). Sesi dan kehadiran disaring lewat `consultation::api`.
+pub(super) async fn open_consultation_orders(
+    pool: &PgPool,
+    after: Option<Uuid>,
+    limit: i64,
+) -> Result<Vec<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT s.patient_order_id FROM app.order_state s \
+           JOIN app.patient_order o ON o.id = s.patient_order_id \
+          WHERE s.status IN ('confirmed', 'in_progress') AND o.order_kind = 'consultation' \
+            AND ($1::uuid IS NULL OR s.patient_order_id > $1) \
+          ORDER BY s.patient_order_id \
+          LIMIT $2",
+        after,
+        limit,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Mengunci proyeksi status pesanan konsultasi `order_id` tanpa menunggu (`FOR UPDATE SKIP LOCKED`, job ketidakhadiran
+/// US-307; kunci yang sama dengan masuk ruang sesi dan penerima pembayaran, urutan ADR-038 butir 3.2: pesanan dulu).
+/// `None` = bukan pesanan konsultasi atau sedang dipegang transaksi lain (dicoba lagi putaran berikutnya).
+pub(super) async fn lock_consultation_skip_locked(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+) -> Result<Option<LockedConsultationRow>, RepoError> {
+    sqlx::query_as!(
+        LockedConsultationRow,
+        r#"SELECT o.patient_id, o.partner_id, o.care_recipient_id, s.status, h.expires_at AS "hold_expires_at?"
+             FROM app.order_state s
+             JOIN app.patient_order o ON o.id = s.patient_order_id
+             LEFT JOIN app.inventory_hold h ON h.patient_order_id = o.id
+            WHERE s.patient_order_id = $1 AND o.order_kind = 'consultation'
+              FOR UPDATE OF s SKIP LOCKED"#,
+        order_id,
+    )
+    .fetch_optional(conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Waktu event "Terkonfirmasi" terakhir pesanan `order_id` (`confirmed_at`, dasar batas kehadiran ADR-038 butir 9).
+/// `None` = pesanan belum pernah dikonfirmasi.
+pub(super) async fn confirmed_at(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+) -> Result<Option<OffsetDateTime>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT created_at FROM app.order_status_event \
+          WHERE patient_order_id = $1 AND to_status = 'confirmed' \
+          ORDER BY version DESC LIMIT 1",
+        order_id,
+    )
+    .fetch_optional(conn)
+    .await
+    .map_err(map_db)
+}

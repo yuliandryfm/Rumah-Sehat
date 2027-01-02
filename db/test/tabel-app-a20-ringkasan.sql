@@ -5,6 +5,8 @@
 -- memeriksa struktur khusus dan perilaku dengan role sungguhan: rantai koreksi lurus (ADR-004), FK komposit ke snapshot
 -- peserta dan tenant (ADR-028), FK ke DEK per baris (ADR-013), penjaga status pesanan dan hari layanan, serta hak
 -- terbatas (tanpa UPDATE/DELETE; pekerja privasi hanya id dan data_key_id). Satu transaksi yang di-ROLLBACK. Data sintetis.
+-- Migrasi 20261231500000 (KEPUTUSAN-4032): sebelum hari jadwal berlaku hanya peserta yang kehadiran
+-- berlakunya Hadir.
 
 -- 1. Struktur khusus.
 SELECT pg_temp.uji_nol('A20 US-1914: komentar kelas T, hak persis rs_app S,I, FK persis, CHECK/UQ persis, index persis, trigger persis',
@@ -147,6 +149,19 @@ INSERT INTO app.corporate_order_state (corporate_order_id, status, version, corp
   ('00000000-0000-7000-8000-0000000a7f5a', 'scheduled', 3, '00000000-0000-7000-8000-0000000a7f11');
 INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, email, birth_date) VALUES
   (gen_random_uuid(), '00000000-0000-7000-8000-0000000a7f5a', '00000000-0000-7000-8000-0000000a7f11', '00000000-0000-7000-8000-0000000a7f61', 'Peserta Ringkasan 61', 'ringkasan-61@contoh.invalid', DATE '1990-01-01');
+-- O5 sesudah jadwal diundur (KEPUTUSAN-4032: peserta yang sudah tercatat Hadir langsung diproses): P62
+-- tercatat Hadir pada hari jadwal lama; P63 tercatat Hadir lalu dikoreksi Tidak hadir (baris berlaku = Tidak hadir);
+-- P61 tanpa kehadiran. Ditulis sebelum jadwal diundur (fixture replica).
+INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, email, birth_date) VALUES
+  ('00000000-0000-7000-8000-0000000a7f63', '00000000-0000-7000-8000-0000000a7f11', 'Peserta Ringkasan 63', 'ringkasan-63@contoh.invalid', DATE '1990-01-01');
+INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, email, birth_date)
+SELECT gen_random_uuid(), '00000000-0000-7000-8000-0000000a7f55', '00000000-0000-7000-8000-0000000a7f11', p, 'Peserta Ringkasan ' || right(p::text, 2),
+       'ringkasan-' || right(p::text, 2) || '@contoh.invalid', DATE '1990-01-01'
+  FROM unnest(ARRAY['00000000-0000-7000-8000-0000000a7f62', '00000000-0000-7000-8000-0000000a7f63']::uuid[]) p;
+INSERT INTO app.corporate_order_attendance (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, recorded_by, previous_id, correlation_id) VALUES
+  ('00000000-0000-7000-8000-0000000a7f81', '00000000-0000-7000-8000-0000000a7f55', '00000000-0000-7000-8000-0000000a7f62', '00000000-0000-7000-8000-0000000a7f11', 'attended', 'backoffice', '00000000-0000-7000-8000-0000000a7f02', NULL, gen_random_uuid()),
+  ('00000000-0000-7000-8000-0000000a7f82', '00000000-0000-7000-8000-0000000a7f55', '00000000-0000-7000-8000-0000000a7f63', '00000000-0000-7000-8000-0000000a7f11', 'attended', 'backoffice', '00000000-0000-7000-8000-0000000a7f02', NULL, gen_random_uuid()),
+  ('00000000-0000-7000-8000-0000000a7f83', '00000000-0000-7000-8000-0000000a7f55', '00000000-0000-7000-8000-0000000a7f63', '00000000-0000-7000-8000-0000000a7f11', 'absent', 'backoffice', '00000000-0000-7000-8000-0000000a7f02', '00000000-0000-7000-8000-0000000a7f82', gen_random_uuid());
 SET LOCAL session_replication_role = origin;
 INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref)
 SELECT d, 'corporate_result_summary', s, '\x0102', 'openbao-transit:transit:rs-dek-kek:v1'
@@ -158,7 +173,10 @@ SELECT d, 'corporate_result_summary', s, '\x0102', 'openbao-transit:transit:rs-d
                ('00000000-0000-7000-8000-0000000a7f96', '00000000-0000-7000-8000-0000000a7f76'),
                ('00000000-0000-7000-8000-0000000a7f97', '00000000-0000-7000-8000-0000000a7f77'),
                ('00000000-0000-7000-8000-0000000a7f98', '00000000-0000-7000-8000-0000000a7f78'),
-               ('00000000-0000-7000-8000-0000000a7f99', '00000000-0000-7000-8000-0000000a7f79')) v(d, s);
+               ('00000000-0000-7000-8000-0000000a7f99', '00000000-0000-7000-8000-0000000a7f79'),
+               ('00000000-0000-7000-8000-0000000a7f9a', '00000000-0000-7000-8000-0000000a7f7a'),
+               ('00000000-0000-7000-8000-0000000a7f9b', '00000000-0000-7000-8000-0000000a7f7b'),
+               ('00000000-0000-7000-8000-0000000a7f9c', '00000000-0000-7000-8000-0000000a7f7c')) v(d, s);
 
 SELECT pg_temp.uji_boleh('A20 US-1914: Layanan Pelanggan mencatat ringkasan (baris pertama) sejak hari layanan', 'rs_api',
   'INSERT INTO app.corporate_result_summary (id, corporate_order_id, corporate_participant_id, corporate_client_id, summary_enc, data_key_id, recorded_by, correlation_id) VALUES (''00000000-0000-7000-8000-0000000a7f71'', ''00000000-0000-7000-8000-0000000a7f51'', ''00000000-0000-7000-8000-0000000a7f61'', ''00000000-0000-7000-8000-0000000a7f11'', decode(repeat(''01'', 40), ''hex''), ''00000000-0000-7000-8000-0000000a7f91'', ''00000000-0000-7000-8000-0000000a7f02'', gen_random_uuid())', 1);
@@ -184,9 +202,19 @@ SELECT pg_temp.uji_tolak('A20 NEG US-1914: sebelum hari layanan', 'rs_api',
   '23514', 'ck_co_result_summary_service_day');
 SELECT pg_temp.uji_boleh('A20 KEPUTUSAN-1791 TD-2760: jadwal dimajukan ke kemarin (revisi terakhir) membuka pencatatan walau jadwal awal dan revisi sebelumnya belum tiba', 'rs_api',
   'INSERT INTO app.corporate_result_summary (id, corporate_order_id, corporate_participant_id, corporate_client_id, summary_enc, data_key_id, recorded_by, correlation_id) VALUES (''00000000-0000-7000-8000-0000000a7f78'', ''00000000-0000-7000-8000-0000000a7f54'', ''00000000-0000-7000-8000-0000000a7f61'', ''00000000-0000-7000-8000-0000000a7f11'', decode(repeat(''01'', 40), ''hex''), ''00000000-0000-7000-8000-0000000a7f98'', ''00000000-0000-7000-8000-0000000a7f02'', gen_random_uuid())', 1);
-SELECT pg_temp.uji_tolak('A20 NEG KEPUTUSAN-1791 TD-2760: jadwal dimundurkan tiga hari lagi menolak pencatatan walau jadwal awal sudah lewat', 'rs_api',
+SELECT pg_temp.uji_tolak('A20 NEG KEPUTUSAN-1791 TD-2760: jadwal dimundurkan tiga hari lagi menolak pencatatan peserta tanpa kehadiran walau jadwal awal sudah lewat', 'rs_api',
   'INSERT INTO app.corporate_result_summary (id, corporate_order_id, corporate_participant_id, corporate_client_id, summary_enc, data_key_id, recorded_by, correlation_id) VALUES (''00000000-0000-7000-8000-0000000a7f79'', ''00000000-0000-7000-8000-0000000a7f55'', ''00000000-0000-7000-8000-0000000a7f61'', ''00000000-0000-7000-8000-0000000a7f11'', decode(repeat(''01'', 40), ''hex''), ''00000000-0000-7000-8000-0000000a7f99'', ''00000000-0000-7000-8000-0000000a7f02'', gen_random_uuid())',
   '23514', 'ck_co_result_summary_service_day');
+-- Jadwal diundur sesudah sebagian peserta hadir (KEPUTUSAN-4032, migrasi 20261231500000): sebelum hari
+-- jadwal berlaku hanya peserta yang kehadiran berlakunya Hadir.
+SELECT pg_temp.uji_boleh('A20 jadwal diundur: ringkasan peserta yang sudah tercatat Hadir sebelum hari jadwal baru', 'rs_api',
+  'INSERT INTO app.corporate_result_summary (id, corporate_order_id, corporate_participant_id, corporate_client_id, summary_enc, data_key_id, recorded_by, correlation_id) VALUES (''00000000-0000-7000-8000-0000000a7f7a'', ''00000000-0000-7000-8000-0000000a7f55'', ''00000000-0000-7000-8000-0000000a7f62'', ''00000000-0000-7000-8000-0000000a7f11'', decode(repeat(''01'', 40), ''hex''), ''00000000-0000-7000-8000-0000000a7f9a'', ''00000000-0000-7000-8000-0000000a7f02'', gen_random_uuid())', 1);
+SELECT pg_temp.uji_tolak('A20 NEG jadwal diundur: peserta yang Hadir-nya sudah dikoreksi menjadi Tidak hadir', 'rs_api',
+  'INSERT INTO app.corporate_result_summary (id, corporate_order_id, corporate_participant_id, corporate_client_id, summary_enc, data_key_id, recorded_by, correlation_id) VALUES (''00000000-0000-7000-8000-0000000a7f7b'', ''00000000-0000-7000-8000-0000000a7f55'', ''00000000-0000-7000-8000-0000000a7f63'', ''00000000-0000-7000-8000-0000000a7f11'', decode(repeat(''01'', 40), ''hex''), ''00000000-0000-7000-8000-0000000a7f9b'', ''00000000-0000-7000-8000-0000000a7f02'', gen_random_uuid())',
+  '23514', 'ck_co_result_summary_service_day');
+SELECT pg_temp.uji_tolak('A20 NEG ADR-028 jadwal diundur: peserta Hadir dengan perusahaan lain', 'rs_api',
+  'INSERT INTO app.corporate_result_summary (id, corporate_order_id, corporate_participant_id, corporate_client_id, summary_enc, data_key_id, recorded_by, correlation_id) VALUES (''00000000-0000-7000-8000-0000000a7f7c'', ''00000000-0000-7000-8000-0000000a7f55'', ''00000000-0000-7000-8000-0000000a7f62'', ''00000000-0000-7000-8000-0000000a7f12'', decode(repeat(''01'', 40), ''hex''), ''00000000-0000-7000-8000-0000000a7f9c'', ''00000000-0000-7000-8000-0000000a7f02'', gen_random_uuid())',
+  '23514', 'ck_co_result_summary_order_status');
 SELECT pg_temp.uji_tolak('A20 NEG TD-2816: pesanan Terjadwal tanpa jadwal awal dan tanpa revisi', 'rs_api',
   'INSERT INTO app.corporate_result_summary (id, corporate_order_id, corporate_participant_id, corporate_client_id, summary_enc, data_key_id, recorded_by, correlation_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a7f5a'', ''00000000-0000-7000-8000-0000000a7f61'', ''00000000-0000-7000-8000-0000000a7f11'', decode(repeat(''01'', 40), ''hex''), gen_random_uuid(), ''00000000-0000-7000-8000-0000000a7f02'', gen_random_uuid())',
   '23514', 'ck_co_result_summary_service_day');
@@ -204,7 +232,7 @@ SELECT pg_temp.uji_tolak('A20 NEG US-1914: pemilik TRUNCATE ringkasan ditolak tr
 SELECT pg_temp.uji_tolak('A20 NEG US-1914: pekerja privasi membaca isi terenkripsi', 'rs_privacy_worker_login',
   'SELECT summary_enc FROM app.corporate_result_summary', '42501', 'permission denied for table corporate_result_summary');
 SELECT pg_temp.uji_boleh('A20 US-1914: pekerja privasi hanya membaca id dan data_key_id untuk pemusnahan DEK', 'rs_privacy_worker_login',
-  'SELECT id, data_key_id FROM app.corporate_result_summary', 3);
+  'SELECT id, data_key_id FROM app.corporate_result_summary', 4);
 ROLLBACK;
 
 DO $$

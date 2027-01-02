@@ -19407,6 +19407,386 @@
         ]
       }
     },
+    "/backoffice/v1/refund-claim-rejection-reasons": {
+      "get": {
+        "tags": [
+          "refund-claim-admin"
+        ],
+        "summary": "Kode alasan penolakan klaim yang aktif (A6.7 konteks `claim_rejection`).",
+        "operationId": "backoffice_refund_claim_rejection_reasons",
+        "responses": {
+          "200": {
+            "description": "Kode alasan aktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimRejectionReasonListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Layanan Pelanggan atau Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/refund-claims": {
+      "get": {
+        "tags": [
+          "refund-claim-admin"
+        ],
+        "summary": "Antrean klaim refund (US-807 AC3-AC5): batas keputusan terdekat lebih dulu; klaim tereskalasi bertanda `escalated`.",
+        "operationId": "backoffice_refund_claim_list",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`submitted` (bawaan), `approved`, atau `rejected`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 20
+            },
+            "example": "submitted"
+          },
+          {
+            "name": "escalated",
+            "in": "query",
+            "description": "`true` = hanya klaim tereskalasi (melewati batas keputusan PB-05), `false` = hanya yang belum.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (UUID).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Antrean klaim.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminClaimListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Layanan Pelanggan atau Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/refund-claims/{claim_id}": {
+      "get": {
+        "tags": [
+          "refund-claim-admin"
+        ],
+        "summary": "Detail klaim beserta alasan pasien dan pratinjau refund. Membuka detail dicatat E-05 sebelum alasan dibaca.",
+        "operationId": "backoffice_refund_claim_get",
+        "parameters": [
+          {
+            "name": "claim_id",
+            "in": "path",
+            "description": "ID klaim (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail klaim.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminClaimDetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Layanan Pelanggan atau Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Klaim tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/refund-claims/{claim_id}/decision": {
+      "post": {
+        "tags": [
+          "refund-claim-admin"
+        ],
+        "summary": "Menyetujui atau menolak klaim (US-807 AC3, AC4). Disetujui = refund RF-07 seluruh pembayaran dibuat dan pasien diberi\ntahu; ditolak = wajib kode alasan dan keterangan, pasien diberi tahu. Sebelum batas keputusan PB-05 diputuskan\nLayanan Pelanggan, sesudahnya hanya Super Admin (AB-33).",
+        "operationId": "backoffice_refund_claim_decide",
+        "parameters": [
+          {
+            "name": "claim_id",
+            "in": "path",
+            "description": "ID klaim (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminClaimDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Klaim diputuskan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminClaimDecisionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Layanan Pelanggan atau Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Klaim tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3204: klaim sudah diputuskan. 3241: pesanan sudah punya refund lain (klaim hanya dapat ditolak). 3242: di luar wewenang pemutus (klaim tereskalasi hanya Super Admin; selainnya Layanan Pelanggan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Keputusan tidak dikenal; penolakan tanpa kode alasan aktif atau keterangan; persetujuan dengan kode alasan atau keterangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/refunds": {
       "get": {
         "tags": [
@@ -21670,6 +22050,324 @@
           "general"
         ]
       },
+      "AdminClaimDecisionDto": {
+        "type": "object",
+        "description": "Keputusan tersimpan.",
+        "required": [
+          "decided_by",
+          "decided_at",
+          "reason_code",
+          "note"
+        ],
+        "properties": {
+          "decided_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Akun admin pemutus."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Keterangan penolakan; `null` bila disetujui atau kunci datanya sudah dimusnahkan."
+          },
+          "reason_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kode alasan penolakan; `null` bila disetujui."
+          }
+        }
+      },
+      "AdminClaimDecisionEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons keputusan klaim.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AdminClaimDecisionResultDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "AdminClaimDecisionRequest": {
+        "type": "object",
+        "description": "Keputusan atas klaim (US-807 AC3, AC4).",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/Decision",
+            "description": "`approve` (refund dibuat) atau `reject` (wajib `reason_code` dan `note`)."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Keterangan penolakan yang dibaca pasien (1-2000 karakter setelah dipangkas); hanya untuk `reject`. Disimpan\nterenkripsi.",
+            "maxLength": 2000,
+            "minLength": 1
+          },
+          "reason_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kode alasan penolakan aktif (lihat `GET /backoffice/v1/refund-claim-rejection-reasons`); hanya untuk `reject`.",
+            "example": "not_platform_failure",
+            "maxLength": 64
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminClaimDecisionResultDto": {
+        "type": "object",
+        "description": "Hasil keputusan.",
+        "required": [
+          "claim_id",
+          "status",
+          "refund_id",
+          "refund_amount_idr"
+        ],
+        "properties": {
+          "claim_id": {
+            "type": "string"
+          },
+          "refund_amount_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Nominal refund ke pasien; `null` bila ditolak."
+          },
+          "refund_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Refund yang dibuat; `null` bila ditolak."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ClaimStatusDto",
+            "description": "`approved` atau `rejected`."
+          }
+        }
+      },
+      "AdminClaimDetailDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AdminClaimItemDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "description",
+              "refund_preview",
+              "order_refunded",
+              "decision"
+            ],
+            "properties": {
+              "decision": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AdminClaimDecisionDto",
+                    "description": "Keputusan; `null` selama Diajukan."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Alasan klaim dari pasien; `null` bila kunci datanya sudah dimusnahkan."
+              },
+              "order_refunded": {
+                "type": "boolean",
+                "description": "Pesanan sudah punya refund lain: klaim tidak dapat disetujui (`3241`), hanya dapat ditolak."
+              },
+              "refund_preview": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AdminRefundPreviewDto",
+                    "description": "Pratinjau refund bila disetujui; `null` bila klaim sudah diputuskan atau pesanan sudah punya refund lain."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Detail klaim untuk Back Office. Membuka detail dicatat E-05."
+      },
+      "AdminClaimDetailEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons detail klaim Back Office.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AdminClaimDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "AdminClaimItemDto": {
+        "type": "object",
+        "description": "Satu klaim di antrean Back Office (tanpa alasan klaim).",
+        "required": [
+          "claim_id",
+          "claim_case",
+          "status",
+          "created_at",
+          "status_since",
+          "decision_due_at",
+          "escalated",
+          "escalated_at",
+          "order"
+        ],
+        "properties": {
+          "claim_case": {
+            "$ref": "#/components/schemas/ClaimCase"
+          },
+          "claim_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "decision_due_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Batas keputusan PB-05 (23.59.59 WIB hari kerja ke-N setelah hari pengajuan)."
+          },
+          "escalated": {
+            "type": "boolean",
+            "description": "Klaim Diajukan yang melewati batas keputusan: \"Terlambat, eskalasi\", hanya Super Admin yang dapat memutuskan."
+          },
+          "escalated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Waktu job eskalasi menandai klaim; `null` bila belum ditandai."
+          },
+          "order": {
+            "$ref": "#/components/schemas/AdminClaimOrderDto"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ClaimStatusDto"
+          },
+          "status_since": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AdminClaimListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons antrean klaim Back Office.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AdminClaimListPage"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "AdminClaimListPage": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminClaimItemDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "AdminClaimOrderDto": {
+        "type": "object",
+        "description": "Pesanan klaim (tanpa data pasien atau penerima layanan).",
+        "required": [
+          "order_id",
+          "order_number",
+          "order_kind",
+          "order_status",
+          "partner_name"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string"
+          },
+          "order_kind": {
+            "type": "string",
+            "description": "Jenis pesanan (`clinic_registration`, `lab_registration`)."
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Nomor pesanan `RS-YYMMDD-XXXXXX`.",
+            "example": "RS-270301-7K2M9Q"
+          },
+          "order_status": {
+            "type": "string",
+            "description": "Kode status pesanan kini."
+          },
+          "partner_name": {
+            "type": "string",
+            "description": "Nama tampilan rekanan pelaksana."
+          }
+        }
+      },
       "AdminInvitationCancelledDto": {
         "type": "object",
         "description": "Undangan admin yang dibatalkan (US-208 TD-653).",
@@ -21774,6 +22472,32 @@
           "auditor",
           "privacy_officer"
         ]
+      },
+      "AdminRefundPreviewDto": {
+        "type": "object",
+        "description": "Pratinjau refund bila klaim disetujui (nominal dihitung server dari harga terkunci).",
+        "required": [
+          "amount_idr",
+          "liability_group",
+          "partner_obligation_idr"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nominal ke pasien (seluruh pembayaran, RF-07)."
+          },
+          "liability_group": {
+            "type": "string",
+            "description": "Kelompok penanggung (AB-34), saat ini `platform_cause`.",
+            "example": "platform_cause"
+          },
+          "partner_obligation_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Kewajiban rekanan yang akan dicatat (bagian yang diterimanya)."
+          }
+        }
       },
       "AdminSessionAppDto": {
         "type": "string",
@@ -23828,6 +24552,74 @@
           "app",
           "site",
           "app_and_site"
+        ]
+      },
+      "ClaimCase": {
+        "type": "string",
+        "description": "Kasus klaim (CHECK `ck_claim_claim_case`; PRD §3.5).",
+        "enum": [
+          "rf_06",
+          "rf_07",
+          "rf_10",
+          "rf_16",
+          "rf_17"
+        ]
+      },
+      "ClaimRejectionReasonDto": {
+        "type": "object",
+        "description": "Satu kode alasan penolakan klaim yang aktif.",
+        "required": [
+          "code",
+          "label"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "not_platform_failure"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "ClaimRejectionReasonList": {
+        "type": "object",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClaimRejectionReasonDto"
+            }
+          }
+        }
+      },
+      "ClaimRejectionReasonListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar alasan penolakan klaim.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ClaimRejectionReasonList"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ClaimStatusDto": {
+        "type": "string",
+        "description": "Status klaim di kontrak (DD §3.6): Diajukan, Disetujui, Ditolak.",
+        "enum": [
+          "submitted",
+          "approved",
+          "rejected"
         ]
       },
       "ComplaintPhotoUrlDto": {

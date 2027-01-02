@@ -897,7 +897,9 @@ export interface paths {
         /**
          * Persetujuan berbagi ringkasan hasil untuk layanan korporat yang Anda tautkan (US-1913 AC1): perusahaan penerima,
          *     teks persetujuan yang berlaku (tujuan dan jenis ringkasan; draf sampai L-18), dan keputusan terakhir Anda. Bawaan
-         *     tidak berbagi. Pesanan yang tidak Anda tautkan = `404`.
+         *     tidak berbagi. `identity_status` = `identity_verification_required` bila identitas Anda perlu diverifikasi sebelum
+         *     persetujuan dapat diberikan atau berlaku; `sharing` hanya `true` bila persetujuan Anda berlaku saat ini. Pesanan
+         *     yang tidak Anda tautkan = `404`.
          */
         get: operations["patient_corporate_result_sharing_consent_get"];
         /**
@@ -1993,8 +1995,20 @@ export interface components {
             data: components["schemas"]["ClaimSummaryDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /** @description Keputusan klaim bagi pasien (US-807 AC3, AC4). */
+        ClaimDecisionDto: {
+            /** @description Waktu keputusan. */
+            decided_at: string;
+            /** @description Keterangan penolakan dari Layanan Pelanggan/Super Admin; `null` bila disetujui atau kunci datanya sudah dimusnahkan. */
+            note: string | null;
+            /** @description Kode alasan penolakan (konteks `claim_rejection`); `null` bila klaim disetujui. */
+            reason_code: string | null;
+            /** @description Label alasan penolakan; `null` bila disetujui atau kodenya sudah tidak aktif. */
+            reason_label: string | null;
+        };
         /** @description Detail klaim milik pemanggil. */
         ClaimDetailDto: components["schemas"]["ClaimSummaryDto"] & {
+            decision: components["schemas"]["ClaimDecisionDto"] | null;
             /** @description Alasan klaim; `null` bila kunci datanya sudah dimusnahkan sesuai retensi. */
             description: string | null;
         };
@@ -3598,7 +3612,9 @@ export interface components {
              *     pembayaran dibuka dari detail pesanan), `corporate_service_scheduled` (jadwal pertama layanan korporat
              *     ditetapkan; tujuan `corporate_service`), `registration_checked_in`, `registration_completed`,
              *     `registration_no_show` (pendaftaran klinik/lab menjadi Check-in, Selesai, atau Pasien tidak hadir; tujuan
-             *     `patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund), `lab_result_available`,
+             *     `patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund),
+             *     `consultation_patient_no_show` (sesi konsultasi ditutup "Pasien tidak hadir" tanpa refund; tujuan `patient_order`,
+             *     dibuka lewat `GET /patient/v1/consultation-bookings/{order_id}`), `lab_result_available`,
              *     `lab_result_corrected` (hasil lab tersedia atau dikoreksi lab; tujuan `lab_result`, dibuka lewat daftar hasil lab),
              *     `refund_created` (refund dibuat, misalnya sesudah pasien membatalkan pesanan terbayar), `refund_succeeded`,
              *     `refund_failed` (refund berhasil, atau gagal dan sedang ditangani Ruang Sehat; tujuan `patient_order`, status
@@ -3634,7 +3650,8 @@ export interface components {
              * @description Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`,
              *     `patient_order` (pesanan; layar detailnya menurut `order_kind`), atau `corporate_service`
              *     (layanan korporat; ID = `corporate_order_id` di `GET /patient/v1/corporate-services`), atau `lab_result` (hasil
-             *     lab; ID = `id` hasil di `GET /patient/v1/lab-results`) (daftar bertambah);
+             *     lab; ID = `id` hasil di `GET /patient/v1/lab-results`), atau `refund_claim` (klaim refund; ID = `id` klaim di
+             *     `GET /patient/v1/refund-claims/{claim_id}`) (daftar bertambah);
              *     `null` bila tanpa tujuan.
              * @example identity_verification_request
              */
@@ -4594,7 +4611,13 @@ export interface components {
             /** @description Versi teks yang menjadi dasar keputusan terakhir (dapat berbeda dari `text` bila versi baru sudah terbit). */
             decided_text_version_id: string | null;
             decision: components["schemas"]["ResultSharingDecisionDto"] | null;
-            /** @description `true` hanya bila keputusan terakhir memberi persetujuan; bawaan `false` (AC1). */
+            /** @description Status identitas akun untuk persetujuan ini (TD-2872). */
+            identity_status: components["schemas"]["ResultSharingIdentityStatusDto"];
+            /**
+             * @description `true` hanya bila keputusan terakhir memberi persetujuan DAN persetujuan itu berlaku saat ini (identitas akun
+             *     siap dan akun ini satu-satunya akun tertaut peserta); bawaan `false` (AC1). Persetujuan tersimpan yang belum
+             *     berlaku tetap tampil di `decision` dengan `sharing: false`.
+             */
             sharing: boolean;
             text: components["schemas"]["ResultSharingTextDto"];
         };
@@ -4620,6 +4643,12 @@ export interface components {
          * @enum {string}
          */
         ResultSharingDecisionDto: "granted" | "withdrawn";
+        /**
+         * @description Status identitas akun untuk persetujuan berbagi (TD-2872, KEPUTUSAN-4003). Tidak membedakan identitas yang belum
+         *     terverifikasi dari yang tidak cocok dengan data peserta.
+         * @enum {string}
+         */
+        ResultSharingIdentityStatusDto: "ready" | "identity_verification_required";
         /** @description Teks persetujuan berbagi ringkasan yang berlaku. */
         ResultSharingTextDto: {
             /** @description Label kotak centang persetujuan. Kotak tidak tercentang otomatis (AC1). */

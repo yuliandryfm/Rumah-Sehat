@@ -166,7 +166,9 @@ export function buatKlienHakSubjek(csrfToken: string, opsi: OpsiKlien = {}): Kli
           c.POST("/backoffice/v1/data-subject-request-evidence-upload-slots", { body: { content_type: bukti.type, size_bytes: bukti.size } }),
           (d) => d as S["DsrEvidenceUploadSlotDto"],
         );
-        if (!slot.ok) return { ...slot, isian: { evidence_upload_slot_id: slot.pesan, ...slot.isian } };
+        // Hanya penolakan berkas (413 ukuran, 415 jenis, 422 isian) yang ditaruh di isian bukti; galat server lain (401, 403,
+        // 5xx) tetap utuh untuk `PesanGalat`, supaya teks sesi berakhir tidak tampil di bawah isian tanpa tautan (bo35).
+        if (!slot.ok) return [413, 415, 422].includes(slot.status) ? { ...slot, isian: { evidence_upload_slot_id: slot.pesan, ...slot.isian } } : slot;
         try {
           // URL bertanda tangan ke object storage (ADR-018): tanpa cookie dan tanpa CSRF. Isi berkas diperiksa backend.
           const s = slot.data;

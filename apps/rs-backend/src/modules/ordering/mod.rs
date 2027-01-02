@@ -23,6 +23,10 @@
 //! `POST .../cancel-paid`; `consultation_cancel_paid`): slot sesi dilepas, refund RF-01/RF-02 seperti klinik/lab.
 //! US-305 AC1 / US-306 AC1 bagian pasien: membuka ruang sesi konsultasi (`POST .../consultation-bookings/{order_id}/
 //! room-entries`; `consultation_room`): waktu bergabung dicatat server, pihak pertama memulai sesi ("Berlangsung").
+//! US-307 AC1–AC3: ketidakhadiran sesi konsultasi ditangani otomatis lewat pekerja `run_consultation_no_shows`
+//! (`consultation_no_show`): "Tenaga kesehatan tidak hadir" + refund RF-04, atau "Pasien tidak hadir" tanpa refund.
+//! US-305 AC4 / US-306 AC3: pekerja yang sama menjadikan sesi "Selesai" saat durasinya habis dan kedua pihak pernah
+//! bergabung.
 //! US-1604 AC1 (TD-1420): pesanan pendaftaran dan konsultasi pasien untuk salinan data pribadi (`data_export`), dibaca
 //! modul `privacy`.
 //! Modul kritis T1 (harga dan penahanan rekanan). Submodul privat (coding-standards §1.3); hanya `api` terlihat.
@@ -38,6 +42,7 @@ mod consultation_domain;
 mod consultation_history;
 mod consultation_http;
 mod consultation_limits;
+mod consultation_no_show;
 mod consultation_payment;
 mod consultation_repo;
 mod consultation_retention;

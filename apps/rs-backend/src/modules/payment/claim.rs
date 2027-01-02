@@ -11,7 +11,9 @@
 //! - Batas keputusan PB-05 dihitung sekali saat pengajuan (nilai PB-05 yang berlaku + kalender hari kerja, KEPUTUSAN-58)
 //!   lalu disimpan di `claim.decision_due_at` (KEPUTUSAN-3972); PB-05 atau kalender belum tersedia = `9003` tanpa
 //!   efek (DEK belum dibuat).
-//! - Daftar dan detail ([`list_own`], [`own_claim`]): hanya klaim milik pemanggil, dengan batas keputusan tersimpan.
+//! - Daftar dan detail ([`list_own`], [`own_claim`]): hanya klaim milik pemanggil, dengan batas keputusan tersimpan;
+//!   sesudah diputuskan (bagian 2, `claim_decision`) detail memuat waktu keputusan serta kode, label, dan keterangan
+//!   penolakan (US-807 AC4).
 //! - Pesanan atau klaim milik pasien lain = `404` identik dengan tidak ada; penolakannya dicatat E-05 hasil gagal lewat
 //!   antrean penolakan `authz` (KU-03).
 //!
@@ -53,13 +55,18 @@ const ROUTE_ELIGIBILITY: &str = "/patient/v1/refund-claim-eligibility/{order_id}
 const ROUTE_SUBMIT: &str = "/patient/v1/refund-claims";
 const ROUTE_DETAIL: &str = "/patient/v1/refund-claims/{claim_id}";
 
-/// Objek audit E-08 klaim refund: hanya kasus dan status (kode), tanpa alasan (PII).
-static REFUND_CLAIM_OBJECT: ObjectPolicy = ObjectPolicy::non_clinical(
+/// Objek audit E-08 klaim refund: kasus, status, kode alasan penolakan, tanda eskalasi, dan rujukan (kode/ID), tanpa
+/// alasan klaim atau keterangan penolakan (PII).
+pub(super) static REFUND_CLAIM_OBJECT: ObjectPolicy = ObjectPolicy::non_clinical(
     "refund_claim",
     &[
         FieldRule::value("claim_case"),
         FieldRule::value("status"),
         FieldRule::value("patient_order_id"),
+        FieldRule::value("reason_code"),
+        FieldRule::value("refund_id"),
+        FieldRule::value("escalated"),
+        FieldRule::value("notification"),
     ],
 );
 
@@ -70,7 +77,7 @@ pub(super) struct Ctx<'a> {
     pub(super) keyring: &'a dyn DataKeyring,
 }
 
-fn repo_error(e: RepoError) -> ClaimError {
+pub(super) fn repo_error(e: RepoError) -> ClaimError {
     match e {
         RepoError::Unavailable => ClaimError::Unavailable,
         RepoError::Corrupt => ClaimError::Internal("corrupt_row"),
@@ -84,7 +91,7 @@ impl From<RepoError> for ClaimError {
     }
 }
 
-fn crypto_error(e: CryptoError) -> ClaimError {
+pub(super) fn crypto_error(e: CryptoError) -> ClaimError {
     match e {
         CryptoError::KmsUnavailable | CryptoError::KmsTimeout | CryptoError::Store => {
             ClaimError::Unavailable
@@ -93,14 +100,14 @@ fn crypto_error(e: CryptoError) -> ClaimError {
     }
 }
 
-fn ordering_error(e: OrderingError) -> ClaimError {
+pub(super) fn ordering_error(e: OrderingError) -> ClaimError {
     match e {
         OrderingError::Database => ClaimError::Unavailable,
         _ => ClaimError::Internal("ordering"),
     }
 }
 
-fn audited_error(e: AuditedTxError<ClaimError>) -> ClaimError {
+pub(super) fn audited_error(e: AuditedTxError<ClaimError>) -> ClaimError {
     match e {
         AuditedTxError::Work(e) => e,
         AuditedTxError::Audit(_) => ClaimError::Internal("audit"),
@@ -108,7 +115,7 @@ fn audited_error(e: AuditedTxError<ClaimError>) -> ClaimError {
     }
 }
 
-fn transition_error(e: TransitionError<ClaimStatus, RepoError>) -> ClaimError {
+pub(super) fn transition_error(e: TransitionError<ClaimStatus, RepoError>) -> ClaimError {
     match e {
         TransitionError::Store(e) => repo_error(e),
         // Klaim baru tidak mungkin sudah berstatus; selain galat penyimpanan semuanya kesalahan program.
@@ -116,11 +123,11 @@ fn transition_error(e: TransitionError<ClaimStatus, RepoError>) -> ClaimError {
     }
 }
 
-fn audit_code(v: &str) -> Result<Code, ClaimError> {
+pub(super) fn audit_code(v: &str) -> Result<Code, ClaimError> {
     Code::new(v).map_err(|_| ClaimError::Internal("audit_code"))
 }
 
-fn audit_value(v: &str) -> Result<Value, ClaimError> {
+pub(super) fn audit_value(v: &str) -> Result<Value, ClaimError> {
     Value::code(v).map_err(|_| ClaimError::Internal("audit_value"))
 }
 
@@ -413,6 +420,8 @@ pub(super) async fn submit(
                     actor_account_id: account_id,
                     correlation_id,
                     at: now,
+                    reason_code: None,
+                    note: None,
                 },
             };
             status_flow::transition(
@@ -592,12 +601,24 @@ pub(super) async fn list_own(
     ))
 }
 
+/// Keputusan klaim yang dibaca pasien (US-807 AC3, AC4 "pasien diberi tahu alasannya").
+#[derive(Clone)]
+pub(super) struct PatientDecision {
+    pub(super) decided_at: OffsetDateTime,
+    /// Kode alasan penolakan beserta labelnya (label `None` bila kode sudah tidak aktif).
+    pub(super) reason: Option<(String, Option<String>)>,
+    /// Keterangan penolakan; `None` selain Ditolak atau bila DEK sudah dimusnahkan.
+    pub(super) note: Option<String>,
+}
+
 /// Detail klaim untuk pasien. `Debug` manual: alasan (PII) tidak pernah tercetak.
 #[derive(Clone)]
 pub(super) struct ClaimView {
     pub(super) summary: ClaimSummary,
     /// Alasan klaim; `None` bila DEK sudah dimusnahkan sesuai retensi.
     pub(super) description: Option<String>,
+    /// Keputusan, bila klaim sudah diputuskan.
+    pub(super) decision: Option<PatientDecision>,
 }
 
 impl fmt::Debug for ClaimView {
@@ -624,7 +645,8 @@ pub(super) async fn own_claim(
         .into_iter()
         .next()
         .ok_or(ClaimError::Internal("claim_summary"))?;
-    let description = match open_key(ctx, claim_id, header.data_key_id).await? {
+    let key = open_key(ctx, claim_id, header.data_key_id).await?;
+    let description = match &key {
         None => None,
         Some(key) => {
             let enc = repo::description(ctx.pool, claim_id).await?;
@@ -637,10 +659,42 @@ pub(super) async fn own_claim(
             )
         }
     };
+    let decision =
+        match super::claim_decision::decision_view(ctx.pool, claim_id, key.as_ref()).await? {
+            None => None,
+            Some(d) => {
+                let reason = match d.reason_code {
+                    None => None,
+                    Some(code) => {
+                        let label = reason_label(ctx, &code).await?;
+                        Some((code, label))
+                    }
+                };
+                Some(PatientDecision {
+                    decided_at: d.decided_at,
+                    reason,
+                    note: d.note,
+                })
+            }
+        };
     Ok(ClaimView {
         summary,
         description,
+        decision,
     })
+}
+
+/// Label kode alasan penolakan klaim yang masih aktif (A6.7 konteks `claim_rejection`); `None` bila sudah tidak aktif.
+pub(super) async fn reason_label(ctx: &Ctx<'_>, code: &str) -> Result<Option<String>, ClaimError> {
+    let mut conn = ctx
+        .pool
+        .acquire()
+        .await
+        .map_err(|e| repo_error(repo::map_db(e)))?;
+    let active = platform::active_reason_codes(&mut conn, "claim_rejection")
+        .await
+        .map_err(|_| ClaimError::Unavailable)?;
+    Ok(active.into_iter().find(|c| c.code == code).map(|c| c.label))
 }
 
 /// Klaim yang ada tetapi milik pasien lain: penolakan dicatat E-05 hasil gagal (alasan klaim = data pribadi spesifik).
@@ -671,7 +725,7 @@ async fn deny_foreign_claim(
 }
 
 /// DEK wadah klaim (`None` bila sudah dimusnahkan). Panggilan Transit di luar transaksi (KEPUTUSAN-125).
-async fn open_key(
+pub(super) async fn open_key(
     ctx: &Ctx<'_>,
     claim_id: Uuid,
     data_key_id: Uuid,

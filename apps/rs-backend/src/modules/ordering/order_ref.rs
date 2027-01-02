@@ -56,7 +56,7 @@ pub struct FinanceOrderRef {
 }
 
 /// Rujukan pesanan `order_ids` untuk Back Office Keuangan; ID yang tidak ada tidak dikembalikan. Pemanggil wajib sudah
-/// memeriksa sub-peran Keuangan. Tidak menulis.
+/// memeriksa sub-peran Keuangan (atau Layanan Pelanggan/Super Admin untuk antrean klaim refund, US-807). Tidak menulis.
 pub async fn finance_order_refs(
     pool: &PgPool,
     order_ids: &[Uuid],

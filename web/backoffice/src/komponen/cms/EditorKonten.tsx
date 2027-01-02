@@ -26,7 +26,7 @@ import {
   type PermintaanKonten,
   type SlotTeks,
 } from "../../lib/cms/model.ts";
-import { DialogAlasan } from "./DialogAlasan.tsx";
+import { DialogAlasan, TANPA_GALAT_HAPUS, pisahGalatHapus, type GalatHapus } from "./DialogAlasan.tsx";
 import { LayarTanpaAkses } from "./LayarTanpaAkses.tsx";
 import { PratinjauAman } from "./PratinjauAman.tsx";
 import { Halaman } from "../Halaman.tsx";
@@ -116,6 +116,7 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
   const [info, setInfo] = useState<string | null>(null);
   const [sibuk, setSibuk] = useState(false);
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [galatHapus, setGalatHapus] = useState<GalatHapus>(TANPA_GALAT_HAPUS);
   const [berkas, setBerkas] = useState<File | null>(null);
   const [galatAlt, setGalatAlt] = useState<string | null>(null);
   const idBerkas = useId();
@@ -277,8 +278,14 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
 
   const hapus = async (alasan: string) => {
     if (kontenId === undefined) return;
-    const ok = await kerjakan(api.hapus(kontenId, alasan), () => undefined);
-    if (ok) router.replace("/konten");
+    setSibuk(true);
+    setInfo(null);
+    setGalatHapus(TANPA_GALAT_HAPUS);
+    const h = await api.hapus(kontenId, alasan);
+    setSibuk(false);
+    // Galat hapus tampil di dalam dialog supaya alasan yang sudah ditulis tidak hilang (bo35).
+    if (!h.ok) setGalatHapus(pisahGalatHapus(h));
+    else router.replace("/konten");
   };
 
   const unggah = async () => {
@@ -324,7 +331,13 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
           penjelasan="Konten tidak tampil lagi di kanal terpilih dan dapat dipulihkan dari filter Terhapus pada daftar. Tindakan ini dicatat."
           labelAksi="Hapus"
           sibuk={sibuk}
-          onBatal={() => { setDialog(null); }}
+          galat={galatHapus.umum}
+          judulGalat="Konten belum dihapus"
+          galatIsian={galatHapus.isian}
+          onBatal={() => {
+            setDialog(null);
+            setGalatHapus(TANPA_GALAT_HAPUS);
+          }}
           onKirim={(a) => void hapus(a)}
         />
       ) : null}

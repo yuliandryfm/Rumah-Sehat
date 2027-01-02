@@ -510,6 +510,12 @@ pub enum ClaimError {
     NotAvailable,
     /// Pesanan sudah punya klaim (409 `3238`, US-807 AC2 KU-05).
     AlreadyClaimed,
+    /// Klaim sudah diputuskan (409 `3204`; keputusan final, AB-36).
+    AlreadyDecided,
+    /// Pesanan klaim sudah punya refund lain sehingga klaim tidak dapat disetujui (409 `3241`, US-807 AC3, TD-2853).
+    OrderRefunded,
+    /// Pemutus di luar wewenangnya: klaim tereskalasi hanya Super Admin, selainnya Layanan Pelanggan (409 `3242`, AB-33).
+    DeciderNotPermitted,
     /// Database, keyring, PB-15/PB-05 tanpa nilai berlaku, atau dependensi belum terpasang (503 `9003`).
     Unavailable,
     /// Galat tak terduga (500 `9001`); sumbernya hanya untuk log.
@@ -526,6 +532,9 @@ impl fmt::Display for ClaimError {
             Self::Validation(_) => f.write_str("data tidak valid"),
             Self::NotAvailable => f.write_str("klaim tidak tersedia untuk pesanan ini"),
             Self::AlreadyClaimed => f.write_str("pesanan sudah punya klaim"),
+            Self::AlreadyDecided => f.write_str("klaim sudah diputuskan"),
+            Self::OrderRefunded => f.write_str("pesanan sudah punya refund lain"),
+            Self::DeciderNotPermitted => f.write_str("klaim di luar wewenang pemutus"),
             Self::Unavailable => f.write_str("layanan tidak tersedia"),
             Self::Internal(what) => write!(f, "galat internal: {what}"),
         }
@@ -544,6 +553,9 @@ impl ApiError for ClaimError {
             Self::Validation(_) => codes::INVALID,
             Self::NotAvailable => codes::REFUND_CLAIM_NOT_AVAILABLE,
             Self::AlreadyClaimed => codes::REFUND_CLAIM_EXISTS,
+            Self::AlreadyDecided => codes::ALREADY_DECIDED,
+            Self::OrderRefunded => codes::REFUND_CLAIM_ORDER_REFUNDED,
+            Self::DeciderNotPermitted => codes::REFUND_CLAIM_DECIDER_NOT_PERMITTED,
             Self::Unavailable => codes::UNAVAILABLE,
             Self::Internal(_) => codes::INTERNAL,
         }

@@ -1,9 +1,19 @@
-import { createBackofficeClient, RC, bacaData, bacaGalat, bacaItems } from "@rs/api-client";
-import { BASIS_BFF, type Gagal, type Hasil, type OpsiKlien } from "../verifikasi/klien.ts";
+import { createBackofficeClient, RC, bacaData, bacaGalat, bacaItems, pesanPerIsian } from "@rs/api-client";
+import { BASIS_BFF, type Gagal as GagalDasar, type OpsiKlien } from "../verifikasi/klien.ts";
 import type { AkunPasien } from "./model.ts";
 import { PESAN_SESI_BERAKHIR } from "../sesi.ts";
 
-export type { Gagal, Hasil };
+/**
+ * Galat klien akun pasien: bentuk dasar ditambah `isian` (pesan pertama per isian, hanya untuk 422) supaya galat isian
+ * alasan dari server tampil di bawah isian alasan, bukan di Alert galat server (bo35).
+ */
+export interface Gagal extends GagalDasar {
+  readonly isian?: Readonly<Record<string, string>>;
+}
+export type Hasil<T> = { readonly ok: true; readonly data: T } | Gagal;
+
+/** Isian 422 dari respons; status lain tanpa isian. */
+const isianDari = (status: number, badan: unknown) => (status === 422 ? { isian: pesanPerIsian(bacaGalat(badan)) } : {});
 
 const PESAN_STATUS: Record<number, string> = {
   401: PESAN_SESI_BERAKHIR,
@@ -32,7 +42,7 @@ export function galatAkunPasien(status: number, badan: unknown, aksi?: keyof typ
   } else {
     pesan = PESAN_STATUS[status] ?? "Permintaan gagal. Coba lagi.";
   }
-  return { ok: false, status, kode, pesan };
+  return { ok: false, status, kode, pesan, ...isianDari(status, badan) };
 }
 
 /** Pesan galat atur ulang verifikasi WhatsApp (US-207 AC5), per kode. */
@@ -52,7 +62,7 @@ export function galatAturUlang(status: number, badan: unknown): Gagal {
   } else {
     pesan = PESAN_STATUS[status] ?? "Permintaan gagal. Coba lagi.";
   }
-  return { ok: false, status, kode, pesan };
+  return { ok: false, status, kode, pesan, ...isianDari(status, badan) };
 }
 
 export interface HasilAturUlang {

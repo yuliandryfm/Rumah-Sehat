@@ -580,6 +580,24 @@ pub async fn record_first_join_in_tx(
     attendance_of(conn, session_id).await
 }
 
+/// Dari pesanan konsultasi `order_ids`, yang sesinya sudah mulai pada `now` (`scheduled_start_at <= now`), urut ID
+/// pesanan: calon job ketidakhadiran US-307 dan "Selesai" US-305 AC4/US-306 AC3. Kehadiran sengaja tidak disaring di sini:
+/// bergabung sesudah batas pihak itu tetap ketidakhadiran, dan batasnya (PB dari snapshot harga terkunci) hanya
+/// diketahui pemanggil. Hanya penyaring baca-saja; status, batas, dan kehadiran dinilai ulang pemanggil di bawah kunci
+/// pesanan ([`attendance_of`]).
+pub async fn started_sessions(
+    conn: &mut PgConnection,
+    order_ids: &[Uuid],
+    now: OffsetDateTime,
+) -> Result<Vec<Uuid>, ConsultationError> {
+    if order_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    repo::started_sessions(conn, order_ids, now)
+        .await
+        .map_err(db)
+}
+
 /// Satu kejadian kehadiran pihak pasien di sesi untuk salinan data pribadi subjek (US-1604 AC1): jenis kejadian dan jam
 /// server saja. Tanpa ID akun dan tanpa baris tenaga kesehatan (data pihak lain).
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -263,6 +263,13 @@ impl EncryptionContext {
         id: "claim.description_enc",
         container_type: ContainerType::Claim,
     };
+    /// `claim_status_event.note_enc`: keterangan penolakan klaim refund yang ditulis Layanan Pelanggan atau Super Admin
+    /// dan dibaca pasien (dapat memuat data kesehatan), wadah `claim` yang sama dengan alasan klaim (`container_id` =
+    /// `claim.id`, AAD = ID klaim: satu penolakan per klaim karena keputusan final; DD A14.7, US-807 AC4).
+    pub const CLAIM_STATUS_EVENT_NOTE: Self = Self {
+        id: "claim_status_event.note_enc",
+        container_type: ContainerType::Claim,
+    };
 
     /// Seluruh registri. Kolom `_enc` baru wajib ditambahkan di sini pada task yang membuat kolomnya.
     pub const ALL: &'static [Self] = &[
@@ -287,6 +294,7 @@ impl EncryptionContext {
         Self::CONSULTATION_SESSION_CHIEF_COMPLAINT,
         Self::PARTNER_OBLIGATION_REVERSAL_REQUEST_REASON,
         Self::CLAIM_DESCRIPTION,
+        Self::CLAIM_STATUS_EVENT_NOTE,
     ];
 
     /// Pengenal logis kolom.

@@ -251,6 +251,8 @@ tables = [
   "partner_obligation_reversal_request", "partner_obligation_reversal_decision",
   # US-807 bagian 1: klaim refund pasien (DD A14.6-A14.8).
   "claim", "claim_status_event", "claim_state",
+  # US-807 bagian 2: eskalasi klaim melewati batas keputusan PB-05 (DD A14.10, AB-33).
+  "claim_escalation",
 ]
 
 # Pemesanan (kode modul 06; US-402): pesanan pendaftaran klinik/lab, riwayat status, appointment, salinan harga

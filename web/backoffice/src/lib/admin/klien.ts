@@ -1,9 +1,16 @@
-import { createBackofficeClient, RC, bacaData, bacaGalat, bacaItems } from "@rs/api-client";
-import { BASIS_BFF, type Gagal, type Hasil, type OpsiKlien } from "../verifikasi/klien.ts";
+import { createBackofficeClient, RC, bacaData, bacaGalat, bacaItems, pesanPerIsian } from "@rs/api-client";
+import { BASIS_BFF, type Gagal as GagalDasar, type OpsiKlien } from "../verifikasi/klien.ts";
 import type { AkunAdmin, KodeAplikasiAdmin, KodeSubPeran } from "./model.ts";
 import { PESAN_SESI_BERAKHIR } from "../sesi.ts";
 
-export type { Gagal, Hasil };
+/**
+ * Galat klien admin: bentuk dasar ditambah `isian` (pesan pertama per isian, hanya untuk 422) supaya layar menaruh
+ * galat isian dari server di bawah isiannya, bukan di Alert galat server (bo35).
+ */
+export interface Gagal extends GagalDasar {
+  readonly isian?: Readonly<Record<string, string>>;
+}
+export type Hasil<T> = { readonly ok: true; readonly data: T } | Gagal;
 
 /** Kode 403 BFF untuk penolakan CSRF/Origin (`web/packages/bff-auth/src/http.ts`): bukan soal sub-peran. */
 export const KODE_CSRF_DITOLAK = RC.csrfDitolak;
@@ -43,7 +50,9 @@ export function galatAdmin(status: number, badan: unknown): Gagal {
   const pesan = emailDipakai
     ? "Email ini sudah dipakai akun admin lain."
     : ((kode === null ? undefined : PESAN_KODE[kode]) ?? PESAN_STATUS[status] ?? "Permintaan gagal. Coba lagi.");
-  return { ok: false, status, kode, pesan };
+  if (status !== 422) return { ok: false, status, kode, pesan };
+  const isian = pesanPerIsian(g);
+  return { ok: false, status, kode, pesan, isian: emailDipakai ? { ...isian, email: pesan } : isian };
 }
 
 export interface PerubahanSubPeran {

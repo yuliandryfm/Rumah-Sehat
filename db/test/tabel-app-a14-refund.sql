@@ -17,6 +17,11 @@
 -- kewajiban pengganti per kewajiban yang dibalik, UQ parsial terbitan pertama.
 -- Migrasi 20261228410000 (TD-1800): alur koreksi kewajiban rekanan (pembalik hanya atas kewajiban Terbuka, tanpa
 -- riwayat status; tanpa penerbitan ulang sesudah dibalik).
+-- Migrasi 20261230100000 (US-307 AC1/AC3): cabang RF-04 `fn_refund_guard` (hanya pesanan konsultasi "Tenaga kesehatan
+-- tidak hadir", kelompok penanggung `partner_cause`).
+-- Migrasi 20261231410000 (US-807 bagian 2): refund.claim_id (FK komposit ke klaim pesanan dan kasus yang sama, CHECK
+-- kasus klaim = claim_id terisi, RF-07 penyebab platform, UQp satu refund per klaim, penjaga klaim Disetujui). Perilaku
+-- claim_id diuji di tests/payment_refund_claim.rs (butuh klaim dan DEK wadah klaim).
 
 -- 1. Struktur.
 SELECT pg_temp.uji_nol('A14 komentar kelas: refund dan kewajiban T, riwayat R, proyeksi P, catatan eksekusi T, modul pembayaran',
@@ -53,7 +58,7 @@ SELECT pg_temp.uji_nol('A14 tanpa hak per kolom dan tanpa kolom *_enc/*_bidx/ano
 SELECT pg_temp.uji_nol('A14 trigger persis per tabel (penolak T/R, penjaga refund, rantai status, maju saja, catatan eksekusi, kewajiban)',
   ARRAY(SELECT format('%s: %s', v.t, coalesce(g.k, '<tanpa trigger>'))
           FROM (VALUES
-            ('refund', 'tg_refund_guard,tg_refund_reject_truncate,tg_refund_reject_ud'),
+            ('refund', 'tg_refund_claim_guard,tg_refund_guard,tg_refund_reject_truncate,tg_refund_reject_ud'),
             ('refund_status_event', 'tg_refund_status_event_chain,tg_refund_status_event_reject_truncate,tg_refund_status_event_reject_ud'),
             ('refund_state', 'tg_refund_state_forward_only'),
             ('refund_execution_attempt', 'tg_refund_execution_attempt_guard,tg_refund_execution_attempt_reject_truncate,tg_refund_execution_attempt_reject_ud'),
@@ -69,7 +74,7 @@ SELECT pg_temp.uji_nol('A14 fungsi penjaga: plpgsql, SECURITY INVOKER, search_pa
   ARRAY(SELECT f FROM unnest(ARRAY['app.fn_refund_guard()', 'app.fn_refund_status_chain()',
                                    'app.fn_refund_execution_attempt_guard()', 'app.fn_partner_obligation_guard()',
                                    'app.fn_partner_obligation_status_chain()', 'app.fn_po_rev_req_guard()',
-                                   'app.fn_po_rev_dec_guard()']) f
+                                   'app.fn_po_rev_dec_guard()', 'app.fn_refund_claim_guard()']) f
          WHERE NOT EXISTS (
            SELECT 1 FROM pg_proc p
             WHERE p.oid = to_regprocedure(f)
@@ -83,6 +88,9 @@ SELECT pg_temp.uji_nol('A14 CHECK kunci (DD A14.1, A14.2, A14.4, A14.11, A14.12)
       ('app.refund', 'ck_refund_amount_idr', 'CHECK (((amount_idr >= 1) AND (amount_idr <= ''999999999999''::bigint)))'),
       ('app.refund', 'ck_refund_rf_18_pending', 'CHECK (((refund_case = ''rf_18''::text) = (liability_group = ''pending_determination''::text)))'),
       ('app.refund', 'ck_refund_rf_01_patient_cancellation', 'CHECK (((refund_case = ''rf_01''::text) = (liability_group = ''patient_cancellation''::text)))'),
+      ('app.refund', 'ck_refund_claim_id', 'CHECK (((refund_case = ANY (ARRAY[''rf_06''::text, ''rf_07''::text, ''rf_10''::text, ''rf_16''::text, ''rf_17''::text])) = (claim_id IS NOT NULL)))'),
+      ('app.refund', 'ck_refund_rf_07_platform_cause', 'CHECK (((refund_case <> ''rf_07''::text) OR (liability_group = ''platform_cause''::text)))'),
+      ('app.refund', 'fk_refund_claim_id_patient_order_id_refund_case', 'FOREIGN KEY (claim_id, patient_order_id, refund_case) REFERENCES app.claim(id, patient_order_id, claim_case)'),
       ('app.refund_status_event', 'ck_refund_status_event_version_initial', 'CHECK (((version <> 1) OR (to_status = ''processing''::text)))'),
       ('app.refund_execution_attempt', 'ck_refund_execution_attempt_dispatch_blank', 'CHECK (((phase = ''result''::text) OR ((outcome = ''unknown''::text) AND (gateway_refund_ref IS NULL) AND (error_code IS NULL))))'),
       ('app.partner_obligation', 'ck_partner_obligation_amount_idr', 'CHECK (((amount_idr >= 1) AND (amount_idr <= ''999999999999''::bigint)))'),
@@ -111,6 +119,7 @@ SELECT pg_temp.uji_nol('A14 index persis refund (DD A14.1: UQ penerimaan, UQp pe
           'CREATE UNIQUE INDEX uq_refund_id_liability_group ON app.refund USING btree (id, liability_group)',
           'CREATE UNIQUE INDEX uq_refund_id_patient_order_id ON app.refund USING btree (id, patient_order_id)',
           'CREATE UNIQUE INDEX uqp_refund_patient_order_id ON app.refund USING btree (patient_order_id) WHERE (refund_case <> ALL (ARRAY[''rf_12''::text, ''rf_13''::text, ''rf_14''::text]))',
+          'CREATE UNIQUE INDEX uqp_refund_claim_id ON app.refund USING btree (claim_id) WHERE (claim_id IS NOT NULL)',
           'CREATE INDEX ix_refund_patient_order_id ON app.refund USING btree (patient_order_id)',
           'CREATE INDEX ix_refund_created_by ON app.refund USING btree (created_by) WHERE (created_by IS NOT NULL)'])));
 SELECT pg_temp.uji_nol('A14 index persis catatan eksekusi (TD-1610: satu dispatch dan satu result per putaran round_version)',
@@ -255,6 +264,65 @@ SELECT pg_temp.uji_tolak('A14 NEG pembayar membuat refund atas penerimaan pesana
   $q$INSERT INTO app.refund (id, patient_order_id, payment_receipt_id, payment_attempt_id, refund_case, liability_group, amount_idr)
        VALUES ('00000000-0000-7000-8000-0000000a1431', '00000000-0000-7000-8000-0000000a1411', '00000000-0000-7000-8000-0000000a1424', '00000000-0000-7000-8000-0000000a1423', 'rf_01', 'patient_cancellation', 110000)$q$,
   '23503', 'fk_refund_receipt');
+
+-- RF-04 (migrasi 20261230100000, US-307 AC1/AC3): hanya pesanan konsultasi berstatus "Tenaga kesehatan tidak hadir",
+-- kelompok penanggung `partner_cause`.
+SELECT pg_temp.uji_tolak('A14 NEG RF-04 untuk pesanan pendaftaran klinik (B, Terkonfirmasi) ditolak', 'rs_api',
+  $q$INSERT INTO app.refund (id, patient_order_id, payment_receipt_id, payment_attempt_id, refund_case, liability_group, amount_idr)
+       VALUES ('00000000-0000-7000-8000-0000000a14b1', '00000000-0000-7000-8000-0000000a1421', '00000000-0000-7000-8000-0000000a1424', '00000000-0000-7000-8000-0000000a1423', 'rf_04', 'partner_cause', 114000)$q$,
+  '23514', '^ck_refund_rf_04_health_worker_no_show:');
+-- Pesanan konsultasi C sintetis terbayar (Terkonfirmasi) milik klinik A14: tenaga kesehatan, tarif, slot, sesi + DEK,
+-- harga terkunci, percobaan, penerimaan captured, tangkapan dana (114.000 = 110.000 + biaya 4.000). Fixture dipasang
+-- superuser dalam mode replica (pola tabel-app-a9-konsultasi-2.sql) supaya rantai pemesanan tidak perlu diulang; aturan
+-- yang diuji (trigger fn_refund_guard) berjalan normal sesudahnya dengan role aplikasi.
+SET LOCAL session_replication_role = replica;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at) VALUES
+  ('00000000-0000-7000-8000-0000000a1481', 'health_worker', 'nakes', 'uji-a14-nakes', 'uji-a14-nakes@example.com', 'active', now());
+INSERT INTO app.health_worker (id, account_id, partner_id, full_name, profession, verification_status, approved_at) VALUES
+  ('00000000-0000-7000-8000-0000000a1482', '00000000-0000-7000-8000-0000000a1481', '00000000-0000-7000-8000-0000000a1403', 'Dokter Uji A14', 'doctor', 'approved', now());
+INSERT INTO app.consultation_rate (id, health_worker_id, consultation_mode, fee_idr, duration_minutes, effective_from) VALUES
+  ('00000000-0000-7000-8000-0000000a1483', '00000000-0000-7000-8000-0000000a1482', 'chat', 100000, 30, now() - interval '1 day');
+INSERT INTO app.consultation_slot (id, health_worker_id, consultation_mode, start_at, end_at) VALUES
+  ('00000000-0000-7000-8000-0000000a1484', '00000000-0000-7000-8000-0000000a1482', 'chat', TIMESTAMPTZ '2030-03-01 09:00+07', TIMESTAMPTZ '2030-03-01 09:30+07');
+INSERT INTO app.patient_order (id, created_by, order_number, order_kind, patient_id, care_recipient_id, partner_id, client_request_id) VALUES
+  ('00000000-0000-7000-8000-0000000a1485', '00000000-0000-7000-8000-0000000a1401', 'RS-261225-A14CCC', 'consultation', '00000000-0000-7000-8000-0000000a1402', '00000000-0000-7000-8000-0000000a140a', '00000000-0000-7000-8000-0000000a1403', '00000000-0000-7000-8000-0000000a1486');
+INSERT INTO app.order_status_event (id, patient_order_id, order_kind, version, from_status, to_status, actor_type, actor_account_id, reason_code, correlation_id) VALUES
+  ('00000000-0000-7000-8000-0000000a1487', '00000000-0000-7000-8000-0000000a1485', 'consultation', 1, NULL, 'awaiting_payment', 'patient', '00000000-0000-7000-8000-0000000a1401', NULL, '00000000-0000-7000-8000-0000000a1488'),
+  ('00000000-0000-7000-8000-0000000a1489', '00000000-0000-7000-8000-0000000a1485', 'consultation', 2, 'awaiting_payment', 'confirmed', 'system', NULL, 'payment_captured', '00000000-0000-7000-8000-0000000a148a');
+INSERT INTO app.order_state (patient_order_id, status, version) VALUES ('00000000-0000-7000-8000-0000000a1485', 'confirmed', 2);
+INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref) VALUES
+  ('00000000-0000-7000-8000-0000000a148b', 'consultation_chat', '00000000-0000-7000-8000-0000000a148d', '\x0102', 'uji-kek:v1'),
+  ('00000000-0000-7000-8000-0000000a148c', 'consultation_clinical', '00000000-0000-7000-8000-0000000a148d', '\x0102', 'uji-kek:v1');
+INSERT INTO app.consultation_session (id, patient_order_id, order_kind, health_worker_id, consultation_slot_id, consultation_mode, scheduled_start_at, scheduled_end_at, duration_minutes, chat_data_key_id, clinical_data_key_id) VALUES
+  ('00000000-0000-7000-8000-0000000a148d', '00000000-0000-7000-8000-0000000a1485', 'consultation', '00000000-0000-7000-8000-0000000a1482', '00000000-0000-7000-8000-0000000a1484', 'chat', TIMESTAMPTZ '2030-03-01 09:00+07', TIMESTAMPTZ '2030-03-01 09:30+07', 30, '00000000-0000-7000-8000-0000000a148b', '00000000-0000-7000-8000-0000000a148c');
+INSERT INTO app.order_price_lock (id, created_by, patient_order_id, consultation_rate_id, margin_rule_id, margin_type, margin_percent_bp,
+    service_partner_total_idr, service_margin_total_idr, service_price_total_idr, shipping_fee_idr, payment_method_fee_id, payment_method_code,
+    transaction_fee_idr, expected_partner_share_idr, total_idr) VALUES
+  ('00000000-0000-7000-8000-0000000a148e', '00000000-0000-7000-8000-0000000a1401', '00000000-0000-7000-8000-0000000a1485', '00000000-0000-7000-8000-0000000a1483', '00000000-0000-7000-8000-0000000a1407', 'percent', 1000, 100000, 10000, 110000, 0, '00000000-0000-7000-8000-0000000a1408', 'VIRTUAL_ACCOUNT_A14', 4000, 100000, 114000);
+INSERT INTO app.payment_attempt (id, created_by, patient_order_id, order_price_lock_id, idempotency_key, gateway_provider, gateway_order_ref, payment_method_code, amount_idr, due_minutes, expires_at) VALUES
+  ('00000000-0000-7000-8000-0000000a148f', '00000000-0000-7000-8000-0000000a1401', '00000000-0000-7000-8000-0000000a1485', '00000000-0000-7000-8000-0000000a148e', '00000000-0000-7000-8000-0000000a14b2', 'doku_simulation', 'PP-' || to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYMMDD') || '-A14CCC', 'VIRTUAL_ACCOUNT_A14', 114000, 1, now() + interval '1 second');
+INSERT INTO app.payment_receipt (id, payment_attempt_id, patient_order_id, amount_received_idr, received_at, outcome) VALUES
+  ('00000000-0000-7000-8000-0000000a14b3', '00000000-0000-7000-8000-0000000a148f', '00000000-0000-7000-8000-0000000a1485', 114000, now(), 'captured');
+INSERT INTO app.payment_capture (id, patient_order_id, payment_receipt_id, payment_attempt_id, amount_idr) VALUES
+  ('00000000-0000-7000-8000-0000000a14b4', '00000000-0000-7000-8000-0000000a1485', '00000000-0000-7000-8000-0000000a14b3', '00000000-0000-7000-8000-0000000a148f', 114000);
+SET LOCAL session_replication_role = origin;
+SELECT pg_temp.uji_tolak('A14 NEG RF-04 untuk pesanan konsultasi yang masih Terkonfirmasi ditolak', 'rs_api',
+  $q$INSERT INTO app.refund (id, patient_order_id, payment_receipt_id, payment_attempt_id, refund_case, liability_group, amount_idr)
+       VALUES ('00000000-0000-7000-8000-0000000a14b5', '00000000-0000-7000-8000-0000000a1485', '00000000-0000-7000-8000-0000000a14b3', '00000000-0000-7000-8000-0000000a148f', 'rf_04', 'partner_cause', 114000)$q$,
+  '23514', '^ck_refund_rf_04_health_worker_no_show:');
+SELECT pg_temp.uji_boleh('A14 pesanan konsultasi C menjadi Tenaga kesehatan tidak hadir (sistem, rf_04)', 'rs_api',
+  $q$INSERT INTO app.order_status_event (id, patient_order_id, order_kind, version, from_status, to_status, actor_type, reason_code, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a14b6', '00000000-0000-7000-8000-0000000a1485', 'consultation', 3, 'confirmed', 'health_worker_no_show', 'system', 'rf_04', '00000000-0000-7000-8000-0000000a14b7');
+     UPDATE app.order_state SET status = 'health_worker_no_show', version = 3 WHERE patient_order_id = '00000000-0000-7000-8000-0000000a1485'$q$);
+SELECT pg_temp.uji_tolak('A14 NEG RF-04 dengan kelompok penanggung selain partner_cause ditolak', 'rs_api',
+  $q$INSERT INTO app.refund (id, patient_order_id, payment_receipt_id, payment_attempt_id, refund_case, liability_group, amount_idr)
+       VALUES ('00000000-0000-7000-8000-0000000a14b5', '00000000-0000-7000-8000-0000000a1485', '00000000-0000-7000-8000-0000000a14b3', '00000000-0000-7000-8000-0000000a148f', 'rf_04', 'platform_cause', 114000)$q$,
+  '23514', '^ck_refund_rf_04_partner_cause:');
+SELECT pg_temp.uji_boleh('A14 RF-04 seluruh pembayaran 114.000 partner_cause dan kewajiban klinik 104.000 (seluruh pembayaran - margin) boleh', 'rs_api',
+  $q$INSERT INTO app.refund (id, patient_order_id, payment_receipt_id, payment_attempt_id, refund_case, liability_group, amount_idr)
+       VALUES ('00000000-0000-7000-8000-0000000a14b5', '00000000-0000-7000-8000-0000000a1485', '00000000-0000-7000-8000-0000000a14b3', '00000000-0000-7000-8000-0000000a148f', 'rf_04', 'partner_cause', 114000);
+     INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr)
+       VALUES ('00000000-0000-7000-8000-0000000a14b8', '00000000-0000-7000-8000-0000000a14b5', '00000000-0000-7000-8000-0000000a1403', 'partner_cause', 104000)$q$);
 
 SELECT pg_temp.uji_boleh('A14 refund RF-01 110.000 Diproses (riwayat v1 oleh sistem, proyeksi v1) dan kewajiban rekanan 100.000 Terbuka', 'rs_api',
   $q$INSERT INTO app.refund (id, patient_order_id, payment_receipt_id, payment_attempt_id, refund_case, liability_group, amount_idr)

@@ -488,6 +488,14 @@ async function kirimKeputusan(i: number, keputusan: "granted" | "withdrawn"): Pr
   return apiPasien("PUT", jalur, akses, { consent_text_version_id: teks.data.text.consent_text_version_id, decision: keputusan });
 }
 
+/** Keadaan persetujuan berbagi peserta `i` di "aplikasi pasien" (GET API pasien, US-1913; status TD-2872). */
+async function keadaanPersetujuan(i: number): Promise<{ identity_status: string; sharing: boolean }> {
+  const akses = pasien.get(i)?.token.access ?? "";
+  const r = await apiPasien("GET", `/patient/v1/corporate-services/${idPesanan}/result-sharing-consent`, akses);
+  expect(r.status, r.teks).toBe(200);
+  return (JSON.parse(r.teks) as { data: { identity_status: string; sharing: boolean } }).data;
+}
+
 /**
  * Identitas pemilik akun peserta `i` disetujui lewat jalur sungguhan (US-106 pengajuan NIK + foto, US-201 Verifikator
  * ber-NIK staf menyetujui lewat Back Office). Nama dan tanggal lahir pendaftaran sama dengan snapshot peserta, jadi akun
@@ -528,9 +536,13 @@ test("PL-8: Layanan Pelanggan mencatat kesimpulan; HR hanya melihat kesimpulan p
   const tolakBayu = await kirimKeputusan(1, "granted");
   expect(tolakBayu.status, tolakBayu.teks).toBe(404);
   expect(rc(tolakBayu.teks)).toBe(RC.tidakDitemukan);
+  // TD-2872: aplikasi diberi tahu bahwa verifikasi identitas diperlukan (tanpa alasan cocok/tidak), tidak berbagi.
+  expect(await keadaanPersetujuan(1)).toMatchObject({ identity_status: "identity_verification_required", sharing: false });
   // Positif: identitas Ani disetujui Verifikator (nama dan tanggal lahir sama dengan snapshot), lalu Ani memberi persetujuan.
   await setujuiIdentitas(browser, 0, penerima[0] ?? "");
+  expect(await keadaanPersetujuan(0)).toMatchObject({ identity_status: "ready", sharing: false });
   await putuskan(0, "granted");
+  expect(await keadaanPersetujuan(0)).toMatchObject({ identity_status: "ready", sharing: true });
   expect(
     sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.corporate_share_consent_record WHERE corporate_order_id = :'pesanan'", { pesanan: idPesanan }),
   ).toBe("1");

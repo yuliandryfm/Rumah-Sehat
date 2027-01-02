@@ -15,6 +15,11 @@
 //! sisipan langsung; jadwal dimajukan membuka pencatatan, KEPUTUSAN-1791; jadwal dimundurkan dan di-commit selagi
 //! pencatat menunggu kunci tetap 3291 lewat penjaga database, TD-2781); bukan Layanan Pelanggan `403`; realm HR di
 //! Back Office `401`; rujukan berulang atau di luar pesanan `422`.
+//!
+//! Jadwal diubah sesudah sebagian peserta tercatat (`[USER]` KEPUTUSAN-4006, TD-2781 butir (c)): perubahan diterima,
+//! juga saat pencatat memegang kunci; kehadiran yang sudah tercatat tetap berlaku di rekap, ekspor, dan Back Office;
+//! peserta tanpa kehadiran atau Tidak hadir menunggu hari pelaksanaan jadwal baru (`409 3291`), peserta yang sudah
+//! tercatat Hadir langsung diproses (koreksi diterima, juga lewat Partner Integration API dan saat balapan kunci).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -1573,6 +1578,271 @@ async fn a_schedule_postponed_while_the_recorder_waits_for_the_lock_is_rejected_
     let r = w.post("admin", &cs, &path, &body).await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(w.attendance_rows(b.order).await.len(), 1);
+}
+
+/// Waktu mulai `days` hari dari sekarang pukul 09.00 WITA (UTC+8), RFC 3339 (isian perubahan jadwal Back Office).
+fn start_in(days: i64) -> String {
+    (SystemClock.now() + time::Duration::days(days))
+        .to_offset(time::macros::offset!(+8))
+        .replace_time(time::Time::from_hms(9, 0, 0).unwrap())
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap()
+}
+
+fn reschedule_path(order: Uuid) -> String {
+    format!("/backoffice/v1/corporate-orders/{order}/schedule-changes")
+}
+
+// trace: TD-2781 butir (c), `[USER]` KEPUTUSAN-4006 (jadwal tetap boleh diubah sesudah sebagian peserta tercatat hadir;
+// kehadiran yang sudah tercatat tidak dibatalkan), KEPUTUSAN-4032 (peserta yang sudah Hadir
+// langsung diproses sebelum hari jadwal yang diundur), KEPUTUSAN-1791, KEPUTUSAN-3880, KEPUTUSAN-3940, US-1912 AC1, AC2;
+// ADR-004 (tanpa UPDATE/DELETE kehadiran)
+/// Sebagian peserta sudah tercatat (Hadir dan Tidak hadir), lalu Layanan Pelanggan mengubah jadwal lewat Back Office:
+/// 1. perubahan diterima (`200`), termasuk yang di-commit SAAT pencatat kehadiran memegang kunci proyeksi pesanan
+///    (perubahan jadwal menunggu, lalu berhasil; kehadiran yang baru di-commit ikut sah);
+/// 2. kehadiran yang sudah tercatat tetap berlaku apa adanya: baris tidak bertambah atau berkurang, rekap HR dan
+///    ekspor tidak berubah, daftar Back Office tetap menampilkan statusnya;
+/// 3. sebelum hari pelaksanaan jadwal baru, peserta tanpa kehadiran dan peserta Tidak hadir menunggu (`409 3291` di
+///    Back Office dan Partner Integration API, penjaga database menolak sisipan langsung, negatif tanpa efek), sedangkan
+///    peserta yang sudah tercatat Hadir langsung diproses: koreksinya diterima (KEPUTUSAN-4032);
+/// 4. jadwal dimundurkan SAAT pencatat menunggu kunci: peserta tanpa kehadiran ditolak `3291`, koreksi peserta Hadir
+///    diterima, kehadiran lama tetap;
+/// 5. hari pelaksanaan jadwal baru tiba: peserta sisanya dicatat dan kehadiran lama tetap berlaku (bukan diganti).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_schedule_changed_after_partial_attendance_keeps_the_recorded_attendance() {
+    let w = world().await;
+    let c = w.company().await;
+    let (cs_id, cs) = w.admin(&["customer_service"]).await;
+    let b = w.invoice(&c).await;
+    w.pay(&c, &b).await;
+    w.schedule_yesterday(&c, &b, cs_id).await;
+    let hadir = w.member(&c, b.order, "Maya Hadir", Some("EMP-M1")).await;
+    let absen = w.member(&c, b.order, "Nanda Hadir", Some("EMP-N1")).await;
+    let susul = w.member(&c, b.order, "Oki Hadir", Some("EMP-O1")).await;
+    let lambat = w.member(&c, b.order, "Putri Hadir", Some("EMP-P1")).await;
+    let partner_token = w.integrate(b.partner).await;
+    let path = backoffice_path(b.order);
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path,
+            &json!({"records": [record(hadir, "attended")]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = w
+        .partner(
+            &partner_token,
+            Some(&format!("hadir-{}", random_hex(6))),
+            &json!({"records": [record(absen, "absent")]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // 1. Pencatat kehadiran memegang kunci proyeksi pesanan (bentuk `lock_order_gate` lalu sisipan); perubahan jadwal
+    //    Back Office menunggu kunci itu, lalu diterima sesudah kehadiran di-commit (tidak ada larangan karena kehadiran).
+    let mut recorder = w.app.begin().await.unwrap();
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *recorder)
+        .await
+        .unwrap();
+    assert_eq!(
+        common::locked_corporate_gate_service_day_reached(&mut recorder, b.order, c.client).await,
+        Some(true)
+    );
+    sqlx::query(
+        "INSERT INTO app.corporate_order_attendance \
+             (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, recorded_by, \
+              correlation_id) \
+         VALUES ($1, $2, $3, $4, 'attended', 'backoffice', $5, $6)",
+    )
+    .bind(new_id())
+    .bind(b.order)
+    .bind(susul.participant)
+    .bind(c.client)
+    .bind(cs_id)
+    .bind(new_id())
+    .execute(&mut *recorder)
+    .await
+    .unwrap();
+    let body =
+        json!({"starts_at": start_in(7), "reason_code": "company_request", "expected_revision": 0});
+    let change = reschedule_path(b.order);
+    let reschedule = w.post("admin", &cs, &change, &body);
+    let release = async {
+        common::wait_until_blocked(&w.owner, holder).await;
+        recorder.commit().await.unwrap();
+    };
+    let (r, ()) = tokio::join!(reschedule, release);
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    assert_eq!(
+        w.events_of(b.order, "corporate_order_rescheduled")
+            .await
+            .len(),
+        1
+    );
+
+    // 2. Kehadiran yang sudah tercatat tetap berlaku.
+    let before = w.attendance_rows(b.order).await;
+    assert_eq!(before.len(), 3, "{before:?}");
+    assert!(before.iter().all(|row| row.3.is_none()), "{before:?}");
+    let counts = json!({"total": 4, "attended": 2, "absent": 1, "not_recorded": 1});
+    let recap = w.get("korporat", &c.hr, &recap_path(b.order)).await;
+    assert_eq!(recap.status, 200, "{}", recap.body);
+    assert_eq!(recap.json()["data"]["counts"], counts, "{}", recap.body);
+    for (m, status) in [(hadir, "attended"), (absen, "absent"), (susul, "attended")] {
+        assert_eq!(
+            item_of(&recap, "participant_id", m)["attendance_status"],
+            json!(status),
+            "{}",
+            recap.body
+        );
+    }
+    let export = w.get("korporat", &c.hr, &export_path(b.order)).await;
+    assert_eq!(export.status, 200, "{}", export.body);
+    let csv = export.json()["data"]["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(csv.contains("\"Maya Hadir\",\"EMP-M1\","), "{csv}");
+    assert_eq!(csv.matches(",\"Hadir\"").count(), 2, "{csv}");
+    let list = w.get("admin", &cs, &path).await;
+    assert_eq!(list.status, 200, "{}", list.body);
+    assert_eq!(
+        list.json()["data"]["recordable"],
+        json!(false),
+        "{}",
+        list.body
+    );
+    assert_eq!(list.json()["data"]["counts"], counts, "{}", list.body);
+
+    // 3. Sebelum hari pelaksanaan jadwal baru (KEPUTUSAN-4032): peserta tanpa kehadiran dan peserta Tidak
+    //    hadir menunggu (`409 3291` di Back Office dan Partner Integration API, tanpa efek, termasuk permintaan campuran
+    //    dengan peserta Hadir); peserta yang sudah tercatat Hadir langsung diproses (koreksi diterima).
+    let confirmed = |m: Member| json!({"participant_ref": m.reference.hyphenated().to_string(), "status": "attended", "identity_confirmed": true});
+    for records in [
+        json!([record(lambat, "attended")]),
+        json!([record(absen, "attended")]),
+        json!([confirmed(susul), record(lambat, "absent")]),
+    ] {
+        let body = json!({ "records": records });
+        let r = w.post("admin", &cs, &path, &body).await;
+        assert_eq!((r.status, rc(&r)), (409, "3291".into()), "{}", r.body);
+        let r = w
+            .partner(
+                &partner_token,
+                Some(&format!("hadir-{}", random_hex(6))),
+                &body,
+            )
+            .await;
+        assert_eq!((r.status, rc(&r)), (409, "3291".into()), "{}", r.body);
+    }
+    let err = sqlx::query(
+        "INSERT INTO app.corporate_order_attendance \
+             (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, recorded_by, \
+              correlation_id) \
+         VALUES ($1, $2, $3, $4, 'attended', 'backoffice', $5, $6)",
+    )
+    .bind(new_id())
+    .bind(b.order)
+    .bind(lambat.participant)
+    .bind(c.client)
+    .bind(cs_id)
+    .bind(new_id())
+    .execute(&w.app)
+    .await
+    .unwrap_err();
+    let db = err.as_database_error().expect("galat database");
+    assert_eq!(
+        db.constraint(),
+        Some("ck_co_attendance_service_day"),
+        "{err}"
+    );
+    assert_eq!(w.attendance_rows(b.order).await, before);
+    // Klinik pelaksana mengonfirmasi identitas peserta Hadir, lalu Layanan Pelanggan mengoreksi peserta Hadir lain menjadi
+    // Tidak hadir: keduanya diterima sebelum hari baru (baris pengganti, ADR-004).
+    let r = w
+        .partner(
+            &partner_token,
+            Some(&format!("hadir-{}", random_hex(6))),
+            &json!({"records": [confirmed(susul)]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path,
+            &json!({"records": [record(hadir, "absent")]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    // Kini Tidak hadir: koreksi berikutnya menunggu hari jadwal baru.
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path,
+            &json!({"records": [record(hadir, "attended")]}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3291".into()), "{}", r.body);
+    let corrected = w.attendance_rows(b.order).await;
+    assert_eq!(corrected.len(), 5, "{corrected:?}");
+    assert_eq!(corrected[..3], before[..], "{corrected:?}");
+    let recap = w.get("korporat", &c.hr, &recap_path(b.order)).await;
+    assert_eq!(
+        recap.json()["data"]["counts"],
+        json!({"total": 4, "attended": 1, "absent": 2, "not_recorded": 1}),
+        "{}",
+        recap.body
+    );
+
+    // 4. Jadwal dimajukan ke kemarin lalu dimundurkan lagi SAAT pencatat menunggu kunci: gerbang aplikasi melihat jadwal
+    //    lama, penjaga database melihat jadwal baru. Peserta tanpa kehadiran ditolak `3291`; koreksi peserta Hadir tetap
+    //    diterima (aplikasi dan penjaga database memakai syarat yang sama).
+    for (body, expected) in [
+        (json!({"records": [record(lambat, "attended")]}), 409),
+        (
+            json!({"records": [{"participant_ref": susul.reference.hyphenated().to_string(), "status": "attended", "identity_confirmed": false}]}),
+            200,
+        ),
+    ] {
+        w.move_schedule(&c, &b, cs_id, -1).await;
+        let (hold, pending) =
+            common::pending_corporate_reschedule(&w.app, b.order, c.client, cs_id, 7).await;
+        let request = w.post("admin", &cs, &path, &body);
+        let release = async {
+            common::wait_until_blocked(&w.owner, pending).await;
+            hold.commit().await.unwrap();
+        };
+        let (r, ()) = tokio::join!(request, release);
+        assert_eq!(r.status, expected, "{}", r.body);
+        if expected == 409 {
+            assert_eq!(rc(&r), "3291", "{}", r.body);
+        }
+    }
+    let raced = w.attendance_rows(b.order).await;
+    assert_eq!(raced.len(), corrected.len() + 1, "{raced:?}");
+    assert_eq!(raced[..corrected.len()], corrected[..], "{raced:?}");
+
+    // 5. Hari pelaksanaan jadwal terbaru tiba: peserta sisanya dicatat; kehadiran lama tidak diganti.
+    w.move_schedule(&c, &b, cs_id, -1).await;
+    let body = json!({"records": [record(lambat, "attended")]});
+    let r = w.post("admin", &cs, &path, &body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let after = w.attendance_rows(b.order).await;
+    assert_eq!(after.len(), raced.len() + 1, "{after:?}");
+    assert_eq!(after[..raced.len()], raced[..], "{after:?}");
+    let recap = w.get("korporat", &c.hr, &recap_path(b.order)).await;
+    assert_eq!(
+        recap.json()["data"]["counts"],
+        json!({"total": 4, "attended": 2, "absent": 2, "not_recorded": 0}),
+        "{}",
+        recap.body
+    );
 }
 
 fn item_of(r: &Resp, key: &str, m: Member) -> Value {

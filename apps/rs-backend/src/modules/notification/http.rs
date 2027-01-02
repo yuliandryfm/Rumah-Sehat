@@ -84,7 +84,9 @@ pub(super) struct NotificationDto {
     /// pembayaran dibuka dari detail pesanan), `corporate_service_scheduled` (jadwal pertama layanan korporat
     /// ditetapkan; tujuan `corporate_service`), `registration_checked_in`, `registration_completed`,
     /// `registration_no_show` (pendaftaran klinik/lab menjadi Check-in, Selesai, atau Pasien tidak hadir; tujuan
-    /// `patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund), `lab_result_available`,
+    /// `patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund),
+    /// `consultation_patient_no_show` (sesi konsultasi ditutup "Pasien tidak hadir" tanpa refund; tujuan `patient_order`,
+    /// dibuka lewat `GET /patient/v1/consultation-bookings/{order_id}`), `lab_result_available`,
     /// `lab_result_corrected` (hasil lab tersedia atau dikoreksi lab; tujuan `lab_result`, dibuka lewat daftar hasil lab),
     /// `refund_created` (refund dibuat, misalnya sesudah pasien membatalkan pesanan terbayar), `refund_succeeded`,
     /// `refund_failed` (refund berhasil, atau gagal dan sedang ditangani Ruang Sehat; tujuan `patient_order`, status
@@ -97,7 +99,8 @@ pub(super) struct NotificationDto {
     /// Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`,
     /// `patient_order` (pesanan; layar detailnya menurut `order_kind`), atau `corporate_service`
     /// (layanan korporat; ID = `corporate_order_id` di `GET /patient/v1/corporate-services`), atau `lab_result` (hasil
-    /// lab; ID = `id` hasil di `GET /patient/v1/lab-results`) (daftar bertambah);
+    /// lab; ID = `id` hasil di `GET /patient/v1/lab-results`), atau `refund_claim` (klaim refund; ID = `id` klaim di
+    /// `GET /patient/v1/refund-claims/{claim_id}`) (daftar bertambah);
     /// `null` bila tanpa tujuan.
     #[schema(required, example = "identity_verification_request")]
     target_type: Option<String>,

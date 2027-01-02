@@ -176,6 +176,9 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('refund_state', 'tg_refund_state_forward_only'),  -- US-808, proyeksi refund maju saja
                                              ('refund_execution_attempt', 'tg_refund_execution_attempt_guard'),  -- US-808, catatan eksekusi berurutan, satu dispatch per putaran Diproses, tidak saat Perlu dicek (AB-35)
                                              ('partner_obligation', 'tg_partner_obligation_guard'),  -- US-806 AC1, kewajiban rekanan pesanan dan tidak melebihi refund (AB-34)
+                                             ('refund', 'tg_refund_claim_guard'),  -- US-807 AC3, refund atas klaim hanya untuk klaim Disetujui (DD A14.1)
+                                             ('claim_status_event', 'tg_claim_status_event_chain'),  -- US-807 AC3-AC4, rantai versi dan transisi riwayat klaim (AB-36, DD A14.7)
+                                             ('claim_escalation', 'tg_claim_escalation_guard'),  -- US-807 AC5, eskalasi hanya klaim Diajukan lewat PB-05 (AB-33, DD A14.10)
                                              ('partner_obligation_status_event', 'tg_partner_obligation_status_event_chain'),  -- US-808 AC5, rantai versi Terbuka -> Selesai
                                              ('partner_obligation_state', 'tg_partner_obligation_state_forward_only'),  -- US-808, proyeksi kewajiban maju saja
                                              ('partner_obligation_reversal_request', 'tg_po_rev_req_guard'),  -- TD-2740, pengajuan pembalikan Selesai di kunci proyeksi, satu menunggu, pengaju Keuangan

@@ -8,6 +8,12 @@ pub use super::attendance::{
 };
 pub use super::consultation_history::consultation_care_recipients;
 pub use super::consultation_limits::{ConsultationBooking, ConsultationBookingLimits};
+pub use super::consultation_no_show::{
+    NoShowOutcome, NoShowSweepCursor, NoShowSweepReport, NoShowSweepSettings,
+    REASON_HEALTH_WORKER_NO_SHOW, REASON_PATIENT_NO_SHOW, REASON_SESSION_COMPLETED,
+    close_consultation_no_show, consultation_no_show_candidates, run_consultation_no_shows,
+    sweep_consultation_no_shows,
+};
 pub use super::consultation_payment::{
     ConsultationServiceability, LockedConsultation, assess_consultation_receipt_in_tx,
     confirm_consultation_paid_in_tx, expire_unpaid_consultation_in_tx,
@@ -43,12 +49,13 @@ pub use super::partner_message::{
     PatientOrderComposer, PatientRegistrationPaidData, PatientRegistrationSchedule,
 };
 pub use super::payment_link::{
-    CancellationTerms, ElapsedHoldExpiry, LockedFee, LockedRegistration, PATIENT_ORDER_ENTITY,
-    PaidConfirmation, PayableKind, PayableRegistration, PractitionerNotice, PriceSource,
-    ReceiptPricing, RegistrationPrice, ServicePrice, SystemTransitionError, cancellation_terms,
-    confirm_paid_in_tx, elapsed_hold_orders, expire_elapsed_hold_in_tx, expire_unpaid_in_tx,
-    insert_price_lock_in_tx, lock_payable_in_tx, lock_registration_in_tx, payable_order,
-    payable_order_any, payable_registration, price_lock_fee, price_lock_fees, receipt_pricing,
+    CancellationTerms, ElapsedHoldExpiry, LockedFee, LockedPartnerShare, LockedRegistration,
+    PATIENT_ORDER_ENTITY, PaidConfirmation, PayableKind, PayableRegistration, PractitionerNotice,
+    PriceSource, ReceiptPricing, RegistrationPrice, ServicePrice, SystemTransitionError,
+    cancellation_terms, confirm_paid_in_tx, elapsed_hold_orders, expire_elapsed_hold_in_tx,
+    expire_unpaid_in_tx, insert_price_lock_in_tx, lock_payable_in_tx, lock_registration_in_tx,
+    locked_partner_share_in_tx, payable_order, payable_order_any, payable_registration,
+    price_lock_fee, price_lock_fees, receipt_pricing,
 };
 pub use super::reminder::{
     ReminderReport, ReminderSettings, run_appointment_reminders, sweep_appointment_reminders,

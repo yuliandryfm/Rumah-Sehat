@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT reason_code, note_enc FROM app.claim_status_event WHERE claim_id = $1 AND to_status = 'rejected'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "reason_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "claim_status_event",
+            "name": "reason_code"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "note_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "claim_status_event",
+            "name": "note_enc"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "9bb79150275a5a170ff1c41796a75b18e64d1e2a541a1eb67bbcc664f83b59cf"
+}

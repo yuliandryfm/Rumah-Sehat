@@ -4523,7 +4523,7 @@
         "tags": [
           "corporate-service"
         ],
-        "summary": "Persetujuan berbagi ringkasan hasil untuk layanan korporat yang Anda tautkan (US-1913 AC1): perusahaan penerima,\nteks persetujuan yang berlaku (tujuan dan jenis ringkasan; draf sampai L-18), dan keputusan terakhir Anda. Bawaan\ntidak berbagi. Pesanan yang tidak Anda tautkan = `404`.",
+        "summary": "Persetujuan berbagi ringkasan hasil untuk layanan korporat yang Anda tautkan (US-1913 AC1): perusahaan penerima,\nteks persetujuan yang berlaku (tujuan dan jenis ringkasan; draf sampai L-18), dan keputusan terakhir Anda. Bawaan\ntidak berbagi. `identity_status` = `identity_verification_required` bila identitas Anda perlu diverifikasi sebelum\npersetujuan dapat diberikan atau berlaku; `sharing` hanya `true` bila persetujuan Anda berlaku saat ini. Pesanan\nyang tidak Anda tautkan = `404`.",
         "operationId": "patient_corporate_result_sharing_consent_get",
         "parameters": [
           {
@@ -9289,6 +9289,43 @@
           }
         }
       },
+      "ClaimDecisionDto": {
+        "type": "object",
+        "description": "Keputusan klaim bagi pasien (US-807 AC3, AC4).",
+        "required": [
+          "decided_at",
+          "reason_code",
+          "reason_label",
+          "note"
+        ],
+        "properties": {
+          "decided_at": {
+            "type": "string",
+            "description": "Waktu keputusan."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Keterangan penolakan dari Layanan Pelanggan/Super Admin; `null` bila disetujui atau kunci datanya sudah dimusnahkan."
+          },
+          "reason_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kode alasan penolakan (konteks `claim_rejection`); `null` bila klaim disetujui."
+          },
+          "reason_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Label alasan penolakan; `null` bila disetujui atau kodenya sudah tidak aktif."
+          }
+        }
+      },
       "ClaimDetailDto": {
         "allOf": [
           {
@@ -9297,9 +9334,21 @@
           {
             "type": "object",
             "required": [
-              "description"
+              "description",
+              "decision"
             ],
             "properties": {
+              "decision": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ClaimDecisionDto",
+                    "description": "Keputusan Layanan Pelanggan/Super Admin; `null` selama klaim Diajukan."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "description": {
                 "type": [
                   "string",
@@ -12757,7 +12806,7 @@
           },
           "event_type": {
             "type": "string",
-            "description": "Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,\n`data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder` (pengingat jadwal\npendaftaran klinik/lab), `consultation_reminder` (pengingat jadwal sesi konsultasi online; tujuan\n`patient_order`, dibuka lewat `GET /patient/v1/consultation-bookings/{order_id}`),\n`corporate_service_rescheduled`, `payment_succeeded` (pembayaran pesanan berhasil; tujuan `patient_order`, bukti\npembayaran dibuka dari detail pesanan), `corporate_service_scheduled` (jadwal pertama layanan korporat\nditetapkan; tujuan `corporate_service`), `registration_checked_in`, `registration_completed`,\n`registration_no_show` (pendaftaran klinik/lab menjadi Check-in, Selesai, atau Pasien tidak hadir; tujuan\n`patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund), `lab_result_available`,\n`lab_result_corrected` (hasil lab tersedia atau dikoreksi lab; tujuan `lab_result`, dibuka lewat daftar hasil lab),\n`refund_created` (refund dibuat, misalnya sesudah pasien membatalkan pesanan terbayar), `refund_succeeded`,\n`refund_failed` (refund berhasil, atau gagal dan sedang ditangani Ruang Sehat; tujuan `patient_order`, status\nrefund dibaca di detail pesanan) (daftar bertambah).",
+            "description": "Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,\n`data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder` (pengingat jadwal\npendaftaran klinik/lab), `consultation_reminder` (pengingat jadwal sesi konsultasi online; tujuan\n`patient_order`, dibuka lewat `GET /patient/v1/consultation-bookings/{order_id}`),\n`corporate_service_rescheduled`, `payment_succeeded` (pembayaran pesanan berhasil; tujuan `patient_order`, bukti\npembayaran dibuka dari detail pesanan), `corporate_service_scheduled` (jadwal pertama layanan korporat\nditetapkan; tujuan `corporate_service`), `registration_checked_in`, `registration_completed`,\n`registration_no_show` (pendaftaran klinik/lab menjadi Check-in, Selesai, atau Pasien tidak hadir; tujuan\n`patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund),\n`consultation_patient_no_show` (sesi konsultasi ditutup \"Pasien tidak hadir\" tanpa refund; tujuan `patient_order`,\ndibuka lewat `GET /patient/v1/consultation-bookings/{order_id}`), `lab_result_available`,\n`lab_result_corrected` (hasil lab tersedia atau dikoreksi lab; tujuan `lab_result`, dibuka lewat daftar hasil lab),\n`refund_created` (refund dibuat, misalnya sesudah pasien membatalkan pesanan terbayar), `refund_succeeded`,\n`refund_failed` (refund berhasil, atau gagal dan sedang ditangani Ruang Sehat; tujuan `patient_order`, status\nrefund dibaca di detail pesanan) (daftar bertambah).",
             "example": "identity_approved"
           },
           "is_read": {
@@ -12798,7 +12847,7 @@
               "string",
               "null"
             ],
-            "description": "Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`,\n`patient_order` (pesanan; layar detailnya menurut `order_kind`), atau `corporate_service`\n(layanan korporat; ID = `corporate_order_id` di `GET /patient/v1/corporate-services`), atau `lab_result` (hasil\nlab; ID = `id` hasil di `GET /patient/v1/lab-results`) (daftar bertambah);\n`null` bila tanpa tujuan.",
+            "description": "Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`,\n`patient_order` (pesanan; layar detailnya menurut `order_kind`), atau `corporate_service`\n(layanan korporat; ID = `corporate_order_id` di `GET /patient/v1/corporate-services`), atau `lab_result` (hasil\nlab; ID = `id` hasil di `GET /patient/v1/lab-results`), atau `refund_claim` (klaim refund; ID = `id` klaim di\n`GET /patient/v1/refund-claims/{claim_id}`) (daftar bertambah);\n`null` bila tanpa tujuan.",
             "example": "identity_verification_request"
           },
           "template_code": {
@@ -14798,6 +14847,7 @@
           "corporate_order_id",
           "company_name",
           "sharing",
+          "identity_status",
           "decision",
           "decided_at",
           "decided_text_version_id",
@@ -14839,9 +14889,13 @@
               }
             ]
           },
+          "identity_status": {
+            "$ref": "#/components/schemas/ResultSharingIdentityStatusDto",
+            "description": "Status identitas akun untuk persetujuan ini (TD-2872)."
+          },
           "sharing": {
             "type": "boolean",
-            "description": "`true` hanya bila keputusan terakhir memberi persetujuan; bawaan `false` (AC1)."
+            "description": "`true` hanya bila keputusan terakhir memberi persetujuan DAN persetujuan itu berlaku saat ini (identitas akun\nsiap dan akun ini satu-satunya akun tertaut peserta); bawaan `false` (AC1). Persetujuan tersimpan yang belum\nberlaku tetap tampil di `decision` dengan `sharing: false`."
           },
           "text": {
             "$ref": "#/components/schemas/ResultSharingTextDto"
@@ -14890,6 +14944,14 @@
         "enum": [
           "granted",
           "withdrawn"
+        ]
+      },
+      "ResultSharingIdentityStatusDto": {
+        "type": "string",
+        "description": "Status identitas akun untuk persetujuan berbagi (TD-2872, KEPUTUSAN-4003). Tidak membedakan identitas yang belum\nterverifikasi dari yang tidak cocok dengan data peserta.",
+        "enum": [
+          "ready",
+          "identity_verification_required"
         ]
       },
       "ResultSharingTextDto": {

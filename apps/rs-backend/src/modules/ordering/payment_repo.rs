@@ -323,3 +323,29 @@ pub(super) async fn lock_refund_facts(
     .await
     .map_err(map_db)
 }
+
+/// Bagian rekanan pada harga terkunci untuk refund kelompok penyebab platform (RF-07 klaim disetujui, US-807 AC3, AB-34).
+pub(super) struct LockPartnerShareRow {
+    pub(super) service_partner_total_idr: i64,
+    pub(super) expected_mdr_idr: Option<i64>,
+    pub(super) expected_partner_share_idr: i64,
+    pub(super) total_idr: i64,
+}
+
+/// Bagian rekanan harga terkunci `lock_id` milik pesanan `order_id` (`None` bila bukan milik pesanan itu).
+pub(super) async fn lock_partner_share(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+    lock_id: Uuid,
+) -> Result<Option<LockPartnerShareRow>, RepoError> {
+    sqlx::query_as!(
+        LockPartnerShareRow,
+        "SELECT service_partner_total_idr, expected_mdr_idr, expected_partner_share_idr, total_idr \
+           FROM app.order_price_lock WHERE id = $1 AND patient_order_id = $2",
+        lock_id,
+        order_id,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_db)
+}

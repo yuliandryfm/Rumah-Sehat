@@ -206,9 +206,28 @@ describe("centang Identitas dicocokkan saat mencatat kehadiran (TD-2700)", () =>
     expect(screen.queryByText(/tanggal dan jam/)).toBeNull();
   });
 
-  test("negatif: sebelum hari pelaksanaan centang nonaktif", async () => {
-    render(<KehadiranPesananKorporat klien={klien({ kehadiran: () => ok({ ...daftar(), recordable: false }) })} pesananId={ID} />);
+  // trace: KEPUTUSAN-4032 (jadwal diundur: peserta yang sudah tercatat Hadir langsung diproses)
+  test("sebelum hari pelaksanaan jadwal yang diundur: hanya peserta yang sudah Hadir dapat dikoreksi", async () => {
+    const catatKehadiran = vi.fn(() => ok<HasilCatatKehadiran>({ recorded_count: 1, unchanged_count: 0 }));
+    render(<KehadiranPesananKorporat klien={klien({ catatKehadiran, kehadiran: () => ok({ ...daftar(), recordable: false }) })} pesananId={ID} />);
     await screen.findByText("Belum hari pelaksanaan");
-    expect(centang("Andi Pratama")?.disabled).toBe(true);
+    expect(screen.getByText(/Peserta yang sudah tercatat Hadir tetap dapat dikoreksi/)).toBeTruthy();
+    // Negatif: peserta yang belum dicatat menunggu hari pelaksanaan.
+    expect(screen.getByRole("combobox", { name: "Kehadiran Bunga Lestari" }).hasAttribute("disabled")).toBe(true);
+    expect(centang("Andi Pratama")?.disabled).toBe(false);
+    expect(centang("Citra Ayu")?.disabled).toBe(false);
+    fireEvent.click(kotakCentang("Citra Ayu"));
+    fireEvent.click(tombolSimpan());
+    await waitFor(() => {
+      expect(catatKehadiran).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  test("negatif: sebelum hari pelaksanaan tanpa peserta Hadir semua isian nonaktif dan tombol simpan tidak tampil", async () => {
+    const belum = daftar([peserta({ participant_ref: REF_BUNGA, full_name: "Bunga Lestari" })]);
+    render(<KehadiranPesananKorporat klien={klien({ kehadiran: () => ok({ ...belum, recordable: false }) })} pesananId={ID} />);
+    await screen.findByText("Kehadiran dapat dicatat mulai hari pelaksanaan pesanan.");
+    expect(screen.getByRole("combobox", { name: "Kehadiran Bunga Lestari" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: /^Simpan kehadiran/ })).toBeNull();
   });
 });

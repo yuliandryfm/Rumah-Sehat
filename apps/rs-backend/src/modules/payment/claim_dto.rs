@@ -122,6 +122,31 @@ impl ClaimSummaryDto {
     }
 }
 
+/// Keputusan klaim bagi pasien (US-807 AC3, AC4).
+#[derive(Serialize, ToSchema)]
+pub(super) struct ClaimDecisionDto {
+    /// Waktu keputusan.
+    pub(super) decided_at: String,
+    /// Kode alasan penolakan (konteks `claim_rejection`); `null` bila klaim disetujui.
+    #[schema(required)]
+    pub(super) reason_code: Option<String>,
+    /// Label alasan penolakan; `null` bila disetujui atau kodenya sudah tidak aktif.
+    #[schema(required)]
+    pub(super) reason_label: Option<String>,
+    /// Keterangan penolakan dari Layanan Pelanggan/Super Admin; `null` bila disetujui atau kunci datanya sudah dimusnahkan.
+    #[schema(required)]
+    pub(super) note: Option<String>,
+}
+
+impl fmt::Debug for ClaimDecisionDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClaimDecisionDto")
+            .field("decided_at", &self.decided_at)
+            .field("reason_code", &self.reason_code)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Detail klaim milik pemanggil.
 #[derive(Serialize, ToSchema)]
 pub(super) struct ClaimDetailDto {
@@ -130,6 +155,9 @@ pub(super) struct ClaimDetailDto {
     /// Alasan klaim; `null` bila kunci datanya sudah dimusnahkan sesuai retensi.
     #[schema(required)]
     pub(super) description: Option<String>,
+    /// Keputusan Layanan Pelanggan/Super Admin; `null` selama klaim Diajukan.
+    #[schema(required)]
+    pub(super) decision: Option<ClaimDecisionDto>,
 }
 
 impl fmt::Debug for ClaimDetailDto {
@@ -145,6 +173,21 @@ impl ClaimDetailDto {
         Ok(Self {
             summary: ClaimSummaryDto::from_view(v.summary)?,
             description: v.description,
+            decision: v
+                .decision
+                .map(|d| {
+                    let (reason_code, reason_label) = match d.reason {
+                        Some((code, label)) => (Some(code), label),
+                        None => (None, None),
+                    };
+                    Ok::<_, DtoError>(ClaimDecisionDto {
+                        decided_at: ts(d.decided_at)?,
+                        reason_code,
+                        reason_label,
+                        note: d.note,
+                    })
+                })
+                .transpose()?,
         })
     }
 }

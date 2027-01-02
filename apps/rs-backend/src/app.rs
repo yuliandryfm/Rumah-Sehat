@@ -867,6 +867,8 @@ mod tests {
             | "patient-payment-method-fees"
             | "patient-refund-queue"
             | "refunds"
+            | "refund-claims"
+            | "refund-claim-rejection-reasons"
             | "partner-obligations"
             | "partner-obligation-reversal-requests"
             | "patient-transactions"
@@ -959,7 +961,9 @@ mod tests {
         // + 5 koreksi kewajiban rekanan (TD-2740, keputusan owner P1/P2 2026-12-28: pembalikan langsung, ajukan
         //   pembalikan, dan pengganti khusus Keuangan; daftar pengajuan Keuangan dan Super Admin; keputusan khusus Super
         //   Admin; aplikasi Umum)
-        assert_eq!(entries.len(), 202);
+        // + 4 klaim refund pasien Layanan Pelanggan atau Super Admin (US-807 AC3-AC5: antrean, detail, keputusan, daftar
+        //   alasan penolakan; wewenang per klaim AB-33 di service; aplikasi Umum)
+        assert_eq!(entries.len(), 206);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             // CR-063: setiap endpoint menyatakan aplikasi Back Office-nya (diperiksa terpisah dari sub-peran di bawah).
@@ -1312,6 +1316,19 @@ mod tests {
                     policy,
                     &Policy::rs_admin(&[authz::AdminSubRole::CustomerService]),
                     "{path}"
+                );
+                continue;
+            }
+            if path.starts_with("/backoffice/v1/refund-claim") {
+                // trace: US-807 AC3, AC5, AB-33 (klaim refund: Layanan Pelanggan, Super Admin untuk klaim tereskalasi;
+                // wewenang per klaim di service `3242`; Keuangan, Verifikator, dan lainnya ditolak)
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&[
+                        authz::AdminSubRole::CustomerService,
+                        authz::AdminSubRole::SuperAdmin
+                    ]),
+                    "{method} {path}"
                 );
                 continue;
             }

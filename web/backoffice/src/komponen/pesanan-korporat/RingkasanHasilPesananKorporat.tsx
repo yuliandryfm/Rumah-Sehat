@@ -47,7 +47,9 @@ function tidakHadirDari(galat: Gagal, kirim: readonly string[]): readonly string
  * server; memilih lagi menggantikan yang berlaku. Daftar peserta memakai daftar kehadiran pesanan (`participant_ref`);
  * pilihan kesimpulan hanya untuk peserta yang tercatat Hadir (KEPUTUSAN-2813), peserta lain menampilkan sebabnya.
  * Sebelum disimpan, pilihan ditinjau di panel konfirmasi karena ringkasan menyangkut data kesehatan. Aturan status, hari
- * pelaksanaan (`3292`, `3293`), dan syarat Hadir (`422` `not_attended`) tetap di server.
+ * pelaksanaan (`3292`, `3293`), dan syarat Hadir (`422` `not_attended`) tetap di server. Sebelum hari pelaksanaan jadwal
+ * berlaku (jadwal diundur sesudah sebagian peserta hadir), peserta yang sudah tercatat Hadir tetap dapat diberi
+ * kesimpulan (KEPUTUSAN-4032); panel hanya menyatakan "belum dapat dicatat" bila belum ada peserta Hadir.
  */
 export function RingkasanHasilPesananKorporat({ klien, pesananId, versiKehadiran = 0 }: RingkasanHasilPesananKorporatProps) {
   const [daftar, setDaftar] = useState<DaftarKehadiran | null>(null);
@@ -185,7 +187,7 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId, versiKehadiran
           <p className="bo-sub">
             Kesimpulan yang sudah tercatat tidak ditampilkan di sini. Memilih lagi untuk peserta yang sama menggantikan kesimpulan yang berlaku.
           </p>
-          {daftar.recordable ? null : (
+          {daftar.recordable || butir.some(hadir) ? null : (
             <Alert variant="info" title="Ringkasan belum dapat dicatat">
               Ringkasan hasil dapat dicatat mulai hari pelaksanaan pesanan.
             </Alert>
@@ -237,7 +239,7 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId, versiKehadiran
                           aria-label={`Kesimpulan ${p.full_name}`}
                           options={OPSI}
                           value={draf[p.participant_ref] ?? ""}
-                          disabled={!daftar.recordable || sibuk}
+                          disabled={sibuk}
                           onChange={(v) => {
                             pilih(p.participant_ref, v);
                           }}
@@ -282,7 +284,7 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId, versiKehadiran
                 Tampilkan lebih banyak
               </Button>
             )}
-            {daftar.recordable && !tanpaHadir ? (
+            {(daftar.recordable && !tanpaHadir) || (!daftar.recordable && butir.some(hadir)) ? (
               <Button
                 disabled={perubahan.length === 0 || sibuk}
                 onClick={(e) => {

@@ -296,6 +296,19 @@ pub fn refund_outcome(succeeded: bool) -> Notification {
     }
 }
 
+/// Klaim refund pasien ditolak Layanan Pelanggan atau Super Admin (US-807 AC4 "pasien diberi tahu alasannya", matriks EP-10
+/// baris "Klaim diputuskan"; kejadian `refund_claim_rejected`). Alasan penolakan TIDAK dimuat di email (catatan bebas
+/// admin dapat memuat data kesehatan, AB-73); pasien membacanya di detail klaim di aplikasi. Tanpa nominal, nama
+/// layanan, atau rekanan. Teks DRAF netral `[TIDAK DIKETAHUI]` (TD-135); wajib diganti teks yang disetujui user sebelum
+/// production.
+pub fn refund_claim_rejected() -> Notification {
+    Notification::from_catalog(
+        "Klaim refund Anda tidak disetujui",
+        "Klaim refund tidak disetujui",
+        "Klaim refund untuk pesanan Anda sudah diperiksa dan tidak disetujui. Buka aplikasi untuk membaca alasannya di detail klaim.",
+    )
+}
+
 /// Label tombol email admin Ruang Sehat (tujuan: `Branding::app_link` pekerja email admin = Back Office).
 pub const ADMIN_BUTTON_LABEL: &str = "Buka Back Office";
 

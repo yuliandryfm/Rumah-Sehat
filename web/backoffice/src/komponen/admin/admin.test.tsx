@@ -657,3 +657,147 @@ describe("tabel kelola admin di ponsel", () => {
     expect(within(staf).getByRole("button", { name: "Ubah sub-peran Staf Sintetis" }).closest("td")?.classList.contains("rs-sel-aksi")).toBe(true);
   });
 });
+
+// trace: bo35 (galat server dialog akun admin lewat PesanGalat; 401 = "Masuk lagi"; 422 isian di bawah isiannya)
+describe("dialog akun admin: galat server lewat PesanGalat (bo35)", () => {
+  const KASUS = [
+    [401, RC.belumLogin, true],
+    [403, RC.tidakDiizinkan, false],
+    [500, undefined, false],
+    [503, undefined, false],
+  ] as const;
+  const g422 = (errors: readonly unknown[]) => Promise.resolve(galatAdmin(422, amplopGalat(RC.dataTidakValid, errors)));
+  const periksaTautan = async (wadah: HTMLElement, judul: string, ada: boolean) => {
+    const alert = (await within(wadah).findByText(judul)).closest<HTMLElement>("[role='alert']") ?? wadah;
+    expect(within(alert).queryByRole("link", { name: "Masuk lagi" }) !== null).toBe(ada);
+    if (ada) {
+      expect(within(alert).getByRole("link", { name: "Masuk lagi" }).getAttribute("href")).toContain("/auth/login?return_to=");
+      expect(alert.textContent).toContain("Sesi Anda berakhir");
+    }
+  };
+
+  async function nonaktifkanDengan(nonaktifkan: KlienAdmin["nonaktifkan"]) {
+    render(<PanelKelolaAdmin csrfToken="csrf" klien={klienUji({ nonaktifkan })} />);
+    await screen.findByText("Staf Sintetis");
+    fireEvent.click(screen.getByRole("button", { name: "Nonaktifkan Staf Sintetis" }));
+    const d = screen.getByRole("alertdialog", { name: "Nonaktifkan Staf Sintetis?" });
+    fireEvent.change(within(d).getByLabelText("Alasan (wajib)"), { target: { value: "Kontrak berakhir" } });
+    fireEvent.click(within(d).getByRole("button", { name: "Nonaktifkan akun" }));
+    return d;
+  }
+
+  async function tambahDengan(buat: KlienAdmin["buat"], verifikator = false) {
+    render(<PanelKelolaAdmin csrfToken="csrf" klien={klienUji({ buat })} />);
+    await screen.findByText("Staf Sintetis");
+    fireEvent.click(screen.getByRole("button", { name: "Tambah admin" }));
+    const d = screen.getByRole("dialog", { name: "Tambah admin" });
+    fireEvent.change(within(d).getByLabelText("Email kerja"), { target: { value: "baru@ruangsehat.example" } });
+    fireEvent.change(within(d).getByLabelText("Nama lengkap"), { target: { value: "Baru Sintetis" } });
+    fireEvent.click(within(d).getByLabelText(verifikator ? "Verifikator" : "Konten"));
+    fireEvent.click(within(d).getByLabelText("Umum"));
+    if (verifikator) fireEvent.change(within(d).getByLabelText(/NIK staf/), { target: { value: NIK_SINTETIS } });
+    fireEvent.click(within(d).getByRole("button", { name: "Kirim undangan" }));
+    return d;
+  }
+
+  test.each(KASUS)("nonaktifkan admin gagal %s: tautan Masuk lagi = %s", async (status, kode, ada) => {
+    const d = await nonaktifkanDengan(() => gagal(status, kode));
+    await periksaTautan(d, "Akun belum dinonaktifkan", ada);
+  });
+
+  test.each(KASUS)("tambah admin gagal %s: tautan Masuk lagi = %s", async (status, kode, ada) => {
+    const d = await tambahDengan(() => gagal(status, kode));
+    await periksaTautan(d, "Admin belum ditambahkan", ada);
+  });
+
+  test.each(KASUS)("ubah aplikasi gagal %s: tautan Masuk lagi = %s", async (status, kode, ada) => {
+    render(<PanelKelolaAdmin csrfToken="csrf" klien={klienUji({ ubahAplikasi: () => gagal(status, kode) })} />);
+    await screen.findByText("Staf Sintetis");
+    fireEvent.click(screen.getByRole("button", { name: "Ubah aplikasi Staf Sintetis" }));
+    const d = screen.getByRole("dialog", { name: "Aplikasi Staf Sintetis" });
+    fireEvent.click(within(d).getByLabelText("Umum"));
+    fireEvent.click(within(d).getByRole("button", { name: "Simpan aplikasi" }));
+    await periksaTautan(d, "Aplikasi tidak diubah", ada);
+  });
+
+  test.each(KASUS)("batalkan undangan gagal %s: tautan Masuk lagi = %s", async (status, kode, ada) => {
+    render(<PanelKelolaAdmin csrfToken="csrf" klien={klienUji({ batalkanUndangan: () => gagal(status, kode) })} />);
+    await screen.findByText("Tunggu Sintetis");
+    fireEvent.click(screen.getByRole("button", { name: "Batalkan undangan Tunggu Sintetis" }));
+    const d = screen.getByRole("alertdialog");
+    fireEvent.click(within(d).getByRole("button", { name: "Batalkan undangan" }));
+    await periksaTautan(d, "Undangan belum dibatalkan", ada);
+  });
+
+  test("nonaktifkan 422 reason: pesan server di bawah isian alasan, tanpa Alert; 422 tanpa isian = galat server", async () => {
+    const nonaktifkan = vi
+      .fn<KlienAdmin["nonaktifkan"]>()
+      .mockImplementationOnce(() => g422([{ field: "reason", code: "invalid", message: "Alasan wajib diisi, maksimal 500 karakter" }]))
+      .mockImplementationOnce(() => gagal(422, RC.dataTidakValid));
+    const d = await nonaktifkanDengan(nonaktifkan);
+    expect(await within(d).findByText("Alasan wajib diisi, maksimal 500 karakter")).toBeTruthy();
+    expect(within(d).getByLabelText("Alasan (wajib)").getAttribute("aria-invalid")).toBe("true");
+    expect(within(d).queryByText("Akun belum dinonaktifkan")).toBeNull();
+    fireEvent.click(within(d).getByRole("button", { name: "Nonaktifkan akun" }));
+    expect(await within(d).findByText("Akun belum dinonaktifkan")).toBeTruthy();
+    expect(within(d).queryByText("Alasan wajib diisi, maksimal 500 karakter")).toBeNull();
+  });
+
+  test("tambah admin 422: email terdaftar dan NIK tampil di bawah isiannya, tanpa Alert galat server", async () => {
+    const d = await tambahDengan(
+      () =>
+        g422([
+          { field: "email", code: "already_registered", message: "Email sudah terdaftar" },
+          { field: "staff_nik", code: "invalid_format", message: "NIK harus 16 digit angka" },
+        ]),
+      true,
+    );
+    const email = within(d).getByLabelText("Email kerja");
+    expect(await within(d).findByText("Email ini sudah dipakai akun admin lain.")).toBeTruthy();
+    expect(email.getAttribute("aria-invalid")).toBe("true");
+    // Dialog panjang: isian bergalat pertama menerima fokus, sehingga tergulir ke layar.
+    await waitFor(() => { expect(document.activeElement).toBe(email); });
+    expect(within(d).getByText("NIK harus 16 digit angka")).toBeTruthy();
+    expect(within(d).queryByText("Admin belum ditambahkan")).toBeNull();
+  });
+
+  test("ubah sub-peran 422 staff_nik di bawah isian NIK; 401 lewat PesanGalat dengan tautan", async () => {
+    const ubahSubPeran = vi
+      .fn<KlienAdmin["ubahSubPeran"]>()
+      .mockImplementationOnce(() => g422([{ field: "staff_nik", code: "invalid_format", message: "NIK harus 16 digit angka" }]))
+      .mockImplementationOnce(() => gagal(401, RC.belumLogin));
+    render(<PanelKelolaAdmin csrfToken="csrf" klien={klienUji({ ubahSubPeran })} />);
+    await screen.findByText("Staf Sintetis");
+    fireEvent.click(screen.getByRole("button", { name: "Ubah sub-peran Staf Sintetis" }));
+    const f = screen.getByRole("form", { name: "Ubah sub-peran Staf Sintetis" });
+    fireEvent.click(within(f).getByLabelText("Verifikator"));
+    fireEvent.change(within(f).getByLabelText(/NIK staf/), { target: { value: NIK_SINTETIS } });
+    fireEvent.click(within(f).getByRole("button", { name: "Simpan" }));
+    expect(await within(f).findByText("NIK harus 16 digit angka")).toBeTruthy();
+    expect(within(f).queryByRole("link", { name: "Masuk lagi" })).toBeNull();
+    fireEvent.change(within(f).getByLabelText(/NIK staf/), { target: { value: NIK_SINTETIS } });
+    fireEvent.click(within(f).getByRole("button", { name: "Simpan" }));
+    expect(await within(f).findByRole("link", { name: "Masuk lagi" })).toBeTruthy();
+  });
+
+  test("ubah sub-peran 422 staff_nik saat isian NIK tidak tampil (data layar basi) tetap menampilkan galat server", async () => {
+    const ubahSubPeran = vi
+      .fn<KlienAdmin["ubahSubPeran"]>()
+      .mockImplementationOnce(() => g422([{ field: "staff_nik", code: "required", message: "NIK wajib" }]));
+    render(<PanelKelolaAdmin csrfToken="csrf" klien={klienUji({ ubahSubPeran })} />);
+    await screen.findByText("Staf Sintetis");
+    fireEvent.click(screen.getByRole("button", { name: "Ubah sub-peran Staf Sintetis" }));
+    const f = screen.getByRole("form", { name: "Ubah sub-peran Staf Sintetis" });
+    fireEvent.click(within(f).getByLabelText("Keuangan"));
+    expect(within(f).queryByLabelText(/NIK staf/)).toBeNull();
+    fireEvent.click(within(f).getByRole("button", { name: "Simpan" }));
+    await waitFor(() => { expect(ubahSubPeran).toHaveBeenCalledTimes(1); });
+    expect((await within(f).findAllByRole("alert")).length).toBeGreaterThan(0);
+  });
+
+  test("klien: isian hanya untuk 422; email terdaftar memakai teks layar", () => {
+    const g = galatAdmin(422, amplopGalat(RC.dataTidakValid, [{ field: "email", code: "already_registered", message: "Email sudah terdaftar" }]));
+    expect(g.isian).toEqual({ email: "Email ini sudah dipakai akun admin lain." });
+    expect(galatAdmin(401, amplopGalat(RC.belumLogin, [{ field: "reason", code: "x", message: "y" }])).isian).toBeUndefined();
+  });
+});

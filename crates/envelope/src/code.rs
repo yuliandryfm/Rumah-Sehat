@@ -839,6 +839,21 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Pesanan ini sudah punya klaim. Satu pesanan hanya dapat diklaim satu kali",
     );
+    /// Layanan Pelanggan atau Super Admin menyetujui klaim refund (US-807 AC3) untuk pesanan yang sudah punya refund lain
+    /// atas pembayarannya (misalnya refund otomatis yang tercatat sesudah klaim diajukan; satu refund per pesanan, AB-36).
+    /// Diperiksa ulang di bawah kunci proyeksi pesanan (TD-2853). Klaim tetap Diajukan dan dapat ditolak. Tanpa efek.
+    pub const REFUND_CLAIM_ORDER_REFUNDED: ResponseCode = ResponseCode::new(
+        "3241",
+        StatusCode::CONFLICT,
+        "Pesanan ini sudah punya refund lain sehingga klaim tidak dapat disetujui. Tolak klaim dengan keterangan yang sesuai",
+    );
+    /// Admin memutuskan klaim refund di luar wewenangnya (US-807 AC3, AC5, AB-33): sebelum batas keputusan PB-05 klaim
+    /// diputuskan Layanan Pelanggan; sesudahnya (tereskalasi) hanya Super Admin. Bergantung waktu, jadi 409; tanpa efek.
+    pub const REFUND_CLAIM_DECIDER_NOT_PERMITTED: ResponseCode = ResponseCode::new(
+        "3242",
+        StatusCode::CONFLICT,
+        "Klaim ini tidak dapat Anda putuskan. Sebelum batas keputusan klaim diputuskan Layanan Pelanggan; sesudahnya hanya Super Admin",
+    );
     /// Pasien membuka ruang sesi konsultasi yang sudah dibayar sebelum waktu mulainya (US-305 AC1, US-306 AC1; PRD §3.5:
     /// bergabung dicatat sesudah waktu mulai tiba). Bergantung waktu, jadi 409; tanpa efek.
     pub const CONSULTATION_ROOM_NOT_OPEN: ResponseCode = ResponseCode::new(
@@ -957,7 +972,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 117] = [
+    pub const MODULE: [ResponseCode; 119] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -1060,6 +1075,8 @@ pub mod codes {
         PARTNER_OBLIGATION_REISSUE_NOT_ALLOWED,
         REFUND_CLAIM_NOT_AVAILABLE,
         REFUND_CLAIM_EXISTS,
+        REFUND_CLAIM_ORDER_REFUNDED,
+        REFUND_CLAIM_DECIDER_NOT_PERMITTED,
         CONSULTATION_ROOM_NOT_OPEN,
         CONSULTATION_SESSION_ENDED,
         PROFILE_CHANGE_CONSENT_WITHDRAWN,

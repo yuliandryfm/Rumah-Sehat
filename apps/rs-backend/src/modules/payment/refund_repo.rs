@@ -63,6 +63,10 @@ pub(super) struct NewRefund<'a> {
     pub(super) refund_case: &'a str,
     pub(super) liability_group: &'a str,
     pub(super) amount_idr: i64,
+    /// Pembuat refund: admin yang menyetujui klaim; `None` untuk refund otomatis (DD A14.1 STD-T).
+    pub(super) created_by: Option<Uuid>,
+    /// Klaim asal refund kasus klaim (DD A14.1, US-807 AC3); `None` untuk kasus lain.
+    pub(super) claim_id: Option<Uuid>,
 }
 
 pub(super) async fn insert_refund(
@@ -71,8 +75,9 @@ pub(super) async fn insert_refund(
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "INSERT INTO app.refund \
-             (id, patient_order_id, payment_receipt_id, payment_attempt_id, refund_case, liability_group, amount_idr) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+             (id, patient_order_id, payment_receipt_id, payment_attempt_id, refund_case, liability_group, amount_idr, \
+              created_by, claim_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
         r.id,
         r.order_id,
         r.receipt_id,
@@ -80,6 +85,8 @@ pub(super) async fn insert_refund(
         r.refund_case,
         r.liability_group,
         r.amount_idr,
+        r.created_by,
+        r.claim_id,
     )
     .execute(conn)
     .await
@@ -146,6 +153,8 @@ pub(super) enum StatusActor {
     System,
     /// Keuangan (memproses ulang refund gagal).
     Finance(Uuid),
+    /// Layanan Pelanggan atau Super Admin yang menyetujui klaim (refund lahir dari keputusan itu, US-807 AC3).
+    ClaimDecider(Uuid),
 }
 
 /// Jalur tulis status satu refund (ADR-008 butir 2).
@@ -185,7 +194,7 @@ impl StatusStore<RefundStatus> for RefundStatusStore<'_> {
     async fn append(&mut self, step: Step<RefundStatus>) -> Result<Appended, RefundRepoError> {
         let (actor_type, actor_account) = match self.actor {
             StatusActor::System => ("system", None),
-            StatusActor::Finance(id) => ("rs_admin", Some(id)),
+            StatusActor::Finance(id) | StatusActor::ClaimDecider(id) => ("rs_admin", Some(id)),
         };
         let n = sqlx::query!(
             "INSERT INTO app.refund_status_event \

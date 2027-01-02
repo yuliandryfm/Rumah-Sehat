@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.claim_escalation (id, created_at, claim_id) VALUES ($1, $2, $3) ON CONFLICT ON CONSTRAINT uq_claim_escalation_claim_id DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7709008889237bc63100af6d506c7c8ebf4e575926efa7210714b1af9f255e09"
+}

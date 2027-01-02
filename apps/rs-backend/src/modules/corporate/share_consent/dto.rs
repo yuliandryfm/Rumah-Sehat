@@ -1,6 +1,6 @@
 //! DTO persetujuan berbagi ringkasan hasil (US-1913).
 
-use super::service::{Decision, ShareConsentView};
+use super::service::{Decision, IdentityStatus, ShareConsentView};
 use crate::modules::corporate::error::CorporateError;
 use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,27 @@ impl From<Decision> for ResultSharingDecisionDto {
         match d {
             Decision::Granted => Self::Granted,
             Decision::Withdrawn => Self::Withdrawn,
+        }
+    }
+}
+
+/// Status identitas akun untuk persetujuan berbagi (TD-2872, KEPUTUSAN-4003). Tidak membedakan identitas yang belum
+/// terverifikasi dari yang tidak cocok dengan data peserta.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ResultSharingIdentityStatusDto {
+    /// Identitas siap: persetujuan dapat diberikan.
+    Ready,
+    /// Verifikasi identitas diperlukan sebelum persetujuan dapat diberikan atau berlaku; arahkan ke verifikasi
+    /// identitas (US-106). Bila identitas sudah "Disetujui", hubungi Layanan Pelanggan.
+    IdentityVerificationRequired,
+}
+
+impl From<IdentityStatus> for ResultSharingIdentityStatusDto {
+    fn from(s: IdentityStatus) -> Self {
+        match s {
+            IdentityStatus::Ready => Self::Ready,
+            IdentityStatus::VerificationRequired => Self::IdentityVerificationRequired,
         }
     }
 }
@@ -88,8 +109,12 @@ pub(super) struct ResultSharingConsentDto {
     /// Perusahaan penerima ringkasan (AC1).
     #[schema(example = "PT Contoh Sintetis")]
     company_name: String,
-    /// `true` hanya bila keputusan terakhir memberi persetujuan; bawaan `false` (AC1).
+    /// `true` hanya bila keputusan terakhir memberi persetujuan DAN persetujuan itu berlaku saat ini (identitas akun
+    /// siap dan akun ini satu-satunya akun tertaut peserta); bawaan `false` (AC1). Persetujuan tersimpan yang belum
+    /// berlaku tetap tampil di `decision` dengan `sharing: false`.
     sharing: bool,
+    /// Status identitas akun untuk persetujuan ini (TD-2872).
+    identity_status: ResultSharingIdentityStatusDto,
     /// Keputusan terakhir; `null` = belum pernah memutuskan.
     #[schema(required)]
     decision: Option<ResultSharingDecisionDto>,
@@ -105,6 +130,7 @@ pub(super) struct ResultSharingConsentDto {
 impl ResultSharingConsentDto {
     pub(super) fn from_view(v: ShareConsentView) -> Result<Self, CorporateError> {
         let sharing = v.sharing();
+        let identity_status = v.identity_status.into();
         let (decision, decided_at, decided_text_version_id) = match v.last {
             Some(d) => (
                 Some(d.decision.into()),
@@ -127,6 +153,7 @@ impl ResultSharingConsentDto {
             corporate_order_id: v.corporate_order_id.hyphenated().to_string(),
             company_name: v.company_name,
             sharing,
+            identity_status,
             decision,
             decided_at,
             decided_text_version_id,

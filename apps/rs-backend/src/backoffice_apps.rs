@@ -15,7 +15,8 @@
 //! 5. Situs Ruang Sehat: konten.
 //! 6. Umum: mutasi bank, rekonsiliasi pembayaran, pengaturan pajak, biaya pembayaran, persetujuan Keuangan,
 //!    penutupan pesanan, penyelesaian kasus, refund pasien manual (TD-1205), tindak lanjut refund dan kewajiban rekanan
-//!    (TD-1942), master jenis layanan, parameter bisnis, audit log, kelola admin.
+//!    (TD-1942), keputusan klaim refund pasien (US-807 bagian 2, wireframe C03; KEPUTUSAN-4029), master
+//!    jenis layanan, parameter bisnis, audit log, kelola admin.
 //!
 //! Pengecualian (dicatat di KEPUTUSAN-1850):
 //! - Tanpa syarat aplikasi (`Session`): profil sesi `GET /me` (menentukan aplikasi dan menu) dan dua ringkasan Beranda
@@ -76,6 +77,8 @@ const BY_PREFIX: &[(&str, AdminApp)] = &[
     // TD-1942: tindak lanjut refund pasien dan kewajiban rekanan oleh Keuangan (US-808 AC2, AC5), satu menu dengan
     // antrean refund manual TD-1205.
     ("refunds", AdminApp::General),
+    // US-807 bagian 2: keputusan klaim refund pasien, satu layar dengan antrean Keuangan (wireframe C03).
+    ("refund-claim", AdminApp::General),
     ("partner-obligations", AdminApp::General),
     ("partner-obligation-reversal-requests", AdminApp::General),
     ("patient-transactions", AdminApp::General),

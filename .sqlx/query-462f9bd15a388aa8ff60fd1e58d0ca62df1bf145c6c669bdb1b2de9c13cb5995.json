@@ -1,0 +1,148 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.id, c.patient_id, c.patient_order_id, c.claim_case, c.created_at, c.data_key_id,\n                  c.decision_due_at, s.status, s.version, s.updated_at AS status_since,\n                  e.created_at AS \"escalated_at?\"\n             FROM app.claim c\n             JOIN app.claim_state s ON s.claim_id = c.id\n             LEFT JOIN app.claim_escalation e ON e.claim_id = c.id\n            WHERE c.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "claim",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "patient_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "claim",
+            "name": "patient_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "patient_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "claim",
+            "name": "patient_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "claim_case",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "claim",
+            "name": "claim_case"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "claim",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "data_key_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "claim",
+            "name": "data_key_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "decision_due_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "claim",
+            "name": "decision_due_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "claim_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "claim_state",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "status_since",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "claim_state",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "escalated_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "claim_escalation",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "462f9bd15a388aa8ff60fd1e58d0ca62df1bf145c6c669bdb1b2de9c13cb5995"
+}

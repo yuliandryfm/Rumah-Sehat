@@ -192,6 +192,28 @@ test("KN-3: hapus dengan alasan wajib, tampil di filter Terhapus, dipulihkan kem
   await expect(dialog.getByText(/Alasan wajib diisi/)).toBeVisible();
   await dialog.getByLabel("Alasan (wajib)").fill(alasan);
   await cuplik(bo, "kn3-dialog-hapus");
+
+  // bo35 negatif: galat server hapus tampil di dalam dialog, alasan tetap. Respons dicegat sekali per kasus supaya
+  // sesi uji tidak benar-benar berakhir: 401 = tautan "Masuk lagi"; 422 `delete_reason` = di bawah isian alasan.
+  const jalurHapus = "**/bff/backoffice/v1/contents/*/delete";
+  const cegat = (status: number, metadata: Record<string, unknown>) =>
+    bo.route(jalurHapus, (r) => r.fulfill({ status, contentType: "application/json", body: JSON.stringify({ metadata, data: {} }) }), { times: 1 });
+  await cegat(401, { rc: RC.belumLogin, message: "Belum login" });
+  await dialog.getByRole("button", { name: "Hapus" }).click();
+  const galatSesi = dialog.getByRole("alert").filter({ hasText: "Konten belum dihapus" });
+  await expect(galatSesi).toContainText("Sesi Anda berakhir");
+  await expect(galatSesi.getByRole("link", { name: "Masuk lagi" })).toHaveAttribute("href", /\/auth\/login\?return_to=/);
+  await expect(dialog.getByLabel("Alasan (wajib)")).toHaveValue(alasan);
+  await expect(bo.getByText("Tidak ada akses")).toHaveCount(0);
+  await cuplik(bo, "kn3-dialog-hapus-401");
+  await cegat(422, { rc: RC.dataTidakValid, message: "Data tidak valid", errors: [{ field: "delete_reason", code: "too_long", message: "Alasan paling banyak 500 karakter" }] });
+  await dialog.getByRole("button", { name: "Hapus" }).click();
+  await expect(dialog.getByText("Alasan paling banyak 500 karakter")).toBeVisible();
+  await expect(dialog.getByLabel("Alasan (wajib)")).toHaveAttribute("aria-invalid", "true");
+  await expect(dialog.getByText("Konten belum dihapus")).toHaveCount(0);
+  await expect(dialog.getByRole("link", { name: "Masuk lagi" })).toHaveCount(0);
+  await cuplik(bo, "kn3-dialog-hapus-422");
+
   await dialog.getByRole("button", { name: "Hapus" }).click();
   await expect(bo.getByText("Konten dihapus. Konten dapat dipulihkan dari filter Terhapus.")).toBeVisible();
   await expect(bo.getByRole("row", { name: new RegExp(judul) })).toHaveCount(0);

@@ -3,6 +3,10 @@
 //!
 //! Cakupan bagian 1: pasien mengajukan klaim RF-07 ("layanan gagal karena gangguan platform Ruang Sehat") untuk pendaftaran
 //! klinik/lab yang sudah dibayar. Kasus RF-06/RF-17 (home visit) dan RF-07/RF-10/RF-16 produk menunggu modulnya.
+//!
+//! Bagian 2: keputusan admin Ruang Sehat (`submitted -> approved | rejected`, sekali, AB-36), wewenang per klaim
+//! ([`may_decide`]: sebelum batas keputusan PB-05 Layanan Pelanggan, sesudahnya hanya Super Admin; AB-33, wireframe C03),
+//! dan keterangan penolakan wajib ([`normalize_rejection_note`], US-807 AC4).
 
 use crate::modules::platform::api::WorkdayEntry;
 use envelope::FieldError;
@@ -92,25 +96,27 @@ impl ClaimStatus {
     }
 }
 
-/// Pelaku transisi klaim. Bagian 1 hanya pengajuan pasien; keputusan Layanan Pelanggan/Super Admin menyusul (US-807
-/// AC3-AC5).
+/// Pelaku transisi klaim (`claim_status_event.actor_type`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Actor {
     /// Pasien pengaju.
     Patient,
+    /// Layanan Pelanggan atau Super Admin Ruang Sehat (US-807 AC3-AC5).
+    Admin,
 }
 
 impl Actor {
     pub(super) const fn actor_type(self) -> &'static str {
         match self {
             Self::Patient => "patient",
+            Self::Admin => "rs_admin",
         }
     }
 }
 
-/// Tabel transisi klaim per pelaku (ADR-008 butir 2): pasien hanya mengajukan (`∅ → submitted`). Keputusan
-/// (`submitted → approved | rejected`) ditambahkan bersama endpoint Layanan Pelanggan; CHECK database sudah menolak
-/// bentuk lain.
+/// Tabel transisi klaim per pelaku (ADR-008 butir 2): pasien hanya mengajukan (`∅ → submitted`); admin Ruang Sehat hanya
+/// memutuskan (`submitted → approved | rejected`, keduanya akhir). Ditegakkan juga CHECK `ck_claim_status_event_shape` dan
+/// trigger rantai versi `tg_claim_status_event_chain`.
 pub(super) struct ClaimRules {
     actor: Actor,
 }
@@ -126,8 +132,88 @@ impl TransitionRules<ClaimStatus> for ClaimRules {
         matches!(
             (self.actor, from, to),
             (Actor::Patient, None, ClaimStatus::Submitted)
+                | (
+                    Actor::Admin,
+                    Some(ClaimStatus::Submitted),
+                    ClaimStatus::Approved | ClaimStatus::Rejected
+                )
         )
     }
+}
+
+/// Keputusan admin atas klaim (US-807 AC3, AC4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Decision {
+    /// Setujui: refund dibuat sesuai matriks dan kewajiban per pihak (AC3).
+    Approve,
+    /// Tolak dengan alasan (AC4).
+    Reject,
+}
+
+impl Decision {
+    pub(super) const fn status(self) -> ClaimStatus {
+        match self {
+            Self::Approve => ClaimStatus::Approved,
+            Self::Reject => ClaimStatus::Rejected,
+        }
+    }
+}
+
+/// Klaim tereskalasi (AB-33, US-807 AC5): sudah ditandai job eskalasi, atau jam server sudah melewati batas keputusan
+/// PB-05 (inklusif 23.59.59 WIB) walau job belum berjalan. Wewenang keputusan tidak bergantung pada jadwal job.
+pub(super) fn is_escalated(
+    now: OffsetDateTime,
+    decision_due_at: OffsetDateTime,
+    escalation_recorded: bool,
+) -> bool {
+    escalation_recorded || now > decision_due_at
+}
+
+/// Wewenang memutuskan klaim (US-807 AC3 "Layanan Pelanggan (atau Super Admin untuk klaim tereskalasi)", AB-33,
+/// wireframe C03 "klaim lewat PB-05 ... hanya dapat diputuskan Super Admin"): sebelum eskalasi Layanan Pelanggan,
+/// sesudahnya hanya Super Admin. Akun yang memegang keduanya memenuhi keduanya.
+pub(super) const fn may_decide(escalated: bool, customer_service: bool, super_admin: bool) -> bool {
+    if escalated {
+        super_admin
+    } else {
+        customer_service
+    }
+}
+
+/// Batas panjang keterangan penolakan klaim (karakter). Angka teknis sama dengan alasan klaim pasien, bukan angka PRD.
+pub(super) const MAX_REJECTION_NOTE_CHARS: usize = MAX_DESCRIPTION_CHARS;
+
+/// Keterangan penolakan (US-807 AC4 "pasien diberi tahu alasannya"; DD A14.7 `note_enc` wajib): wajib, dipangkas, paling
+/// banyak [`MAX_REJECTION_NOTE_CHARS`] karakter, tanpa karakter kendali selain baris baru dan tab.
+pub(super) fn normalize_rejection_note(raw: &str) -> Result<String, FieldError> {
+    const FIELD: &str = "note";
+    let text = raw.trim();
+    if text.is_empty() {
+        return Err(FieldError::new(
+            FIELD,
+            "required",
+            "Keterangan penolakan wajib diisi",
+        ));
+    }
+    if text.chars().count() > MAX_REJECTION_NOTE_CHARS {
+        return Err(FieldError::new(
+            FIELD,
+            "too_long",
+            "Keterangan penolakan terlalu panjang (paling banyak 2000 karakter)",
+        ));
+    }
+    if text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\r' && c != '\t')
+    {
+        return Err(FieldError::new(
+            FIELD,
+            "invalid_format",
+            "Keterangan penolakan memuat karakter yang tidak diizinkan",
+        ));
+    }
+    Ok(text.to_string())
 }
 
 /// Alasan klaim: wajib, dipangkas, paling banyak [`MAX_DESCRIPTION_CHARS`] karakter, tanpa karakter kendali selain baris
@@ -288,6 +374,67 @@ mod tests {
         assert!(!r.allows(Some(ClaimStatus::Submitted), ClaimStatus::Approved));
         assert!(!r.allows(Some(ClaimStatus::Rejected), ClaimStatus::Submitted));
         assert_eq!(Actor::Patient.actor_type(), "patient");
+    }
+
+    // trace: US-807 AC3, AC4 (admin memutuskan klaim Diajukan; keputusan final), ADR-008 butir 2
+    #[test]
+    fn admin_only_decides_submitted_claims_once() {
+        let r = ClaimRules::new(Actor::Admin);
+        assert!(r.allows(Some(ClaimStatus::Submitted), ClaimStatus::Approved));
+        assert!(r.allows(Some(ClaimStatus::Submitted), ClaimStatus::Rejected));
+        assert!(!r.allows(None, ClaimStatus::Submitted));
+        assert!(!r.allows(None, ClaimStatus::Approved));
+        for from in [ClaimStatus::Approved, ClaimStatus::Rejected] {
+            for to in [
+                ClaimStatus::Submitted,
+                ClaimStatus::Approved,
+                ClaimStatus::Rejected,
+            ] {
+                assert!(!r.allows(Some(from), to), "{from:?} -> {to:?}");
+            }
+        }
+        assert_eq!(Actor::Admin.actor_type(), "rs_admin");
+        assert_eq!(Decision::Approve.status(), ClaimStatus::Approved);
+        assert_eq!(Decision::Reject.status(), ClaimStatus::Rejected);
+    }
+
+    // trace: US-807 AC3 (Layanan Pelanggan; Super Admin untuk klaim tereskalasi), AC5, AB-33 (PB-05 habis = eskalasi)
+    #[test]
+    fn escalation_moves_the_decision_from_customer_service_to_super_admin() {
+        let due = datetime!(2027-03-11 23:59:59 +07:00);
+        assert!(!is_escalated(due, due, false));
+        assert!(is_escalated(due + Duration::seconds(1), due, false));
+        assert!(is_escalated(due - Duration::days(1), due, true));
+        // (tereskalasi, Layanan Pelanggan, Super Admin) -> boleh.
+        assert!(may_decide(false, true, false));
+        assert!(!may_decide(false, false, true));
+        assert!(may_decide(true, false, true));
+        assert!(!may_decide(true, true, false));
+        assert!(may_decide(true, true, true) && may_decide(false, true, true));
+        assert!(!may_decide(false, false, false) && !may_decide(true, false, false));
+    }
+
+    // trace: US-807 AC4 (penolakan tanpa alasan tidak dapat disimpan), DD A14.7
+    #[test]
+    fn rejection_note_is_required_trimmed_and_bounded() {
+        assert_eq!(
+            normalize_rejection_note("  Jadwal berjalan normal \n").unwrap(),
+            "Jadwal berjalan normal"
+        );
+        assert_eq!(
+            normalize_rejection_note(" \t ").unwrap_err().code,
+            "required"
+        );
+        assert_eq!(
+            normalize_rejection_note(&"a".repeat(MAX_REJECTION_NOTE_CHARS + 1))
+                .unwrap_err()
+                .code,
+            "too_long"
+        );
+        assert_eq!(
+            normalize_rejection_note("a\u{7}b").unwrap_err().code,
+            "invalid_format"
+        );
     }
 
     // trace: US-807 AC1 (alasan wajib), DD §0.2

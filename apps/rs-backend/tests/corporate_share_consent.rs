@@ -12,6 +12,9 @@
 //! versi teks bukan versi berlaku `409 3106` tanpa efek; isian rusak `422`/`404`; akun pasien lain, akun yang
 //! menolak undangan, pesanan tidak ada, ID rusak `404 3001` yang sama tanpa efek (AC3); HR, admin, tanpa token, token
 //! realm lain `401`; akun nonaktif dan sesi dicabut ditolak; teks draf di production `503`.
+//! Status baca (TD-2872): belum terverifikasi dan tidak cocok sama-sama `identity_verification_required` dengan jawaban
+//! identik (tanpa oracle); persetujuan tersimpan yang tidak dihormati HR (identitas tidak cocok/menunggu, penautan
+//! ganda) tampil `decision: granted` dengan `sharing: false`; nama dan tanggal lahir tidak pernah ke log.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -27,7 +30,8 @@ use common::{
     Resp, TestKeys, token,
 };
 use foundation::{Clock, SystemClock, Uuid, new_id};
-use observability::EnvSource;
+use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
+use observability::{EnvSource, LogLevel};
 use rs_backend::app::{AppServices, AppState};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -925,4 +929,256 @@ async fn only_an_account_with_a_matching_approved_identity_can_grant() {
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.json()["data"]["sharing"], true);
     assert_eq!(w.records(g.order).await.len(), 1);
+}
+
+/// Penangkap application log dan security log thread ini (runtime test satu thread: server uji ikut tertangkap).
+fn capture_logs() -> (MemorySink, MemorySink, tracing::subscriber::DefaultGuard) {
+    let (app, sec) = (MemorySink::default(), MemorySink::default());
+    let layer = JsonLogLayer::new(Component::Api, LogLevel::Info, Arc::new(SystemClock))
+        .with_sinks(
+            Arc::new(app.clone()) as Arc<dyn LogSink>,
+            Arc::new(sec.clone()) as Arc<dyn LogSink>,
+        );
+    (app, sec, set_default_for_test(layer))
+}
+
+impl World {
+    /// ID peserta "Peserta Berbagi 2" (belum dijawab) pesanan fixture `order`.
+    async fn unanswered_peer(&self, order: Uuid) -> Uuid {
+        sqlx::query_scalar(
+            "SELECT corporate_participant_id FROM app.corporate_order_participant \
+             WHERE corporate_order_id = $1 AND full_name = 'Peserta Berbagi 2'",
+        )
+        .bind(order)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Bukti `granted` yang tersimpan LANGSUNG (tanpa API) pada undangan `inv`: meniru persetujuan yang tercatat sebelum
+    /// gerbang identitas ada (data lama), supaya status baca diuji terpisah dari gerbang memberi.
+    async fn legacy_grant(&self, inv: Uuid) {
+        sqlx::query(
+            "INSERT INTO app.corporate_share_consent_record \
+               (id, corporate_client_id, corporate_order_id, corporate_participant_id, corporate_invitation_id, \
+                consent_text_version_id, action, channel, correlation_id) \
+             SELECT $1, i.corporate_client_id, i.corporate_order_id, i.corporate_participant_id, i.id, $2, 'granted', \
+                    'patient_app', $3 \
+               FROM app.corporate_invitation i WHERE i.id = $4",
+        )
+        .bind(new_id())
+        .bind(Uuid::parse_str(TEXT_VERSION).unwrap())
+        .bind(new_id())
+        .bind(inv)
+        .execute(&self.app)
+        .await
+        .unwrap();
+    }
+
+    /// Penautan menyimpang (TD-618): undangan kedua untuk peserta `participant` dengan jawaban `accepted` oleh `p`,
+    /// tanpa proyeksi status (indeks unik `uqp_corp_inv_state_accepted` mencegahnya lewat jalur normal).
+    async fn stray_link(&self, client: Uuid, order: Uuid, participant: Uuid, p: &Patient) {
+        let inv = new_id();
+        self.exec(
+            "INSERT INTO app.corporate_invitation (id, corporate_client_id, corporate_order_id, corporate_participant_id, expires_at) \
+             VALUES ($1, $2, $3, $4, now() + interval '3 days')",
+            &[inv, client, order, participant],
+        )
+        .await;
+        self.exec(
+            "INSERT INTO app.corporate_invitation_response (id, corporate_invitation_id, corporate_client_id, decision, account_id, care_recipient_id) \
+             VALUES ($1, $2, $3, 'accepted', $4, $5)",
+            &[new_id(), inv, client, p.account, p.care_recipient],
+        )
+        .await;
+    }
+}
+
+// trace: TD-2872, KEPUTUSAN-4003 (GET menyatakan "perlu verifikasi identitas" tanpa membedakan belum terverifikasi dari
+// tidak cocok), KEPUTUSAN-4001 / US-1914 AC2b (`sharing` hanya true bila persetujuan dihormati HR: penautan tunggal dan
+// identitas cocok saat dibaca), US-1913 AC1, AC3b; KU-03 (tanpa oracle); ADR-005 (tanpa data pribadi di log atau audit);
+// TD-618 (penautan ganda)
+#[tokio::test(flavor = "current_thread")]
+async fn identity_status_never_reveals_a_mismatch_and_sharing_shows_only_an_honoured_consent() {
+    let w = world(false).await;
+    let grant = body(TEXT_VERSION, "granted");
+    // Lima akun yang persetujuannya tidak akan dihormati, masing-masing dengan persetujuan lama yang tersimpan.
+    let cases = [
+        ("belum mengunggah", "Peserta Berbagi 2", "1990-01-01", None),
+        (
+            "menunggu verifikasi",
+            "Peserta Berbagi 2",
+            "1990-01-01",
+            Some("pending"),
+        ),
+        (
+            "ditolak",
+            "Peserta Berbagi 2",
+            "1990-01-01",
+            Some("rejected"),
+        ),
+        (
+            "nama lain (akun HR)",
+            "Rina Personalia",
+            "1985-02-03",
+            Some("approved"),
+        ),
+        (
+            "tanggal lahir lain",
+            "Peserta Berbagi 2",
+            "1990-01-02",
+            Some("approved"),
+        ),
+    ];
+    let mut refused = Vec::new();
+    for (who, name, birth, status) in cases {
+        let g = w.fixture().await;
+        let peer = w.unanswered_peer(g.order).await;
+        let p = match status {
+            Some(st) => w.verified_patient(name, birth, st).await,
+            None => w.patient_as(name, birth).await,
+        };
+        let inv = w.answered(g.client, g.order, peer, &p, "accepted").await;
+        w.legacy_grant(inv).await;
+        refused.push((who, g, peer, p));
+    }
+    // Cocok, lalu tertaut ganda; dan cocok, lalu identitas kembali menunggu.
+    let ganda = w.fixture().await;
+    let kedua = w
+        .verified_patient("Peserta Berbagi 0", "1990-01-01", "approved")
+        .await;
+    let mundur = w.fixture().await;
+
+    let (app_log, sec_log, guard) = capture_logs();
+    let mut shapes = Vec::new();
+    for (who, g, peer, p) in &refused {
+        let r = w.get(&p.sub, g.order).await;
+        assert_eq!(r.status, 200, "{who}: {}", r.body);
+        assert_eq!(r.header("cache-control"), Some("no-store"));
+        let mut d = r.json()["data"].clone();
+        assert_eq!(
+            d["identity_status"], "identity_verification_required",
+            "{who}: {}",
+            r.body
+        );
+        assert_eq!(d["sharing"], false, "{who}: {}", r.body);
+        assert_eq!(d["decision"], "granted", "{who}: {}", r.body);
+        // Membaca tidak menulis audit (keputusan akunnya sendiri).
+        assert!(w.refusals_of(*peer).await.is_empty(), "{who}");
+        d["corporate_order_id"] = Value::Null;
+        d["company_name"] = Value::Null;
+        d["decided_at"] = Value::Null;
+        shapes.push(d);
+    }
+    // Tanpa oracle: belum terverifikasi dan tidak cocok menghasilkan jawaban yang sama persis.
+    assert!(shapes.windows(2).all(|s| s[0] == s[1]), "{shapes:?}");
+
+    // Cocok: siap; bawaan tidak berbagi; sesudah memberi, berbagi.
+    let r = w.get(&ganda.linked.sub, ganda.order).await;
+    assert_eq!(r.json()["data"]["identity_status"], "ready", "{}", r.body);
+    assert_eq!(r.json()["data"]["sharing"], false);
+    let r = w.put(&ganda.linked.sub, ganda.order, &grant).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["identity_status"], "ready");
+    assert_eq!(r.json()["data"]["sharing"], true);
+    // Akun kedua tertaut ke peserta yang sama (data menyimpang): HR tidak menghormati, jadi tidak tampil berbagi.
+    w.stray_link(ganda.client, ganda.order, ganda.participant, &kedua)
+        .await;
+    let r = w.get(&ganda.linked.sub, ganda.order).await;
+    let d = r.json()["data"].clone();
+    assert_eq!(d["identity_status"], "ready", "{}", r.body);
+    assert_eq!(d["decision"], "granted", "{}", r.body);
+    assert_eq!(d["sharing"], false, "{}", r.body);
+
+    // Identitas kembali "Menunggu verifikasi" (US-105 AC3): perlu verifikasi, tidak berbagi; menarik tetap boleh dan
+    // responsnya membawa status yang sama.
+    let r = w.put(&mundur.linked.sub, mundur.order, &grant).await;
+    assert_eq!(r.json()["data"]["sharing"], true, "{}", r.body);
+    common::identity_request(
+        &w.app,
+        mundur.linked.account,
+        mundur.linked.care_recipient,
+        "pending",
+    )
+    .await;
+    let r = w.get(&mundur.linked.sub, mundur.order).await;
+    let d = r.json()["data"].clone();
+    assert_eq!(
+        d["identity_status"], "identity_verification_required",
+        "{}",
+        r.body
+    );
+    assert_eq!(
+        (d["decision"].clone(), d["sharing"].clone()),
+        (json!("granted"), json!(false))
+    );
+    let r = w
+        .put(
+            &mundur.linked.sub,
+            mundur.order,
+            &body(TEXT_VERSION, "withdrawn"),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["identity_status"],
+        "identity_verification_required"
+    );
+    assert_eq!(r.json()["data"]["sharing"], false);
+    drop(guard);
+
+    // Nama dan tanggal lahir tidak pernah ke application log atau security log.
+    let logs = format!("{}\n{}", app_log.text(), sec_log.text());
+    for secret in [
+        "Peserta Berbagi",
+        "Rina Personalia",
+        "1990-01-01",
+        "1990-01-02",
+        "1985-02-03",
+    ] {
+        assert!(!logs.contains(secret), "{secret}: {logs}");
+    }
+}
+
+// trace: TD-2872, KEPUTUSAN-4001 / US-1914 AC2b (`sharing` = syarat yang sama dengan pembacaan HR), KEPUTUSAN-3106
+// (peserta yang baris snapshot pesanannya dihapus atau dianonimkan tidak lagi terdaftar; ringkasannya tidak tampil ke
+// HR), review kode k37
+/// Persetujuan yang sudah berlaku berhenti tampil `sharing: true` begitu baris snapshot peserta di pesanan dihapus atau
+/// dianonimkan (penanda yang diisi pekerja privasi), karena HR tidak lagi melihat ringkasannya. Keputusan pasien tetap
+/// tampil `granted`; tidak ada data yang ditulis.
+#[tokio::test]
+async fn sharing_is_false_once_the_order_snapshot_row_is_deleted_or_anonymized() {
+    let w = world(false).await;
+    let owner = pool("RS_TEST_DB_OWNER_URL").await;
+    let grant = body(TEXT_VERSION, "granted");
+    for (marker, sql) in [
+        (
+            "dihapus",
+            "UPDATE app.corporate_order_participant SET deleted_at = now(), delete_reason = 'Uji hapus' \
+             WHERE corporate_order_id = $1 AND corporate_participant_id = $2",
+        ),
+        (
+            "dianonimkan",
+            "UPDATE app.corporate_order_participant SET anonymized_at = now() \
+             WHERE corporate_order_id = $1 AND corporate_participant_id = $2",
+        ),
+    ] {
+        let g = w.fixture().await;
+        let r = w.put(&g.linked.sub, g.order, &grant).await;
+        assert_eq!(r.status, 200, "{marker}: {}", r.body);
+        assert_eq!(r.json()["data"]["sharing"], true, "{marker}: {}", r.body);
+        let records = w.records(g.order).await.len();
+        sqlx::query(sql)
+            .bind(g.order)
+            .bind(g.participant)
+            .execute(&owner)
+            .await
+            .unwrap();
+        let r = w.get(&g.linked.sub, g.order).await;
+        assert_eq!(r.status, 200, "{marker}: {}", r.body);
+        let d = r.json()["data"].clone();
+        assert_eq!(d["sharing"], false, "{marker}: {}", r.body);
+        assert_eq!(d["decision"], "granted", "{marker}: {}", r.body);
+        assert_eq!(w.records(g.order).await.len(), records, "{marker}");
+    }
 }

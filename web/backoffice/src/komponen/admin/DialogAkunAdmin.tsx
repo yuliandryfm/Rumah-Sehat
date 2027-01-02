@@ -69,6 +69,24 @@ function PilihanAplikasi({
   );
 }
 
+/** Isian API tambah admin → kunci galat form; `null` bila tidak ada isian yang dikenal (tampil sebagai galat server). */
+const ISIAN_AKUN_BARU: Readonly<Record<string, keyof GalatAkunBaru>> = {
+  email: "email",
+  full_name: "nama",
+  sub_roles: "subPeran",
+  apps: "aplikasi",
+  staff_nik: "nik",
+};
+
+function galatIsianAkunBaru(isian: Readonly<Record<string, string>> | undefined): GalatAkunBaru | null {
+  const g: Partial<Record<keyof GalatAkunBaru, string>> = {};
+  for (const [field, pesan] of Object.entries(isian ?? {})) {
+    const k = ISIAN_AKUN_BARU[field];
+    if (k !== undefined) g[k] ??= pesan;
+  }
+  return Object.keys(g).length === 0 ? null : g;
+}
+
 const alihDaftar = <T,>(d: readonly T[], kode: T, nyala: boolean): readonly T[] => (nyala ? [...d.filter((k) => k !== kode), kode] : d.filter((k) => k !== kode));
 
 /**
@@ -176,6 +194,7 @@ export function DialogTambahAdmin({
   const [galat, setGalat] = useState<GalatAkunBaru>({});
   const [galatServer, setGalatServer] = useState<GalatTampil | null>(null);
   const [kirim, setKirim] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const butuhNik = dipilih.includes("verifier");
   const catatan = catatanPemberitahuan([], dipilih);
 
@@ -196,9 +215,21 @@ export function DialogTambahAdmin({
     setNik("");
     if (r.ok) {
       onSelesai(`Undangan untuk ${email.trim().toLowerCase()} sedang diproses. Email aktivasi terkirim dalam beberapa menit dan berlaku 24 jam.`);
-    } else {
-      setGalatServer(r);
+      return;
     }
+    // Galat isian dari server (422) tampil di bawah isiannya; galat lain, atau 422 tanpa isian yang dikenal, lewat
+    // `PesanGalat` (bo35).
+    const gi = galatIsianAkunBaru(r.isian);
+    if (gi === null) {
+      setGalatServer(r);
+      return;
+    }
+    setGalat(gi);
+    // Dialog panjang: fokus ke isian bergalat pertama supaya galatnya tidak tertinggal di luar layar (pola
+    // `FormBuatPerusahaan`).
+    requestAnimationFrame(() => {
+      formRef.current?.querySelector<HTMLElement>("[aria-invalid='true']")?.focus();
+    });
   };
 
   return (
@@ -220,6 +251,7 @@ export function DialogTambahAdmin({
       }
     >
       <form
+        ref={formRef}
         className="bo-form"
         noValidate
         aria-label="Data admin baru"
@@ -337,14 +369,18 @@ export function DialogNonaktifkanAdmin({
       return;
     }
     setKirim(true);
+    setGalat(null);
     setGalatServer(null);
     const r = await klien.nonaktifkan(akun.account_id, alasan);
     setKirim(false);
     if (r.ok) {
       onSelesai(`Akun ${akun.full_name} dinonaktifkan. Akses ke back office langsung tertutup.`);
-    } else {
-      setGalatServer(r);
+      return;
     }
+    // Galat isian alasan dari server (422 `reason`) tampil di bawah isian alasan; galat lain lewat `PesanGalat` (bo35).
+    const isianAlasan = r.isian?.["reason"];
+    if (isianAlasan === undefined) setGalatServer(r);
+    else setGalat(isianAlasan);
   };
 
   return (

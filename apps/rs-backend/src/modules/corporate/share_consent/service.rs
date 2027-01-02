@@ -18,6 +18,15 @@
 //!    berubah atau versi teksnya berbeda. Keputusan yang sama atas versi yang sama tidak menulis apa pun (idempoten);
 //!    menarik tanpa pernah memberi juga tanpa tulisan (bawaan sudah tidak berbagi, AC1).
 //!
+//! **Status untuk aplikasi (TD-2872, KEPUTUSAN-4003):** `GET` dan respons `PUT` membawa `identity_status`: `ready` bila
+//! identitas penerima layanan penautan pemanggil "Disetujui" dan cocok dengan snapshot peserta, selain itu
+//! `identity_verification_required`. Belum terverifikasi dan tidak cocok sama-sama `identity_verification_required`
+//! (tidak ada oracle cocok/tidak, sama dengan `404` seragam saat memberi). `sharing` = keputusan terakhir memberi DAN
+//! persetujuan itu dihormati pembacaan HR saat ini (`participant_result::consent_gate`: penautan tunggal milik
+//! pemanggil dan identitas cocok, syarat yang sama dengan `result_summary::shared_rows`). Persetujuan yang tersimpan
+//! tetapi tidak dihormati tetap tampil sebagai `decision: granted` (catatan apa yang diputuskan pasien) dengan
+//! `sharing: false` (keadaan efektif); tidak ada data yang ditulis atau dibatalkan. Tanpa kode respons baru.
+//!
 //! Penarikan berlaku ke depan: baris lama tetap, status terkini = baris terbaru (AC2). Status terkini tidak menilai
 //! apakah persetujuan atas versi teks lama tetap berlaku sesudah versi baru terbit: respons memuat versi keduanya
 //! (`decided_text_version_id` dan teks berlaku) dan aturannya ditetapkan pemilik bersama L-18 [TIDAK DIKETAHUI].
@@ -25,7 +34,7 @@
 use super::repo::{self, LinkRow, NewRecord};
 use crate::modules::corporate::error::CorporateError;
 use crate::modules::corporate::order::participant_result::{
-    self as participant_result, IdentityMatch, ParticipantResultError,
+    self as participant_result, ConsentGate, IdentityMatch, ParticipantResultError,
 };
 use crate::modules::privacy::api::{
     ActiveConsentText, ConsentType, DraftPolicy, PrivacyError, active_consent_text,
@@ -96,6 +105,25 @@ pub(super) struct Decided {
     pub(super) at: OffsetDateTime,
 }
 
+/// Status identitas penautan pemanggil untuk aplikasi (TD-2872). Tidak membedakan "belum terverifikasi" dari "tidak
+/// cocok" (KEPUTUSAN-4003).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum IdentityStatus {
+    /// Identitas "Disetujui" dan cocok dengan snapshot peserta: persetujuan dapat diberikan.
+    Ready,
+    /// Belum terverifikasi, menunggu, ditolak, atau tidak cocok: arahkan pasien ke verifikasi identitas.
+    VerificationRequired,
+}
+
+impl IdentityStatus {
+    const fn of(m: IdentityMatch) -> Self {
+        match m {
+            IdentityMatch::Matched => Self::Ready,
+            IdentityMatch::NotVerified | IdentityMatch::Mismatch => Self::VerificationRequired,
+        }
+    }
+}
+
 /// Keadaan persetujuan berbagi satu penautan beserta teks yang berlaku.
 pub(super) struct ShareConsentView {
     pub(super) corporate_order_id: Uuid,
@@ -103,18 +131,23 @@ pub(super) struct ShareConsentView {
     /// `None` = belum pernah memutuskan (tidak berbagi).
     pub(super) last: Option<Decided>,
     pub(super) text: ActiveConsentText,
+    /// Status identitas penautan pemanggil (TD-2872).
+    pub(super) identity_status: IdentityStatus,
+    /// Persetujuan dari penautan pemanggil dihormati pembacaan HR saat ini (`participant_result::consent_gate`).
+    pub(super) honoured: bool,
 }
 
 impl ShareConsentView {
-    /// `true` hanya bila keputusan terakhir memberi persetujuan.
+    /// `true` hanya bila keputusan terakhir memberi persetujuan DAN persetujuan itu dihormati HR saat ini (TD-2872).
     pub(super) fn sharing(&self) -> bool {
-        matches!(
-            self.last,
-            Some(Decided {
-                decision: Decision::Granted,
-                ..
-            })
-        )
+        self.honoured
+            && matches!(
+                self.last,
+                Some(Decided {
+                    decision: Decision::Granted,
+                    ..
+                })
+            )
     }
 }
 
@@ -168,6 +201,27 @@ async fn link(
     })
 }
 
+/// Gerbang persetujuan penautan `l` (identitas dan penautan tunggal), dihitung ulang setiap pemanggilan.
+async fn gate_of(deps: &Deps<'_>, l: &LinkRow) -> Result<ConsentGate, CorporateError> {
+    let mut conn = deps
+        .pool
+        .acquire()
+        .await
+        .map_err(|_| CorporateError::Database)?;
+    participant_result::consent_gate(
+        &mut conn,
+        l.corporate_client_id,
+        l.corporate_order_id,
+        l.corporate_participant_id,
+        l.care_recipient_id,
+    )
+    .await
+    .map_err(|e| match e {
+        ParticipantResultError::Unavailable => CorporateError::Database,
+        ParticipantResultError::Internal(w) => CorporateError::Internal(w),
+    })
+}
+
 /// Teks persetujuan berbagi yang berlaku (langkah 2). Tidak ada versi berlaku = `503` (konfigurasi, bukan masukan).
 async fn current_text(deps: &Deps<'_>) -> Result<ActiveConsentText, CorporateError> {
     active_consent_text(
@@ -192,6 +246,7 @@ pub(super) async fn view(
     corporate_order_id: Uuid,
 ) -> Result<ShareConsentView, CorporateError> {
     let l = link(deps.pool, principal, corporate_order_id).await?;
+    let gate = gate_of(deps, &l).await?;
     let text = current_text(deps).await?;
     let mut conn = deps
         .pool
@@ -208,6 +263,8 @@ pub(super) async fn view(
         company_name: l.company_name,
         last,
         text,
+        identity_status: IdentityStatus::of(gate.identity),
+        honoured: gate.honoured,
     })
 }
 
@@ -286,26 +343,9 @@ async fn require_matching_identity(
     deps: &Deps<'_>,
     principal: &Principal,
     l: &LinkRow,
+    identity: IdentityMatch,
 ) -> Result<(), CorporateError> {
-    let mut conn = deps
-        .pool
-        .acquire()
-        .await
-        .map_err(|_| CorporateError::Database)?;
-    let matched = participant_result::identity_match(
-        &mut conn,
-        l.corporate_client_id,
-        l.corporate_order_id,
-        l.corporate_participant_id,
-        l.care_recipient_id,
-    )
-    .await
-    .map_err(|e| match e {
-        ParticipantResultError::Unavailable => CorporateError::Database,
-        ParticipantResultError::Internal(w) => CorporateError::Internal(w),
-    })?;
-    drop(conn);
-    let reason = match matched {
+    let reason = match identity {
         IdentityMatch::Matched => return Ok(()),
         IdentityMatch::NotVerified => REFUSED_NOT_VERIFIED,
         IdentityMatch::Mismatch => {
@@ -343,8 +383,10 @@ pub(super) async fn decide(
     decision: Decision,
 ) -> Result<ShareConsentView, CorporateError> {
     let l = link(deps.pool, principal, corporate_order_id).await?;
+    // Gerbang dihitung sekali: syarat memberi (identitas) dan status respons (TD-2872). Menarik tidak digerbang.
+    let gate = gate_of(deps, &l).await?;
     if decision == Decision::Granted {
-        require_matching_identity(deps, principal, &l).await?;
+        require_matching_identity(deps, principal, &l, gate.identity).await?;
     }
     let text = current_text(deps).await?;
     if text.version_id != text_version_id {
@@ -441,6 +483,8 @@ pub(super) async fn decide(
         company_name: l.company_name,
         last,
         text,
+        identity_status: IdentityStatus::of(gate.identity),
+        honoured: gate.honoured,
     })
 }
 
@@ -463,5 +507,22 @@ mod tests {
             assert_eq!(Decision::parse(d.as_str()), Some(d));
         }
         assert_eq!(Decision::parse("shared"), None);
+    }
+
+    // trace: TD-2872, KEPUTUSAN-4003 (tanpa oracle: belum terverifikasi dan tidak cocok satu status), US-1913 AC3b
+    #[test]
+    fn unverified_and_mismatched_share_one_identity_status() {
+        assert_eq!(
+            IdentityStatus::of(IdentityMatch::NotVerified),
+            IdentityStatus::of(IdentityMatch::Mismatch)
+        );
+        assert_eq!(
+            IdentityStatus::of(IdentityMatch::Matched),
+            IdentityStatus::Ready
+        );
+        assert_ne!(
+            IdentityStatus::of(IdentityMatch::Mismatch),
+            IdentityStatus::Ready
+        );
     }
 }

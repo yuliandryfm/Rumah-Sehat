@@ -34,6 +34,13 @@ pub(super) fn obligation_reversal_decision() -> Policy {
     Policy::rs_admin(&[AdminSubRole::SuperAdmin])
 }
 
+/// Antrean, detail, dan keputusan klaim refund pasien (US-807 AC3-AC5, AB-33, wireframe C03): Layanan Pelanggan dan Super
+/// Admin. Wewenang per klaim (sebelum eskalasi Layanan Pelanggan, sesudahnya Super Admin) diperiksa di service (`3242`).
+/// Sub-peran lain `403` (tercatat middleware), realm lain `401`.
+pub(super) fn refund_claim_review() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::CustomerService, AdminSubRole::SuperAdmin])
+}
+
 /// Laporan transaksi pasien dan ringkasannya (US-811 AC1; test-plan TC-US-811-2): Keuangan dan Super Admin membaca.
 /// Sub-peran lain `403` (tercatat middleware), realm lain `401`. Layanan Pelanggan (hanya pesanan terkait klaim atau
 /// tiket miliknya) menunggu modul klaim (US-807), jadi belum diberi akses.

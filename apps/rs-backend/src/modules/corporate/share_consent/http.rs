@@ -81,7 +81,9 @@ fn respond(
 
 /// Persetujuan berbagi ringkasan hasil untuk layanan korporat yang Anda tautkan (US-1913 AC1): perusahaan penerima,
 /// teks persetujuan yang berlaku (tujuan dan jenis ringkasan; draf sampai L-18), dan keputusan terakhir Anda. Bawaan
-/// tidak berbagi. Pesanan yang tidak Anda tautkan = `404`.
+/// tidak berbagi. `identity_status` = `identity_verification_required` bila identitas Anda perlu diverifikasi sebelum
+/// persetujuan dapat diberikan atau berlaku; `sharing` hanya `true` bila persetujuan Anda berlaku saat ini. Pesanan
+/// yang tidak Anda tautkan = `404`.
 #[utoipa::path(
     get,
     path = "/patient/v1/corporate-services/{corporate_order_id}/result-sharing-consent",

@@ -34,6 +34,14 @@
 //! hanya melihat "Jadwal diubah" beserta waktunya (sebab adalah catatan internal, pola US-1925 AC9).
 //!
 //! Lokasi pelaksanaan tidak diubah di sini: lokasi adalah bagian pesanan (on-site atau di rekanan), bukan jadwal.
+//!
+//! **Sesudah sebagian peserta tercatat hadir (`[USER]` KEPUTUSAN-4006, TD-2781 butir (c)):** perubahan jadwal tetap
+//! diterima; kehadiran tidak menjadi syarat di sini maupun di penjaga database `fn_co_schedule_change_guard`. Kehadiran
+//! yang sudah tercatat tidak dibatalkan atau diganti (ADR-004): tetap berlaku di rekap HR, ekspor, dan Back Office.
+//! Peserta yang sudah tercatat Hadir langsung diproses (koreksi kehadiran dan ringkasan hasil sebelum hari jadwal baru,
+//! KEPUTUSAN-4032); peserta lain menunggu hari pelaksanaan jadwal berlaku (KEPUTUSAN-3880; `409`
+//! `3291`/`3293`, `attendance.rs`, `result_summary.rs`, migrasi `20261231500000`). Perubahan dan pencatatan berurutan
+//! lewat kunci proyeksi pesanan yang sama.
 
 use super::confirm::ORDER_POLICY;
 use super::domain::CorporateOrderStatus;

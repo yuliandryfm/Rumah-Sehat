@@ -37,6 +37,10 @@
 //! US-807 bagian 1 (`claim*`, DD A14.6-A14.8): pasien mengajukan klaim refund RF-07 untuk pendaftaran klinik/lab yang
 //! sudah dibayar dalam batas PB-15 setelah jadwal berakhir, satu klaim per pesanan, alasan terenkripsi DEK wadah `claim`,
 //! E-08; daftar dan detail klaim beserta batas keputusan PB-05 hari kerja dari kalender hari kerja.
+//! US-807 bagian 2 (`claim_decision`, `claim_admin_http`, DD A14.1 `claim_id`, A14.10): antrean, detail (E-05), dan
+//! keputusan klaim oleh Layanan Pelanggan atau Super Admin (klaim tereskalasi); setuju = refund RF-07 penyebab platform
+//! dan kewajiban rekanan di transaksi yang sama, tolak = kode alasan dan keterangan terenkripsi; eskalasi PB-05 oleh
+//! pekerja refund (AB-33).
 //!
 //! US-811 AC1 dan AC3 (bagian pasien): laporan transaksi pasien Keuangan, ringkasan, dan ekspor CSV beraudit E-12
 //! (`transaction_report*`); hanya membaca, memakai `ordering::api` untuk pesanan dan harga terkunci.
@@ -46,6 +50,8 @@ use authz::PolicyRouter;
 
 pub mod api;
 mod claim;
+mod claim_admin_http;
+mod claim_decision;
 mod claim_domain;
 mod claim_dto;
 mod claim_http;
@@ -108,6 +114,7 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(refund_finance_http::router())
         .merge(obligation_correction_http::router())
         .merge(transaction_report_http::router())
+        .merge(claim_admin_http::router())
 }
 
 /// Rute aplikasi pasien pembayaran pesanan (`openapi/pasien.json`, US-802 slice 2) dan klaim refund (US-807).

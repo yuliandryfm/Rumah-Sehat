@@ -888,6 +888,17 @@ tests = [
   "apps/rs-backend/tests/payment_refund_claim.rs::patient_submits_a_claim_and_sees_its_status_and_decision_deadline",
 ]
 
+# E-05 staf membuka detail klaim dan E-08 keputusan/eskalasi klaim refund (US-807 AC3-AC4, KEPUTUSAN-4025, KEPUTUSAN-4028):
+# kasus dan status klaim, rujukan refund; tenant rekanan, subjek penerima layanan; tanpa keterangan penolakan (PII).
+[[emitter]]
+file = "apps/rs-backend/src/modules/payment/claim_decision.rs"
+codes = ["E05", "E08"]
+tests = [
+  "apps/rs-backend/tests/payment_refund_claim.rs::customer_service_approves_a_claim_and_a_platform_cause_refund_is_created",
+  "apps/rs-backend/tests/payment_refund_claim.rs::rejection_requires_an_active_reason_and_a_note_and_the_patient_reads_it",
+  "apps/rs-backend/tests/payment_refund_claim.rs::overdue_claims_are_escalated_once_and_decided_only_by_super_admin",
+]
+
 [[emitter]]
 file = "apps/rs-backend/src/modules/payment/refund.rs"
 codes = ["E08"]

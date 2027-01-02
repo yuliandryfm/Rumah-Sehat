@@ -66,6 +66,12 @@ pub enum NotificationEvent {
     /// Pendaftaran klinik/lab "Pasien tidak hadir" oleh sistem: pesanan ditutup tanpa refund (US-404 AC3, RF-03,
     /// KEPUTUSAN-1827; KEPUTUSAN-1831: di dalam aplikasi saja). Entitas = pesanan.
     RegistrationNoShow,
+    /// Sesi konsultasi online "Pasien tidak hadir" oleh sistem: tenaga kesehatan sudah bergabung tetapi pasien belum
+    /// bergabung sampai batas PB-02 (atau akhir sesi), pesanan ditutup tanpa refund (US-307 AC2, RF-03). Di dalam
+    /// aplikasi saja, sama dengan [`Self::RegistrationNoShow`] (baris matriks EP-10 "Perubahan status lain"). Kejadian
+    /// tersendiri supaya aplikasi membuka detail pesanan konsultasi. Entitas = pesanan; isi tanpa nama tenaga kesehatan,
+    /// keluhan, atau waktu (AB-73).
+    ConsultationPatientNoShow,
     /// Lab rekanan mengirim hasil lab baru untuk pendaftaran lab (US-901 AC2; matriks EP-10 "Hasil lab tersedia atau
     /// dikoreksi": email dan di dalam aplikasi). Penerima = akun pemilik pesanan (juga untuk anggota keluarga). Entitas =
     /// hasil lab; isi tanpa nama pemeriksaan, nilai, atau rekanan (AB-73).
@@ -84,11 +90,14 @@ pub enum NotificationEvent {
     /// Refund pasien gagal dieksekusi dan masuk antrean Keuangan (US-808 AC2, AB-32, TD-1603; baris matriks yang sama).
     /// Pasien diberi tahu bahwa refund sedang ditangani Ruang Sehat, tanpa kode galat penyedia. Entitas = pesanan.
     RefundFailed,
+    /// Klaim refund pasien ditolak Layanan Pelanggan atau Super Admin (US-807 AC4; matriks EP-10 "Klaim diputuskan":
+    /// email dan di dalam aplikasi). Entitas = klaim; alasan hanya di detail klaim di aplikasi (tidak di email, AB-73).
+    RefundClaimRejected,
 }
 
 impl NotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::IdentityApproved,
         Self::IdentityRejected,
         Self::ComplaintReplied,
@@ -102,11 +111,13 @@ impl NotificationEvent {
         Self::RegistrationCheckedIn,
         Self::RegistrationCompleted,
         Self::RegistrationNoShow,
+        Self::ConsultationPatientNoShow,
         Self::LabResultAvailable,
         Self::LabResultCorrected,
         Self::RefundCreated,
         Self::RefundSucceeded,
         Self::RefundFailed,
+        Self::RefundClaimRejected,
     ];
 
     /// Kode tetap di payload, kunci deduplikasi, dan kolom `event_type`/`template_code` kotak notifikasi.
@@ -125,11 +136,13 @@ impl NotificationEvent {
             Self::RegistrationCheckedIn => "registration_checked_in",
             Self::RegistrationCompleted => "registration_completed",
             Self::RegistrationNoShow => "registration_no_show",
+            Self::ConsultationPatientNoShow => "consultation_patient_no_show",
             Self::LabResultAvailable => "lab_result_available",
             Self::LabResultCorrected => "lab_result_corrected",
             Self::RefundCreated => "refund_created",
             Self::RefundSucceeded => "refund_succeeded",
             Self::RefundFailed => "refund_failed",
+            Self::RefundClaimRejected => "refund_claim_rejected",
         }
     }
 
@@ -154,11 +167,13 @@ impl NotificationEvent {
             | Self::LabResultCorrected
             | Self::RefundCreated
             | Self::RefundSucceeded
-            | Self::RefundFailed => true,
+            | Self::RefundFailed
+            | Self::RefundClaimRejected => true,
             Self::ComplaintReplied
             | Self::RegistrationCheckedIn
             | Self::RegistrationCompleted
-            | Self::RegistrationNoShow => false,
+            | Self::RegistrationNoShow
+            | Self::ConsultationPatientNoShow => false,
         }
     }
 
@@ -178,11 +193,13 @@ impl NotificationEvent {
             | Self::RegistrationCheckedIn
             | Self::RegistrationCompleted
             | Self::RegistrationNoShow
+            | Self::ConsultationPatientNoShow
             | Self::LabResultAvailable
             | Self::LabResultCorrected
             | Self::RefundCreated
             | Self::RefundSucceeded
-            | Self::RefundFailed => true,
+            | Self::RefundFailed
+            | Self::RefundClaimRejected => true,
         }
     }
 
@@ -209,6 +226,7 @@ impl NotificationEvent {
             | Self::RegistrationCheckedIn
             | Self::RegistrationCompleted
             | Self::RegistrationNoShow
+            | Self::ConsultationPatientNoShow
             | Self::RefundCreated
             | Self::RefundSucceeded
             | Self::RefundFailed => "patient_order",
@@ -216,6 +234,7 @@ impl NotificationEvent {
                 "corporate_service"
             }
             Self::LabResultAvailable | Self::LabResultCorrected => "lab_result",
+            Self::RefundClaimRejected => "refund_claim",
         }
     }
 
@@ -227,7 +246,8 @@ impl NotificationEvent {
             Self::ComplaintReplied
             | Self::RegistrationCheckedIn
             | Self::RegistrationCompleted
-            | Self::RegistrationNoShow => None,
+            | Self::RegistrationNoShow
+            | Self::ConsultationPatientNoShow => None,
             Self::DataSubjectRequestCompleted => Some(catalog::data_subject_request_decision(true)),
             Self::DataSubjectRequestRejected => Some(catalog::data_subject_request_decision(false)),
             Self::AppointmentReminder => Some(catalog::appointment_reminder()),
@@ -240,6 +260,7 @@ impl NotificationEvent {
             Self::RefundCreated => Some(catalog::refund_created()),
             Self::RefundSucceeded => Some(catalog::refund_outcome(true)),
             Self::RefundFailed => Some(catalog::refund_outcome(false)),
+            Self::RefundClaimRejected => Some(catalog::refund_claim_rejected()),
         }
     }
 }
@@ -420,6 +441,19 @@ mod tests {
         assert_ne!(e.template(), NotificationEvent::RefundFailed.template());
     }
 
+    // trace: US-807 AC4 (pasien diberi tahu penolakan klaim; alasan dibaca di detail klaim), matriks EP-10 "Klaim
+    // diputuskan" (email dan di dalam aplikasi), AB-73 (alasan tidak di email)
+    #[test]
+    fn refund_claim_rejected_is_sent_by_email_and_in_app_and_opens_the_claim() {
+        let e = NotificationEvent::RefundClaimRejected;
+        assert!(e.sends_email() && e.shows_in_app());
+        assert_eq!(e.code(), "refund_claim_rejected");
+        assert_eq!(NotificationEvent::parse("refund_claim_rejected"), Some(e));
+        assert_eq!(e.target_type(), "refund_claim");
+        assert!(!e.carries_subject());
+        assert_eq!(e.template(), Some(catalog::refund_claim_rejected()));
+    }
+
     // trace: US-1603 AC3 (tanggapan lewat email dan aplikasi), matriks EP-10 "Permintaan hak subjek data ditanggapi"
     #[test]
     fn data_subject_request_events_use_their_own_templates_and_target() {
@@ -519,6 +553,11 @@ mod tests {
             (
                 NotificationEvent::RegistrationNoShow,
                 "registration_no_show",
+            ),
+            // US-307 AC2 (konsultasi): baris matriks yang sama, kode sendiri.
+            (
+                NotificationEvent::ConsultationPatientNoShow,
+                "consultation_patient_no_show",
             ),
         ] {
             assert!(

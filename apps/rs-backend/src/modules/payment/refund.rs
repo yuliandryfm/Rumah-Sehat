@@ -1,7 +1,8 @@
 //! Mesin refund pasien (US-805, US-806, US-808; ADR-015 butir 6, ADR-004). Modul kritis T1 (pembayaran).
 //!
-//! Pembuatan ([`create_patient_cancellation_refund_in_tx`]): dipanggil modul `ordering` di transaksi teraudit
-//! pembatalan pasien sesudah bayar (RF-01, US-805 AC2, US-806 AC1/AC3). Dalam transaksi yang sama: baris `refund` (T),
+//! Pembuatan ([`create_patient_cancellation_refund_in_tx`], [`create_health_worker_no_show_refund_in_tx`]): dipanggil
+//! modul `ordering` di transaksi teraudit pembatalan pasien sesudah bayar (RF-01, US-805 AC2, US-806 AC1/AC3) atau
+//! transisi "Tenaga kesehatan tidak hadir" oleh sistem (RF-04, US-307 AC1/AC3). Dalam transaksi yang sama: baris `refund` (T),
 //! status "Diproses" (riwayat R + proyeksi P), kewajiban rekanan "Terbuka" (AB-34), dan event E-08. Refund tidak pernah
 //! diubah atau dihapus (ADR-004): koreksi hanya lewat status baru (Gagal → Diproses oleh Keuangan, AB-32) atau, bila
 //! kelak perlu, baris pembalik di jurnal. Jurnal refund belum diposting: gerbang keras TD-131.
@@ -168,18 +169,23 @@ pub async fn captured_funds_in_tx(
         }))
 }
 
-/// Masukan pembuatan refund RF-01.
+/// Masukan pembuatan refund otomatis (RF-01, RF-04).
 #[derive(Debug, Clone, Copy)]
-pub struct PatientCancellationRefund {
-    /// Pesanan yang dibatalkan pasien (sudah "Dibatalkan pasien" di transaksi yang sama).
+pub struct AutomaticRefund {
+    /// Pesanan yang baru berpindah status di transaksi yang sama ("Dibatalkan pasien" untuk RF-01, "Tenaga kesehatan
+    /// tidak hadir" untuk RF-04; ditegakkan trigger `fn_refund_guard`).
     pub order_id: Uuid,
     /// Rekanan pelaksana (penanggung kewajiban).
     pub partner_id: Uuid,
     /// Tangkapan dana pesanan.
     pub funds: CapturedFunds,
-    /// Rencana nominal dan kewajiban ([`super::refund_domain::plan_patient_cancellation`]).
+    /// Rencana nominal dan kewajiban ([`super::refund_domain::plan_patient_cancellation`] untuk RF-01,
+    /// [`super::refund_domain::plan_partner_cause_full_refund`] untuk RF-04).
     pub plan: RefundPlan,
 }
+
+/// Masukan refund RF-01 (nama lama, bentuk sama dengan [`AutomaticRefund`]).
+pub type PatientCancellationRefund = AutomaticRefund;
 
 /// Refund yang baru dibuat beserta event audit untuk ditulis pemanggil di transaksinya.
 #[derive(Debug)]
@@ -250,8 +256,132 @@ pub async fn create_patient_cancellation_refund_in_tx(
     context: &AuditContext,
     now: OffsetDateTime,
 ) -> Result<RefundCreated, RefundError> {
+    create_refund_in_tx(
+        conn,
+        RefundSpec {
+            case: RefundCase::PatientCancellation,
+            order_id: input.order_id,
+            partner_id: input.partner_id,
+            funds: input.funds,
+            plan: input.plan,
+            created_by: None,
+            claim_id: None,
+            status_actor: StatusActor::System,
+            audit_actor: Actor::system(),
+        },
+        correlation_id,
+        context,
+        now,
+    )
+    .await
+}
+
+/// Membuat refund RF-04 (seluruh pembayaran, kelompok "Penyebab rekanan") untuk pesanan konsultasi yang baru berpindah
+/// ke "Tenaga kesehatan tidak hadir" oleh sistem, di transaksi pemanggil (US-307 AC1/AC3; trigger DB menolak RF-04 untuk
+/// status lain). Aturan, kewajiban rekanan "Terbuka", E-08, dan pemberitahuan "refund dibuat" sama dengan
+/// [`create_patient_cancellation_refund_in_tx`]; penerimaan dana atau pesanan yang sudah punya refund =
+/// [`RefundError::AlreadyRefunded`] (AB-36).
+pub async fn create_health_worker_no_show_refund_in_tx(
+    conn: &mut PgConnection,
+    input: AutomaticRefund,
+    correlation_id: CorrelationId,
+    context: &AuditContext,
+    now: OffsetDateTime,
+) -> Result<RefundCreated, RefundError> {
+    create_refund_in_tx(
+        conn,
+        RefundSpec {
+            case: RefundCase::HealthWorkerNoShow,
+            order_id: input.order_id,
+            partner_id: input.partner_id,
+            funds: input.funds,
+            plan: input.plan,
+            created_by: None,
+            claim_id: None,
+            status_actor: StatusActor::System,
+            audit_actor: Actor::system(),
+        },
+        correlation_id,
+        context,
+        now,
+    )
+    .await
+}
+
+/// Masukan refund atas klaim yang baru disetujui (US-807 AC3).
+#[derive(Debug, Clone)]
+pub(super) struct ClaimRefund {
+    /// Klaim yang disetujui di transaksi yang sama (trigger DB menolak refund atas klaim yang belum Disetujui).
+    pub(super) claim_id: Uuid,
+    /// Pesanan klaim.
+    pub(super) order_id: Uuid,
+    /// Rekanan pelaksana (penanggung kewajiban rekanan).
+    pub(super) partner_id: Uuid,
+    /// Tangkapan dana pesanan.
+    pub(super) funds: CapturedFunds,
+    /// Rencana nominal dan kewajiban ([`super::refund_domain::plan_platform_cause`]).
+    pub(super) plan: RefundPlan,
+    /// Admin pemutus klaim (pembuat refund, pelaku riwayat versi 1).
+    pub(super) decided_by: Uuid,
+    /// Pelaku audit (admin pemutus beserta sub-perannya).
+    pub(super) audit_actor: Actor,
+}
+
+/// Membuat refund RF-07 (penyebab platform) atas klaim yang baru disetujui, di transaksi keputusan pemanggil (`conn`):
+/// baris `refund` dengan `claim_id`, status "Diproses", kewajiban rekanan "Terbuka" (AB-34), pasien diberi tahu "refund
+/// dibuat" (US-807 AC3). Pesanan yang sudah punya refund = [`RefundError::AlreadyRefunded`]; pemanggil sudah memeriksanya
+/// di bawah kunci proyeksi pesanan, jadi galat ini hanya jaring pengaman UQ (transaksi pemanggil wajib dibatalkan).
+pub(super) async fn create_claim_refund_in_tx(
+    conn: &mut PgConnection,
+    input: ClaimRefund,
+    correlation_id: CorrelationId,
+    context: &AuditContext,
+    now: OffsetDateTime,
+) -> Result<RefundCreated, RefundError> {
+    create_refund_in_tx(
+        conn,
+        RefundSpec {
+            case: RefundCase::PlatformFailureClaim,
+            order_id: input.order_id,
+            partner_id: input.partner_id,
+            funds: input.funds,
+            plan: input.plan,
+            created_by: Some(input.decided_by),
+            claim_id: Some(input.claim_id),
+            status_actor: StatusActor::ClaimDecider(input.decided_by),
+            audit_actor: input.audit_actor,
+        },
+        correlation_id,
+        context,
+        now,
+    )
+    .await
+}
+
+/// Isi satu refund baru (kasus, nominal, pelaku).
+struct RefundSpec {
+    case: RefundCase,
+    order_id: Uuid,
+    partner_id: Uuid,
+    funds: CapturedFunds,
+    plan: RefundPlan,
+    created_by: Option<Uuid>,
+    claim_id: Option<Uuid>,
+    status_actor: StatusActor,
+    audit_actor: Actor,
+}
+
+/// Jalur tulis bersama pembuatan refund: baris `refund`, status "Diproses", kewajiban rekanan "Terbuka" bila ada, event
+/// E-08, dan notifikasi "refund dibuat" ke pemilik pesanan; semuanya di transaksi pemanggil.
+async fn create_refund_in_tx(
+    conn: &mut PgConnection,
+    input: RefundSpec,
+    correlation_id: CorrelationId,
+    context: &AuditContext,
+    now: OffsetDateTime,
+) -> Result<RefundCreated, RefundError> {
     let refund_id = new_id();
-    let case = RefundCase::PatientCancellation;
+    let case = input.case;
     if repo::receipt_refunded(conn, input.funds.receipt_id)
         .await
         .map_err(|e| db_error(&e))?
@@ -268,6 +398,8 @@ pub async fn create_patient_cancellation_refund_in_tx(
             refund_case: case.as_str(),
             liability_group: case.liability_group(),
             amount_idr: input.plan.amount_idr,
+            created_by: input.created_by,
+            claim_id: input.claim_id,
         },
     )
     .await
@@ -275,7 +407,7 @@ pub async fn create_patient_cancellation_refund_in_tx(
     let mut store = RefundStatusStore {
         conn: &mut *conn,
         refund_id,
-        actor: StatusActor::System,
+        actor: input.status_actor,
         reason_code: None,
         correlation_id,
     };
@@ -288,7 +420,7 @@ pub async fn create_patient_cancellation_refund_in_tx(
     let idr = |v: i64| Value::Idr(Idr::new(v));
     let mut events = vec![
         refund_event(
-            Actor::system(),
+            input.audit_actor.clone(),
             context,
             Some(input.partner_id),
             refund_id,
@@ -492,6 +624,8 @@ pub struct RefundSweepReport {
     pub failed: usize,
     /// Notifikasi refund tertunda yang berhasil dikirim ulang putaran ini (TD-1905).
     pub notified: usize,
+    /// Klaim refund yang baru ditandai tereskalasi karena batas keputusan PB-05 lewat (US-807 AC5, AB-33).
+    pub escalated: usize,
 }
 
 enum Fail {
@@ -1022,6 +1156,11 @@ pub async fn sweep_refunds(
         flagged: flag_stale_refunds(pool, clock, batch).await?,
         ..RefundSweepReport::default()
     };
+    // Eskalasi klaim melewati PB-05 (US-807 AC5) berjalan dengan atau tanpa penyedia; galatnya tidak menghentikan putaran.
+    match super::claim_decision::escalate_overdue_claims(pool, clock, batch).await {
+        Ok(n) => report.escalated = n,
+        Err(e) => tracing::warn!(error = %e, "refund_claim_escalation_round_failed"),
+    }
     // Notifikasi tertunda (TD-1905) berjalan dengan atau tanpa penyedia; galatnya tidak menghentikan putaran.
     match retry_refund_notifications(
         pool,
@@ -1083,7 +1222,8 @@ pub async fn run_refund_executor(
                     || r.dispatched > 0
                     || r.settled > 0
                     || r.failed > 0
-                    || r.notified > 0 =>
+                    || r.notified > 0
+                    || r.escalated > 0 =>
             {
                 tracing::info!(
                     flagged = r.flagged,
@@ -1091,6 +1231,7 @@ pub async fn run_refund_executor(
                     settled = r.settled,
                     failed = r.failed,
                     notified = r.notified,
+                    escalated = r.escalated,
                     "refund_round"
                 );
             }

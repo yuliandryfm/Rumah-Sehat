@@ -64,7 +64,8 @@ const tanggalLahir = (iso: string): string => {
  * Pencatatan kehadiran peserta dari laporan klinik pelaksana yang belum terintegrasi (US-1912, KEPUTUSAN-1788) untuk
  * Layanan Pelanggan. Hanya perubahan yang dikirim; status dan konfirmasi identitas yang sama tidak ditulis ulang,
  * koreksi menjadi catatan baru di server. Kehadiran yang dikirim sistem klinik tampil dengan pencatatnya. Mulai hari
- * pelaksanaan saja (server `3291`).
+ * pelaksanaan saja (server `3291`), kecuali koreksi peserta yang sudah tercatat Hadir: sesudah jadwal diundur, barisnya
+ * tetap dapat diubah sebelum hari jadwal baru (KEPUTUSAN-4032); peserta lain menunggu hari jadwal baru.
  *
  * Konfirmasi identitas di lokasi (US-1915 AC4, TD-2700, PT-66 centang eksplisit): kotak "Identitas dicocokkan" hanya
  * untuk pilihan Hadir dan tidak pernah tercentang otomatis untuk catatan Hadir baru; catatan Hadir yang sudah
@@ -190,6 +191,10 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
     );
   }
 
+  // Sebelum hari pelaksanaan jadwal berlaku hanya baris yang sudah tercatat Hadir yang dapat dikoreksi (server `3291`).
+  const dapatDiubah = (p: PesertaKehadiran): boolean => daftar?.recordable === true || p.attendance_status === "attended";
+  const adaHadir = butir.some((p) => p.attendance_status === "attended");
+
   return (
     <section className="bo-panel" aria-labelledby="judul-kehadiran-bo">
       <h2 id="judul-kehadiran-bo">Kehadiran peserta</h2>
@@ -209,7 +214,9 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
           </p>
           {daftar.recordable ? null : (
             <Alert variant="info" title="Belum hari pelaksanaan">
-              Kehadiran dapat dicatat mulai hari pelaksanaan pesanan.
+              {adaHadir
+                ? "Kehadiran peserta lain dapat dicatat mulai hari pelaksanaan pesanan. Peserta yang sudah tercatat Hadir tetap dapat dikoreksi."
+                : "Kehadiran dapat dicatat mulai hari pelaksanaan pesanan."}
             </Alert>
           )}
           {info === null ? null : (
@@ -276,7 +283,7 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
                           aria-label={`Kehadiran ${p.full_name}`}
                           options={PILIHAN.filter((o) => o.value !== "" || p.attendance_status === "not_recorded")}
                           value={nilai}
-                          disabled={!daftar.recordable || sibuk}
+                          disabled={!dapatDiubah(p) || sibuk}
                           onChange={(v) => {
                             pilih(p, v);
                           }}
@@ -287,7 +294,7 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
                             label="Identitas dicocokkan"
                             aria-label={`Identitas dicocokkan: ${p.full_name}`}
                             checked={e.identitas}
-                            disabled={!daftar.recordable || sibuk}
+                            disabled={!dapatDiubah(p) || sibuk}
                             onChange={(ev) => {
                               centang(p, ev.target.checked);
                             }}
@@ -306,7 +313,7 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
                 Tampilkan lebih banyak
               </Button>
             )}
-            {daftar.recordable ? (
+            {daftar.recordable || adaHadir ? (
               <Button loading={sibuk} disabled={perubahan.length === 0} onClick={() => void simpan()}>
                 {perubahan.length === 0 ? "Simpan kehadiran" : `Simpan kehadiran (${String(perubahan.length)})`}
               </Button>

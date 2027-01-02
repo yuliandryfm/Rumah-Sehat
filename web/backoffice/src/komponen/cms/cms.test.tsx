@@ -439,3 +439,122 @@ describe("EditorKonten", () => {
     expect(document.body.textContent).not.toContain(FILE);
   });
 });
+
+// trace: bo35 (galat server hapus konten disimpan sebagai objek dan tampil di dalam dialog lewat PesanGalat; 401 = "Masuk lagi")
+describe("DialogAlasan hapus konten: galat server lewat PesanGalat (bo35)", () => {
+  const KASUS = [
+    [401, RC.belumLogin, true],
+    [403, RC.tidakDiizinkan, false],
+    [500, null, false],
+    [503, null, false],
+  ] as const;
+  const galatHapus = (status: number, kode: string | null) => () => gagal(status, kode === null ? {} : amplopGalat(kode));
+  const ALASAN_PANJANG = [{ field: "delete_reason", code: "too_long", message: "Alasan paling banyak 500 karakter" }];
+
+  async function kirimDariDaftar(hapus: KlienCms["hapus"]) {
+    render(<DaftarKonten csrfToken="c" klien={klienUji({ hapus, daftar: () => ok({ items: [konten()], hasMore: false, nextCursor: null }) })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Hapus" }));
+    const dialog = screen.getByRole("alertdialog");
+    fireEvent.change(within(dialog).getByLabelText("Alasan (wajib)"), { target: { value: "konten usang" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hapus" }));
+    return dialog;
+  }
+
+  async function kirimDariEditor(hapus: KlienCms["hapus"]) {
+    render(<EditorKonten csrfToken="c" kontenId={ID} klien={klienUji({ hapus })} />);
+    await siap();
+    fireEvent.click(screen.getByRole("button", { name: "Hapus" }));
+    const dialog = screen.getByRole("alertdialog");
+    fireEvent.change(within(dialog).getByLabelText("Alasan (wajib)"), { target: { value: "usang" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hapus" }));
+    return dialog;
+  }
+
+  test.each(KASUS)("daftar: hapus gagal %s tampil di dialog (alasan tetap); tautan Masuk lagi = %s", async (status, kode, ada) => {
+    const dialog = await kirimDariDaftar(galatHapus(status, kode));
+    const alert = (await within(dialog).findByText("Konten belum dihapus")).closest<HTMLElement>("[role='alert']") ?? dialog;
+    expect(within(alert).queryByRole("link", { name: "Masuk lagi" }) !== null).toBe(ada);
+    if (ada) {
+      expect(within(alert).getByRole("link", { name: "Masuk lagi" }).getAttribute("href")).toContain("/auth/login?return_to=");
+      expect(alert.textContent).toContain("Sesi Anda berakhir");
+    }
+    // Negatif: 403 hapus tidak mengganti seluruh layar dengan Tidak ada akses, dan alasan yang ditulis tidak hilang.
+    expect(screen.queryByText("Tidak ada akses")).toBeNull();
+    expect(within(dialog).getByLabelText<HTMLTextAreaElement>("Alasan (wajib)").value).toBe("konten usang");
+    expect(screen.queryByText("Tindakan gagal")).toBeNull();
+  });
+
+  test.each(KASUS)("editor: hapus gagal %s tampil di dialog, tidak pindah halaman; tautan Masuk lagi = %s", async (status, kode, ada) => {
+    const dialog = await kirimDariEditor(galatHapus(status, kode));
+    const alert = (await within(dialog).findByText("Konten belum dihapus")).closest<HTMLElement>("[role='alert']") ?? dialog;
+    expect(within(alert).queryByRole("link", { name: "Masuk lagi" }) !== null).toBe(ada);
+    expect(router.replace).not.toHaveBeenCalled();
+    expect(within(dialog).getByLabelText<HTMLTextAreaElement>("Alasan (wajib)").value).toBe("usang");
+  });
+
+  test("daftar: 422 delete_reason tampil di bawah isian alasan, bukan Alert; diubah = hilang; 422 tanpa isian = galat server", async () => {
+    const hapus = vi
+      .fn<KlienCms["hapus"]>()
+      .mockImplementationOnce(() => gagal(422, amplopGalat(RC.dataTidakValid, ALASAN_PANJANG)))
+      .mockImplementationOnce(() => gagal(422, amplopGalat(RC.dataTidakValid)));
+    const dialog = await kirimDariDaftar(hapus);
+    const isian = within(dialog).getByLabelText("Alasan (wajib)");
+    expect(await within(dialog).findByText("Alasan paling banyak 500 karakter")).toBeTruthy();
+    expect(isian.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(isian.getAttribute("aria-describedby") ?? "")?.textContent).toContain("Alasan paling banyak 500 karakter");
+    expect(within(dialog).queryByText("Konten belum dihapus")).toBeNull();
+    expect(within(dialog).queryByRole("link", { name: "Masuk lagi" })).toBeNull();
+    fireEvent.change(isian, { target: { value: "konten usang lagi" } });
+    expect(within(dialog).queryByText("Alasan paling banyak 500 karakter")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hapus" }));
+    expect(await within(dialog).findByText("Konten belum dihapus")).toBeTruthy();
+    expect(within(dialog).queryByText("Alasan paling banyak 500 karakter")).toBeNull();
+  });
+
+  test("daftar: galat hapus konten A tidak terbawa ke dialog konten B", async () => {
+    const daftar = vi.fn<KlienCms["daftar"]>(() =>
+      ok({ items: [konten(), konten({ content_id: "01a2cbf8-a600-7000-8000-0000000000b2", title: "Kebijakan Privasi" })], hasMore: false, nextCursor: null }),
+    );
+    render(<DaftarKonten csrfToken="c" klien={klienUji({ hapus: () => gagal(500, {}), daftar })} />);
+    const tombolHapus = await screen.findAllByRole("button", { name: "Hapus" });
+    expect(tombolHapus).toHaveLength(2);
+    const [hapusA, hapusB] = tombolHapus as [HTMLElement, HTMLElement];
+    fireEvent.click(hapusA);
+    let dialog = screen.getByRole("alertdialog");
+    fireEvent.change(within(dialog).getByLabelText("Alasan (wajib)"), { target: { value: "konten usang" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hapus" }));
+    expect(await within(dialog).findByText("Konten belum dihapus")).toBeTruthy();
+    fireEvent.click(hapusB);
+    dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).getByRole("heading").textContent).toContain("Kebijakan Privasi");
+    expect(within(dialog).queryByText("Konten belum dihapus")).toBeNull();
+    expect(within(dialog).getByLabelText<HTMLTextAreaElement>("Alasan (wajib)").value).toBe("");
+  });
+
+  test.each([404, 409])("daftar: hapus gagal %s memuat ulang daftar; judul dialog tetap walau barisnya hilang", async (status) => {
+    const daftar = vi
+      .fn<KlienCms["daftar"]>()
+      .mockImplementationOnce(() => ok({ items: [konten()], hasMore: false, nextCursor: null }))
+      .mockImplementation(() => ok({ items: [], hasMore: false, nextCursor: null }));
+    render(<DaftarKonten csrfToken="c" klien={klienUji({ hapus: () => gagal(status, {}), daftar })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Hapus" }));
+    const dialog = screen.getByRole("alertdialog");
+    const judul = within(dialog).getByRole("heading").textContent;
+    fireEvent.change(within(dialog).getByLabelText("Alasan (wajib)"), { target: { value: "konten usang" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hapus" }));
+    expect(await within(dialog).findByText("Konten belum dihapus")).toBeTruthy();
+    await waitFor(() => { expect(screen.queryByRole("table")).toBeNull(); });
+    expect(judul).toContain(konten().title);
+    expect(within(dialog).getByRole("heading").textContent).toBe(judul);
+  });
+
+  test("editor: 422 delete_reason di bawah isian alasan; Batal menutup dan membersihkan galat", async () => {
+    const dialog = await kirimDariEditor(() => gagal(422, amplopGalat(RC.dataTidakValid, ALASAN_PANJANG)));
+    expect(await within(dialog).findByText("Alasan paling banyak 500 karakter")).toBeTruthy();
+    expect(within(dialog).queryByText("Konten belum dihapus")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Batal" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Hapus" }));
+    expect(within(screen.getByRole("alertdialog")).queryByText("Alasan paling banyak 500 karakter")).toBeNull();
+  });
+});

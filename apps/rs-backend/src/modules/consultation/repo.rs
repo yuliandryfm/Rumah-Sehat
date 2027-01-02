@@ -257,3 +257,21 @@ pub(super) async fn patient_attendance_of_orders(
     .fetch_all(conn)
     .await
 }
+
+/// Dari pesanan `order_ids`, yang sesinya sudah mulai pada `now` (`scheduled_start_at <= now`), urut ID pesanan (calon
+/// job ketidakhadiran US-307 dan "Selesai" US-305 AC4/US-306 AC3; keputusan diambil pemanggil di bawah kunci pesanan).
+pub(super) async fn started_sessions(
+    conn: &mut PgConnection,
+    order_ids: &[Uuid],
+    now: OffsetDateTime,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT s.patient_order_id FROM app.consultation_session s \
+          WHERE s.patient_order_id = ANY($1::uuid[]) AND s.scheduled_start_at <= $2 \
+          ORDER BY s.patient_order_id",
+        order_ids,
+        now,
+    )
+    .fetch_all(conn)
+    .await
+}

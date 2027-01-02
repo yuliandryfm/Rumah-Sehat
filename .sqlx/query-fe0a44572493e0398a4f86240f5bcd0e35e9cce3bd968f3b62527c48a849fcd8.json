@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.patient_order_id FROM app.consultation_session s WHERE s.patient_order_id = ANY($1::uuid[]) AND s.scheduled_start_at <= $2 ORDER BY s.patient_order_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "patient_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "consultation_session",
+            "name": "patient_order_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fe0a44572493e0398a4f86240f5bcd0e35e9cce3bd968f3b62527c48a849fcd8"
+}

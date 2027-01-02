@@ -150,17 +150,19 @@ pub async fn patient_orders_with_active_instruction(
 }
 pub use super::patient_payment_sink::PatientPaymentSink;
 pub use super::reference::{GatewayOrderRef, InvalidOrderRef, PaymentChannel, classify};
-/// Mesin refund pasien (US-805, US-806, US-808): pembuatan RF-01 di transaksi pembatalan, eksekusi, PB-19, tampilan pasien.
+/// Mesin refund pasien (US-805, US-806, US-808, US-307): pembuatan RF-01 di transaksi pembatalan dan RF-04 di transaksi
+/// "Tenaga kesehatan tidak hadir", eksekusi, PB-19, tampilan pasien.
 pub use super::refund::{
-    CapturedFunds, PatientCancellationRefund, PatientRefundStatus, PatientRefundSummary,
-    RefundCreated, RefundError, RefundSettings, RefundStep, RefundSweepReport,
-    captured_funds_in_tx, confirm_with_provider, create_patient_cancellation_refund_in_tx,
+    AutomaticRefund, CapturedFunds, PatientCancellationRefund, PatientRefundStatus,
+    PatientRefundSummary, RefundCreated, RefundError, RefundSettings, RefundStep,
+    RefundSweepReport, captured_funds_in_tx, confirm_with_provider,
+    create_health_worker_no_show_refund_in_tx, create_patient_cancellation_refund_in_tx,
     execute_refund, flag_stale_refunds, patient_order_refunds, requeue_failed_refund,
     run_refund_executor, sweep_refunds,
 };
 pub use super::refund_domain::{
-    LockedPriceFacts, PlanError, RefundPlan, RefundStatus, plan_patient_cancellation,
-    refund_eligible,
+    LockedPriceFacts, PlanError, RefundPlan, RefundStatus, plan_partner_cause_full_refund,
+    plan_patient_cancellation, refund_eligible,
 };
 pub use super::refund_gateway::{
     RefundAnswer, RefundGateway, RefundRequest, SimulatedRefund, SimulatedRefundGateway,

@@ -307,3 +307,95 @@ describe("model dan klien", () => {
     }
   });
 });
+
+// trace: bo35 (galat server kedua dialog akun pasien lewat PesanGalat; 401 = "Masuk lagi"; 422 `reason` di bawah isian alasan)
+describe("dialog akun pasien: galat server lewat PesanGalat (bo35)", () => {
+  const KASUS = [
+    [401, RC.belumLogin, true],
+    [403, RC.tidakDiizinkan, false],
+    [500, null, false],
+    [503, null, false],
+  ] as const;
+  const badan = (kode: string | null, errors?: readonly unknown[]) => (kode === null ? {} : amplopGalat(kode, errors));
+  const ALASAN = [{ field: "reason", code: "invalid", message: "Alasan wajib diisi, maksimal 500 karakter" }];
+
+  async function bukaStatus(o: Partial<KlienAkunPasien>, tombol: string) {
+    render(<PanelAkunPasien csrfToken="csrf" klien={klienUji(o)} />);
+    cariEmail();
+    fireEvent.click(await screen.findByRole("button", { name: tombol }));
+    const dialog = screen.getByRole("alertdialog");
+    fireEvent.change(within(dialog).getByLabelText("Alasan (wajib)"), { target: { value: "Laporan penyalahgunaan" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: tombol }));
+    return dialog;
+  }
+
+  async function bukaAturUlang(aturUlangVerifikasi: KlienAkunPasien["aturUlangVerifikasi"]) {
+    render(<PanelAkunPasien csrfToken="csrf" layananPelanggan klien={klienUji({ aturUlangVerifikasi })} />);
+    cariEmail();
+    fireEvent.click(await screen.findByRole("button", { name: "Atur ulang verifikasi WhatsApp" }));
+    const dialog = screen.getByRole("alertdialog");
+    fireEvent.change(within(dialog).getByLabelText("Alasan (wajib)"), { target: { value: "Ponsel hilang" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Kirim tautan konfirmasi" }));
+    return dialog;
+  }
+
+  const periksaTautan = async (dialog: HTMLElement, judul: string, ada: boolean) => {
+    const alert = (await within(dialog).findByText(judul)).closest<HTMLElement>("[role='alert']") ?? dialog;
+    expect(within(alert).queryByRole("link", { name: "Masuk lagi" }) !== null).toBe(ada);
+    if (ada) {
+      expect(within(alert).getByRole("link", { name: "Masuk lagi" }).getAttribute("href")).toContain("/auth/login?return_to=");
+      expect(alert.textContent).toContain("Sesi Anda berakhir");
+    }
+  };
+
+  test.each(KASUS)("nonaktifkan gagal %s: tautan Masuk lagi = %s", async (status, kode, ada) => {
+    const dialog = await bukaStatus({ nonaktifkan: () => Promise.resolve(galatAkunPasien(status, badan(kode), "nonaktifkan")) }, "Nonaktifkan akun");
+    await periksaTautan(dialog, "Akun belum dinonaktifkan", ada);
+  });
+
+  test.each(KASUS)("aktifkan kembali gagal %s: tautan Masuk lagi = %s", async (status, kode, ada) => {
+    const dialog = await bukaStatus(
+      {
+        cari: () => ok([akun({ status: "inactive", deactivation_state: "completed" })]),
+        aktifkan: () => Promise.resolve(galatAkunPasien(status, badan(kode), "aktifkan")),
+      },
+      "Aktifkan kembali",
+    );
+    await periksaTautan(dialog, "Akun belum diaktifkan kembali", ada);
+  });
+
+  test.each(KASUS)("atur ulang verifikasi gagal %s: tautan Masuk lagi = %s", async (status, kode, ada) => {
+    const dialog = await bukaAturUlang(() => Promise.resolve(galatAturUlang(status, badan(kode))));
+    await periksaTautan(dialog, "Tautan belum dikirim", ada);
+  });
+
+  test("nonaktifkan 422 reason: pesan server di bawah isian alasan, tanpa Alert; 422 tanpa isian = galat server", async () => {
+    const nonaktifkan = vi
+      .fn<KlienAkunPasien["nonaktifkan"]>()
+      .mockImplementationOnce(() => Promise.resolve(galatAkunPasien(422, badan(RC.dataTidakValid, ALASAN), "nonaktifkan")))
+      .mockImplementationOnce(() => Promise.resolve(galatAkunPasien(422, badan(RC.dataTidakValid), "nonaktifkan")));
+    const dialog = await bukaStatus({ nonaktifkan }, "Nonaktifkan akun");
+    const isian = within(dialog).getByLabelText("Alasan (wajib)");
+    expect(await within(dialog).findByText("Alasan wajib diisi, maksimal 500 karakter")).toBeTruthy();
+    expect(isian.getAttribute("aria-invalid")).toBe("true");
+    expect(within(dialog).queryByText("Akun belum dinonaktifkan")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Nonaktifkan akun" }));
+    expect(await within(dialog).findByText("Akun belum dinonaktifkan")).toBeTruthy();
+    expect(within(dialog).queryByText("Alasan wajib diisi, maksimal 500 karakter")).toBeNull();
+    expect(within(dialog).queryByRole("link", { name: "Masuk lagi" })).toBeNull();
+  });
+
+  test("atur ulang 422 reason: pesan server di bawah isian alasan, tanpa Alert", async () => {
+    const dialog = await bukaAturUlang(() => Promise.resolve(galatAturUlang(422, badan(RC.dataTidakValid, ALASAN))));
+    expect(await within(dialog).findByText("Alasan wajib diisi, maksimal 500 karakter")).toBeTruthy();
+    expect(within(dialog).getByLabelText("Alasan (wajib)").getAttribute("aria-invalid")).toBe("true");
+    expect(within(dialog).queryByText("Tautan belum dikirim")).toBeNull();
+  });
+
+  test("klien: isian hanya untuk 422; status lain tanpa isian", () => {
+    expect(galatAkunPasien(422, badan(RC.dataTidakValid, ALASAN)).isian).toEqual({ reason: "Alasan wajib diisi, maksimal 500 karakter" });
+    expect(galatAturUlang(422, badan(RC.dataTidakValid, ALASAN)).isian).toEqual({ reason: "Alasan wajib diisi, maksimal 500 karakter" });
+    expect(galatAkunPasien(401, badan(RC.belumLogin, ALASAN)).isian).toBeUndefined();
+    expect(galatAturUlang(500, badan(null)).isian).toBeUndefined();
+  });
+});

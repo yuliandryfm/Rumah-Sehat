@@ -4,7 +4,8 @@
 -- terdaftar di tabel-app-a19.sql. Berkas ini memeriksa struktur khusus dan perilaku dengan role sungguhan: rantai
 -- koreksi lurus (ADR-004), FK komposit ke snapshot peserta dan tenant (ADR-028), penjaga status pesanan, hari layanan,
 -- dan rekanan pelaksana (ADR-014 butir 3). Satu transaksi yang di-ROLLBACK. Data sintetis. Migrasi 20261227410000
--- (US-1915 AC4, UP-87): identity_confirmed hanya untuk status attended (ck_co_attendance_identity_confirmed).
+-- (US-1915 AC4, UP-87): identity_confirmed hanya untuk status attended (ck_co_attendance_identity_confirmed). Migrasi
+-- 20261231500000 (KEPUTUSAN-4032): sebelum hari jadwal berlaku hanya koreksi baris berlaku Hadir.
 
 -- 1. Struktur khusus.
 SELECT pg_temp.uji_nol('A20 US-1912: komentar kelas T, hak persis rs_app S,I, FK persis, CHECK/UQ persis, index persis, trigger persis',
@@ -149,6 +150,17 @@ INSERT INTO app.corporate_order_state (corporate_order_id, status, version, corp
   ('00000000-0000-7000-8000-0000000a6f5a', 'scheduled', 3, '00000000-0000-7000-8000-0000000a6f11');
 INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, email, birth_date) VALUES
   (gen_random_uuid(), '00000000-0000-7000-8000-0000000a6f5a', '00000000-0000-7000-8000-0000000a6f11', '00000000-0000-7000-8000-0000000a6f61', 'Peserta Hadir 61', 'hadir-61@contoh.invalid', DATE '1990-01-01');
+-- O5 sesudah jadwal diundur (KEPUTUSAN-4032: peserta yang sudah tercatat Hadir langsung diproses): P62
+-- tercatat Hadir dan P63 Tidak hadir pada hari jadwal lama (ditulis sebelum jadwal diundur; fixture replica).
+INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, email, birth_date) VALUES
+  ('00000000-0000-7000-8000-0000000a6f63', '00000000-0000-7000-8000-0000000a6f11', 'Peserta Hadir 63', 'hadir-63@contoh.invalid', DATE '1990-01-01');
+INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, email, birth_date)
+SELECT gen_random_uuid(), '00000000-0000-7000-8000-0000000a6f55', '00000000-0000-7000-8000-0000000a6f11', p, 'Peserta Hadir ' || right(p::text, 2),
+       'hadir-' || right(p::text, 2) || '@contoh.invalid', DATE '1990-01-01'
+  FROM unnest(ARRAY['00000000-0000-7000-8000-0000000a6f62', '00000000-0000-7000-8000-0000000a6f63']::uuid[]) p;
+INSERT INTO app.corporate_order_attendance (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, recorded_by, correlation_id) VALUES
+  ('00000000-0000-7000-8000-0000000a6f81', '00000000-0000-7000-8000-0000000a6f55', '00000000-0000-7000-8000-0000000a6f62', '00000000-0000-7000-8000-0000000a6f11', 'attended', 'backoffice', '00000000-0000-7000-8000-0000000a6f02', gen_random_uuid()),
+  ('00000000-0000-7000-8000-0000000a6f82', '00000000-0000-7000-8000-0000000a6f55', '00000000-0000-7000-8000-0000000a6f63', '00000000-0000-7000-8000-0000000a6f11', 'absent', 'backoffice', '00000000-0000-7000-8000-0000000a6f02', gen_random_uuid());
 SET LOCAL session_replication_role = origin;
 
 SELECT pg_temp.uji_boleh('A20 US-1912: Layanan Pelanggan mencatat hadir (baris pertama) sejak hari layanan', 'rs_api',
@@ -180,6 +192,27 @@ SELECT pg_temp.uji_tolak('A20 NEG KEPUTUSAN-1791: jadwal dimundurkan tiga hari l
   '23514', 'ck_co_attendance_service_day');
 SELECT pg_temp.uji_tolak('A20 NEG KEPUTUSAN-1791: jadwal dimundurkan menolak pencatatan rekanan pelaksana', 'rs_api',
   'INSERT INTO app.corporate_order_attendance (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, partner_id, correlation_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a6f55'', ''00000000-0000-7000-8000-0000000a6f61'', ''00000000-0000-7000-8000-0000000a6f11'', ''absent'', ''partner'', ''00000000-0000-7000-8000-0000000a6f21'', gen_random_uuid())',
+  '23514', 'ck_co_attendance_service_day');
+-- Jadwal diundur sesudah sebagian peserta hadir (KEPUTUSAN-4032, migrasi 20261231500000): sebelum hari
+-- jadwal berlaku hanya baris berlaku Hadir peserta yang sama yang dapat dikoreksi.
+SELECT pg_temp.uji_boleh('A20 jadwal diundur: rekanan pelaksana mengoreksi baris berlaku Hadir sebelum hari jadwal baru', 'rs_api',
+  'INSERT INTO app.corporate_order_attendance (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, identity_confirmed, source, partner_id, previous_id, correlation_id) VALUES (''00000000-0000-7000-8000-0000000a6f84'', ''00000000-0000-7000-8000-0000000a6f55'', ''00000000-0000-7000-8000-0000000a6f62'', ''00000000-0000-7000-8000-0000000a6f11'', ''attended'', true, ''partner'', ''00000000-0000-7000-8000-0000000a6f21'', ''00000000-0000-7000-8000-0000000a6f81'', gen_random_uuid())', 1);
+SELECT pg_temp.uji_tolak('A20 NEG jadwal diundur: pengganti baris Hadir yang sudah digantikan (bukan baris berlaku)', 'rs_api',
+  'INSERT INTO app.corporate_order_attendance (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, recorded_by, previous_id, correlation_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a6f55'', ''00000000-0000-7000-8000-0000000a6f62'', ''00000000-0000-7000-8000-0000000a6f11'', ''absent'', ''backoffice'', ''00000000-0000-7000-8000-0000000a6f02'', ''00000000-0000-7000-8000-0000000a6f81'', gen_random_uuid())',
+  '23505', 'uq_co_attendance_previous');
+SELECT pg_temp.uji_tolak('A20 NEG jadwal diundur: baris Hadir peserta lain tidak membuka pencatatan peserta ini', 'rs_api',
+  'INSERT INTO app.corporate_order_attendance (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, recorded_by, previous_id, correlation_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a6f55'', ''00000000-0000-7000-8000-0000000a6f63'', ''00000000-0000-7000-8000-0000000a6f11'', ''attended'', ''backoffice'', ''00000000-0000-7000-8000-0000000a6f02'', ''00000000-0000-7000-8000-0000000a6f84'', gen_random_uuid())',
+  '23514', 'ck_co_attendance_service_day');
+SELECT pg_temp.uji_tolak('A20 NEG ADR-028 jadwal diundur: baris Hadir dengan perusahaan lain', 'rs_api',
+  'INSERT INTO app.corporate_order_attendance (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, recorded_by, previous_id, correlation_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a6f55'', ''00000000-0000-7000-8000-0000000a6f62'', ''00000000-0000-7000-8000-0000000a6f12'', ''absent'', ''backoffice'', ''00000000-0000-7000-8000-0000000a6f02'', ''00000000-0000-7000-8000-0000000a6f84'', gen_random_uuid())',
+  '23514', 'ck_co_attendance_order_status');
+SELECT pg_temp.uji_boleh('A20 jadwal diundur: Layanan Pelanggan mengoreksi baris berlaku Hadir menjadi Tidak hadir', 'rs_api',
+  'INSERT INTO app.corporate_order_attendance (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, recorded_by, previous_id, correlation_id) VALUES (''00000000-0000-7000-8000-0000000a6f85'', ''00000000-0000-7000-8000-0000000a6f55'', ''00000000-0000-7000-8000-0000000a6f62'', ''00000000-0000-7000-8000-0000000a6f11'', ''absent'', ''backoffice'', ''00000000-0000-7000-8000-0000000a6f02'', ''00000000-0000-7000-8000-0000000a6f84'', gen_random_uuid())', 1);
+SELECT pg_temp.uji_tolak('A20 NEG jadwal diundur: baris berlaku kini Tidak hadir, koreksi menunggu hari jadwal baru', 'rs_api',
+  'INSERT INTO app.corporate_order_attendance (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, recorded_by, previous_id, correlation_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a6f55'', ''00000000-0000-7000-8000-0000000a6f62'', ''00000000-0000-7000-8000-0000000a6f11'', ''attended'', ''backoffice'', ''00000000-0000-7000-8000-0000000a6f02'', ''00000000-0000-7000-8000-0000000a6f85'', gen_random_uuid())',
+  '23514', 'ck_co_attendance_service_day');
+SELECT pg_temp.uji_tolak('A20 NEG jadwal diundur: peserta Tidak hadir di hari lama tidak dapat dikoreksi rekanan sebelum hari jadwal baru', 'rs_api',
+  'INSERT INTO app.corporate_order_attendance (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, partner_id, previous_id, correlation_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a6f55'', ''00000000-0000-7000-8000-0000000a6f63'', ''00000000-0000-7000-8000-0000000a6f11'', ''attended'', ''partner'', ''00000000-0000-7000-8000-0000000a6f21'', ''00000000-0000-7000-8000-0000000a6f82'', gen_random_uuid())',
   '23514', 'ck_co_attendance_service_day');
 SELECT pg_temp.uji_tolak('A20 NEG TD-2816: pesanan Terjadwal tanpa jadwal awal dan tanpa revisi (Back Office)', 'rs_api',
   'INSERT INTO app.corporate_order_attendance (id, corporate_order_id, corporate_participant_id, corporate_client_id, status, source, recorded_by, correlation_id) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a6f5a'', ''00000000-0000-7000-8000-0000000a6f61'', ''00000000-0000-7000-8000-0000000a6f11'', ''attended'', ''backoffice'', ''00000000-0000-7000-8000-0000000a6f02'', gen_random_uuid())',

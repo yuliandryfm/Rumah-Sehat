@@ -2,7 +2,7 @@
 
 import { Alert, Badge, Button, Card, Icon, RingkasPonsel } from "@rs/ui";
 import Link from "next/link";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { buatKlienCms, type Gagal, type KlienCms } from "../../lib/cms/klien.ts";
 import {
   LABEL_HALAMAN,
@@ -23,7 +23,7 @@ import {
   type Konten,
   type StatusTampil,
 } from "../../lib/cms/model.ts";
-import { DialogAlasan } from "./DialogAlasan.tsx";
+import { DialogAlasan, TANPA_GALAT_HAPUS, pisahGalatHapus, type GalatHapus } from "./DialogAlasan.tsx";
 import { LayarTanpaAkses } from "./LayarTanpaAkses.tsx";
 import { Halaman } from "../Halaman.tsx";
 import { PesanGalat } from "../PesanGalat.tsx";
@@ -76,7 +76,11 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
   const [berikut, setBerikut] = useState<string | null>(null);
   const [galat, setGalat] = useState<Gagal | null>(null);
   const [info, setInfo] = useState<string | null>(null);
-  const [hapusId, setHapusId] = useState<string | null>(null);
+  // Judul disimpan saat dialog dibuka: 404/409 memuat ulang daftar dan barisnya bisa hilang (bo35).
+  const [sasaranHapus, setSasaranHapus] = useState<{ readonly id: string; readonly judul: string } | null>(null);
+  const [galatHapus, setGalatHapus] = useState<GalatHapus>(TANPA_GALAT_HAPUS);
+  // Sasaran dialog hapus yang sedang terbuka: balasan kiriman lama tidak boleh menempel di dialog konten lain (review bo36).
+  const sasaranHapusAktif = useRef<string | null>(null);
   const [sibuk, setSibuk] = useState(false);
   // Ponsel (TD-2506): empat filter dilipat di balik satu tombol supaya daftar langsung terlihat; desktop selalu terbuka.
   const [filterTerbuka, setFilterTerbuka] = useState(false);
@@ -111,15 +115,23 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
   if (galat?.status === 403) return <LayarTanpaAkses />;
 
   const hapus = async (alasan: string) => {
-    if (hapusId === null) return;
+    if (sasaranHapus === null) return;
+    const id = sasaranHapus.id;
     setSibuk(true);
-    const h = await api.hapus(hapusId, alasan);
+    setGalatHapus(TANPA_GALAT_HAPUS);
+    const h = await api.hapus(id, alasan);
     setSibuk(false);
     if (!h.ok) {
-      setGalat(h);
+      if (sasaranHapusAktif.current !== id) return;
+      // Galat hapus tampil di dalam dialog (alasan tetap); konten yang sudah berubah (404/409) memuat ulang daftar.
+      setGalatHapus(pisahGalatHapus(h));
+      if (h.status === 404 || h.status === 409) await muat();
       return;
     }
-    setHapusId(null);
+    if (sasaranHapusAktif.current === id) {
+      sasaranHapusAktif.current = null;
+      setSasaranHapus(null);
+    }
     setInfo("Konten dihapus. Konten dapat dipulihkan dari filter Terhapus.");
     await muat();
   };
@@ -149,7 +161,6 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
     halaman === "" ? null : `Halaman situs: ${LABEL_HALAMAN[halaman]}`,
     jenis === "" ? null : `Jenis: ${LABEL_JENIS[jenis]}`,
   ].filter((f): f is string => f !== null);
-  const target = item?.find((k) => k.content_id === hapusId);
 
   return (
     <Halaman
@@ -189,13 +200,21 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
           <PesanGalat galat={galat} />
         </Alert>
       )}
-      {hapusId === null ? null : (
+      {sasaranHapus === null ? null : (
         <DialogAlasan
-          judul={`Hapus konten "${target?.title ?? ""}"?`}
+          key={sasaranHapus.id}
+          judul={`Hapus konten "${sasaranHapus.judul}"?`}
           penjelasan="Konten tidak tampil lagi di kanal terpilih dan dapat dipulihkan dari filter Terhapus. Tindakan ini dicatat."
           labelAksi="Hapus"
           sibuk={sibuk}
-          onBatal={() => { setHapusId(null); }}
+          galat={galatHapus.umum}
+          judulGalat="Konten belum dihapus"
+          galatIsian={galatHapus.isian}
+          onBatal={() => {
+            sasaranHapusAktif.current = null;
+            setSasaranHapus(null);
+            setGalatHapus(TANPA_GALAT_HAPUS);
+          }}
           onKirim={(a) => void hapus(a)}
         />
       )}
@@ -295,7 +314,9 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
                           <Button
                             variant="text"
                             onClick={() => {
-                              setHapusId(k.content_id);
+                              sasaranHapusAktif.current = k.content_id;
+                              setGalatHapus(TANPA_GALAT_HAPUS);
+                              setSasaranHapus({ id: k.content_id, judul: k.title });
                             }}
                           >
                             Hapus

@@ -2058,7 +2058,9 @@ async fn recording_accepts_only_participants_currently_attended() {
 // trace: TD-2760, KEPUTUSAN-1791, KEPUTUSAN-1789, US-1914 AC6. Hari layanan pencatatan ringkasan mengikuti jadwal
 // berlaku (revisi terakhir perubahan jadwal) di aplikasi dan di penjaga database (migrasi `20261228500000`), ke dua
 // arah: jadwal dimajukan membuka pencatatan sebelum tanggal jadwal awal, jadwal dimundurkan menutupnya walau tanggal
-// jadwal awal sudah lewat (aplikasi `409 3293`, sisipan langsung role runtime ditolak `ck_co_result_summary_service_day`).
+// jadwal awal sudah lewat (aplikasi `409 3293`, sisipan langsung role runtime ditolak `ck_co_result_summary_service_day`)
+// untuk peserta tanpa kehadiran atau Tidak hadir, sedangkan peserta yang sudah tercatat Hadir langsung diproses
+// (KEPUTUSAN-4032).
 #[tokio::test]
 async fn recording_follows_the_latest_schedule_revision_in_both_directions() {
     let w = world().await;
@@ -2093,13 +2095,62 @@ async fn recording_follows_the_latest_schedule_revision_in_both_directions() {
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(w.summary_rows(earlier.order).await.len(), 1);
 
-    // Dimundurkan: jadwal awal kemarin (kehadiran sudah dicatat), revisi 1 minggu depan.
+    // Dimundurkan: jadwal awal kemarin (kehadiran sebagian sudah dicatat), revisi 1 minggu depan. Keputusan owner
+    // 2027-01-01: peserta yang sudah tercatat Hadir langsung diproses; peserta Tidak hadir dan tanpa kehadiran menunggu
+    // hari jadwal baru (`409 3293`, juga bila dicampur dengan peserta Hadir), tanpa efek.
     let later = w.invoice(&c).await;
     w.pay(&c, &later).await;
     w.schedule_at(&c, &later, cs_id, "-1 day").await;
     let l1 = w.member(&c, later.order, "Kartika Jadwal", None).await;
-    w.attend(&cs, later.order, &[(l1, "attended")]).await;
+    let l2 = w.member(&c, later.order, "Lukas Jadwal", None).await;
+    let l3 = w.member(&c, later.order, "Mira Jadwal", None).await;
+    w.attend(&cs, later.order, &[(l1, "attended"), (l2, "absent")])
+        .await;
     w.move_schedule(&c, &later, cs_id, 7).await;
+    for records in [
+        json!([record(l3, "fit")]),
+        json!([record(l2, "fit")]),
+        json!([record(l1, "fit"), record(l3, "temporarily_unfit")]),
+    ] {
+        let r = w
+            .post(
+                "admin",
+                &cs,
+                &path_record(later.order),
+                &json!({ "records": records }),
+            )
+            .await;
+        assert_eq!((r.status, rc(&r)), (409, "3293".into()), "{}", r.body);
+    }
+    assert!(w.summary_rows(later.order).await.is_empty());
+    // Lapis kedua: sisipan langsung role runtime melewati aplikasi. Peserta tanpa kehadiran ditolak penjaga database;
+    // peserta Hadir lolos penjaga (penjaga BEFORE INSERT berjalan sebelum FK DEK diperiksa: DEK yang tidak ada lalu
+    // ditolak FK, bukti penjaga tidak menolak).
+    for (m, constraint) in [
+        (l3, "ck_co_result_summary_service_day"),
+        (l2, "ck_co_result_summary_service_day"),
+        (l1, "fk_co_result_summary_data_key_id_id"),
+    ] {
+        let err = sqlx::query(
+            "INSERT INTO app.corporate_result_summary \
+                 (id, corporate_order_id, corporate_participant_id, corporate_client_id, summary_enc, data_key_id, \
+                  recorded_by, correlation_id) \
+             VALUES ($1, $2, $3, $4, decode(repeat('01', 40), 'hex'), $5, $6, $7)",
+        )
+        .bind(new_id())
+        .bind(later.order)
+        .bind(m.participant)
+        .bind(c.client)
+        .bind(new_id())
+        .bind(cs_id)
+        .bind(new_id())
+        .execute(&w.app)
+        .await
+        .unwrap_err();
+        let db = err.as_database_error().expect("galat database");
+        assert_eq!(db.constraint(), Some(constraint), "{err}");
+    }
+    assert!(w.summary_rows(later.order).await.is_empty());
     let r = w
         .post(
             "admin",
@@ -2108,34 +2159,21 @@ async fn recording_follows_the_latest_schedule_revision_in_both_directions() {
             &json!({"records": [record(l1, "fit")]}),
         )
         .await;
-    assert_eq!((r.status, rc(&r)), (409, "3293".into()), "{}", r.body);
-    // Lapis kedua: sisipan langsung role runtime melewati aplikasi tetap ditolak penjaga database (penjaga BEFORE INSERT
-    // berjalan sebelum FK DEK diperiksa, jadi DEK tidak perlu ada).
-    let id = new_id();
-    let err = sqlx::query(
-        "INSERT INTO app.corporate_result_summary \
-             (id, corporate_order_id, corporate_participant_id, corporate_client_id, summary_enc, data_key_id, \
-              recorded_by, correlation_id) \
-         VALUES ($1, $2, $3, $4, decode(repeat('01', 40), 'hex'), $5, $6, $7)",
-    )
-    .bind(id)
-    .bind(later.order)
-    .bind(l1.participant)
-    .bind(c.client)
-    .bind(new_id())
-    .bind(cs_id)
-    .bind(new_id())
-    .execute(&w.app)
-    .await
-    .unwrap_err();
-    let db = err.as_database_error().expect("galat database");
-    assert_eq!(db.code().as_deref(), Some("23514"), "{err}");
-    assert_eq!(
-        db.constraint(),
-        Some("ck_co_result_summary_service_day"),
-        "{err}"
-    );
-    assert!(w.summary_rows(later.order).await.is_empty());
+    assert_eq!(r.status, 200, "{}", r.body);
+    let rows = w.summary_rows(later.order).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, l1.participant);
+    // Koreksi ringkasan peserta Hadir juga sebelum hari baru (baris pengganti).
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path_record(later.order),
+            &json!({"records": [record(l1, "fit_with_notes")]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(w.summary_rows(later.order).await.len(), 2);
 }
 
 // trace: TD-2816, TD-2817 (fungsi bersama app.fn_co_effective_schedule), US-1914, KEPUTUSAN-1789, KEPUTUSAN-1791
@@ -2192,15 +2230,17 @@ async fn a_scheduled_order_without_any_schedule_rejects_summaries_at_the_gate_an
     assert!(w.summary_rows(b.order).await.is_empty());
 }
 
-// trace: US-1914, KEPUTUSAN-1789, KEPUTUSAN-1791 (pola TD-2781)
+// trace: US-1914, KEPUTUSAN-1789, KEPUTUSAN-1791 (pola TD-2781), KEPUTUSAN-2813, KEPUTUSAN-4032
+// (peserta yang sudah tercatat Hadir langsung diproses sebelum hari jadwal yang diundur)
 /// Jadwal dimundurkan dan di-commit SAAT pencatat ringkasan menunggu kunci proyeksi pesanan. Gerbang aplikasi
 /// (`att::lock_order_gate`) membaca jadwal dengan snapshot sebelum menunggu, jadi masih melihat jadwal lama (hari
-/// layanan sudah tiba); penjaga database `fn_co_result_summary_guard` berjalan di pernyataan INSERT dengan snapshot baru
-/// dan menolak. Jawabannya tetap `409 3293` (bukan `3005`), tanpa baris ringkasan. Urutan dibuat pasti dengan transaksi
-/// eksplisit: pengubah jadwal memegang kunci, test menunggu sampai pencatat terbukti menunggu (`pg_blocking_pids`), baru
-/// pengubah di-commit.
+/// layanan sudah tiba); penjaga database `fn_co_result_summary_guard` berjalan di pernyataan INSERT dengan snapshot baru.
+/// Kedua lapis memakai syarat yang sama, jadi hasilnya konsisten: peserta tanpa kehadiran Hadir ditolak penjaga
+/// (`ck_co_result_summary_service_day`), sedangkan ringkasan peserta yang sudah tercatat Hadir diterima (Back Office
+/// `200`). Urutan dibuat pasti dengan transaksi eksplisit: pengubah jadwal memegang kunci, test menunggu sampai pencatat
+/// terbukti menunggu (`pg_blocking_pids`), baru pengubah di-commit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_schedule_postponed_while_the_recorder_waits_for_the_lock_is_rejected_by_the_database_guard()
+async fn a_schedule_postponed_while_the_recorder_waits_for_the_lock_stays_consistent_with_the_database_guard()
  {
     let w = world().await;
     let c = w.company().await;
@@ -2209,11 +2249,13 @@ async fn a_schedule_postponed_while_the_recorder_waits_for_the_lock_is_rejected_
     w.pay(&c, &b).await;
     w.schedule_at(&c, &b, cs_id, "-1 day").await;
     let m = w.member(&c, b.order, "Lestari Ringkas", None).await;
+    let n = w.member(&c, b.order, "Nadia Ringkas", None).await;
     w.attend(&cs, b.order, &[(m, "attended")]).await;
 
     // 1. Mekanisme di tingkat SQL: gerbang dengan kunci (bentuk sama dengan `attendance.rs::lock_order_gate`) yang
-    //    menunggu pengubah jadwal mengembalikan jadwal lama, lalu sisipan ditolak penjaga database (penjaga BEFORE
-    //    INSERT berjalan sebelum FK DEK diperiksa, jadi DEK tidak perlu ada).
+    //    menunggu pengubah jadwal mengembalikan jadwal lama, lalu penjaga database menilai jadwal baru: peserta tanpa
+    //    kehadiran ditolak; peserta Hadir lolos penjaga (penjaga BEFORE INSERT berjalan sebelum FK DEK diperiksa, jadi
+    //    DEK yang tidak ada ditolak FK sesudahnya).
     let (hold, holder) =
         common::pending_corporate_reschedule(&w.app, b.order, c.client, cs_id, 7).await;
     let mut recorder = w.app.begin().await.unwrap();
@@ -2230,32 +2272,40 @@ async fn a_schedule_postponed_while_the_recorder_waits_for_the_lock_is_rejected_
         Some(true),
         "gerbang membaca jadwal lama (snapshot sebelum menunggu)"
     );
-    let err = sqlx::query(
-        "INSERT INTO app.corporate_result_summary \
-             (id, corporate_order_id, corporate_participant_id, corporate_client_id, summary_enc, data_key_id, \
-              recorded_by, correlation_id) \
-         VALUES ($1, $2, $3, $4, decode(repeat('01', 40), 'hex'), $5, $6, $7)",
-    )
-    .bind(new_id())
-    .bind(b.order)
-    .bind(m.participant)
-    .bind(c.client)
-    .bind(new_id())
-    .bind(cs_id)
-    .bind(new_id())
-    .execute(&mut *recorder)
-    .await
-    .unwrap_err();
-    let db = err.as_database_error().expect("galat database");
-    assert_eq!(db.code().as_deref(), Some("23514"), "{err}");
-    assert_eq!(
-        db.constraint(),
-        Some("ck_co_result_summary_service_day"),
-        "{err}"
-    );
+    for (who, constraint) in [
+        (n, "ck_co_result_summary_service_day"),
+        (m, "fk_co_result_summary_data_key_id_id"),
+    ] {
+        sqlx::query("SAVEPOINT sisip")
+            .execute(&mut *recorder)
+            .await
+            .unwrap();
+        let err = sqlx::query(
+            "INSERT INTO app.corporate_result_summary \
+                 (id, corporate_order_id, corporate_participant_id, corporate_client_id, summary_enc, data_key_id, \
+                  recorded_by, correlation_id) \
+             VALUES ($1, $2, $3, $4, decode(repeat('01', 40), 'hex'), $5, $6, $7)",
+        )
+        .bind(new_id())
+        .bind(b.order)
+        .bind(who.participant)
+        .bind(c.client)
+        .bind(new_id())
+        .bind(cs_id)
+        .bind(new_id())
+        .execute(&mut *recorder)
+        .await
+        .unwrap_err();
+        let db = err.as_database_error().expect("galat database");
+        assert_eq!(db.constraint(), Some(constraint), "{err}");
+        sqlx::query("ROLLBACK TO SAVEPOINT sisip")
+            .execute(&mut *recorder)
+            .await
+            .unwrap();
+    }
     recorder.rollback().await.unwrap();
 
-    // 2. Back Office: Layanan Pelanggan mencatat ringkasan selagi jadwal dimundurkan.
+    // 2. Back Office: Layanan Pelanggan mencatat ringkasan peserta Hadir selagi jadwal dimundurkan: diterima.
     w.move_schedule(&c, &b, cs_id, -1).await;
     let (hold, holder) =
         common::pending_corporate_reschedule(&w.app, b.order, c.client, cs_id, 7).await;
@@ -2267,13 +2317,14 @@ async fn a_schedule_postponed_while_the_recorder_waits_for_the_lock_is_rejected_
         hold.commit().await.unwrap();
     };
     let (r, ()) = tokio::join!(request, release);
-    assert_eq!((r.status, rc(&r)), (409, "3293".into()), "{}", r.body);
-    assert!(w.summary_rows(b.order).await.is_empty());
-
-    // Jadwal kembali ke hari layanan yang sudah tiba: pencatatan berjalan (penolakan tadi bukan kunci yang macet).
-    w.move_schedule(&c, &b, cs_id, -1).await;
-    let r = w.post("admin", &cs, &path, &body).await;
     assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(w.summary_rows(b.order).await.len(), 1);
+
+    // 3. Kehadiran peserta itu dikoreksi menjadi Tidak hadir selagi jadwal masih diundur (diterima: baris berlaku Hadir),
+    //    lalu ringkasannya menunggu hari jadwal baru (`409 3293`, bukan `422`: hari layanan belum tiba).
+    w.attend(&cs, b.order, &[(m, "absent")]).await;
+    let r = w.post("admin", &cs, &path, &body).await;
+    assert_eq!((r.status, rc(&r)), (409, "3293".into()), "{}", r.body);
     assert_eq!(w.summary_rows(b.order).await.len(), 1);
 }
 
@@ -2619,4 +2670,222 @@ async fn consent_from_an_unverified_or_mismatched_account_never_opens_a_conclusi
     .await;
     let r = w.get("korporat", &c.hr, &path_list(b.order)).await;
     assert_eq!(conclusion_of(&r, mundur), json!("temporarily_unfit"));
+}
+
+// trace: TD-2871 (gerbang identitas ringkasan HR dibaca sekaligus untuk satu halaman/ekspor, semantik tidak berubah);
+// KEPUTUSAN-4001 / US-1914 AC2b (tepat satu akun tertaut, persetujuan terkini dari penautan itu, identitas cocok saat
+// dibaca); temuan keamanan B-1 / AB-87; US-1914 AC1, AC2, AC5; TD-618 (penautan ganda gagal-tertutup); ADR-028 butir 3
+#[tokio::test]
+async fn one_page_and_export_mixing_matched_unverified_mismatched_and_multi_linked_participants() {
+    let w = world().await;
+    let (c, b, cs) = w.scheduled_order().await;
+    let names = [
+        "Ani Campur",
+        "Budi Campur",
+        "Cici Campur",
+        "Dedi Campur",
+        "Euis Campur",
+        "Fajar Campur",
+        "Gita Campur",
+        "Hadi Campur",
+        "Indah Campur",
+        "Joko Campur",
+    ];
+    let mut ms = Vec::new();
+    for n in names {
+        ms.push(w.member(&c, b.order, n, None).await);
+    }
+    let [ani, budi, cici, dedi, euis, fajar, gita, hadi, indah, joko] = ms[..] else {
+        panic!("sepuluh peserta");
+    };
+    // Cocok dan memberi persetujuan lewat API: Ani, Budi, Cici.
+    for m in [ani, budi, cici] {
+        let p = w.linked(&c, b.order, m).await;
+        w.consent(&p, b.order, "granted").await;
+    }
+    // Belum terverifikasi (menunggu; belum mengunggah) dengan persetujuan lama yang tersimpan langsung.
+    let dedi_p = w
+        .linked_as(
+            &c,
+            b.order,
+            dedi,
+            "Dedi Campur",
+            "1990-04-12",
+            Some("pending"),
+        )
+        .await;
+    w.legacy_grant(b.order, dedi, &dedi_p).await;
+    let euis_p = w
+        .linked_as(&c, b.order, euis, "Euis Campur", "1990-04-12", None)
+        .await;
+    w.legacy_grant(b.order, euis, &euis_p).await;
+    // Tidak cocok: akun yang dikuasai HR (nama lain) dan tanggal lahir berbeda.
+    let fajar_p = w
+        .linked_as(
+            &c,
+            b.order,
+            fajar,
+            "Rina Personalia",
+            "1985-02-03",
+            Some("approved"),
+        )
+        .await;
+    w.legacy_grant(b.order, fajar, &fajar_p).await;
+    let gita_p = w
+        .linked_as(
+            &c,
+            b.order,
+            gita,
+            "Gita Campur",
+            "1990-04-13",
+            Some("approved"),
+        )
+        .await;
+    w.legacy_grant(b.order, gita, &gita_p).await;
+    // Tertaut ganda (data menyimpang TD-618: jawaban `accepted` kedua di undangan lain): akun pertama cocok dan memberi
+    // persetujuan lewat API, akun kedua juga cocok; tetap tidak dihormati HR karena tidak tepat satu akun tertaut.
+    let hadi_p = w.linked(&c, b.order, hadi).await;
+    w.consent(&hadi_p, b.order, "granted").await;
+    let hadi_kedua = w.patient_as("Hadi Campur", "1990-04-12").await;
+    common::identity_request(
+        &w.app,
+        hadi_kedua.account,
+        hadi_kedua.care_recipient,
+        "approved",
+    )
+    .await;
+    w.stray_link(&c, b.order, hadi, &hadi_kedua).await;
+    // Tertaut ganda campuran: akun cocok memberi, akun kedua belum mengunggah identitas.
+    let indah_p = w.linked(&c, b.order, indah).await;
+    w.consent(&indah_p, b.order, "granted").await;
+    let indah_kedua = w.patient_as("Indah Campur", "1990-04-12").await;
+    w.stray_link(&c, b.order, indah, &indah_kedua).await;
+    // Cocok tanpa persetujuan.
+    let _joko_p = w.linked(&c, b.order, joko).await;
+
+    let all = [ani, budi, cici, dedi, euis, fajar, gita, hadi, indah, joko];
+    w.attend(&cs, b.order, &all.map(|m| (m, "attended"))).await;
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path_record(b.order),
+            &json!({"records": [
+                record(ani, "fit"), record(budi, "fit_with_notes"), record(cici, "temporarily_unfit"),
+                record(dedi, "fit"), record(euis, "fit"), record(fajar, "fit"), record(gita, "fit"),
+                record(hadi, "fit"), record(indah, "fit"), record(joko, "fit")]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Satu halaman berisi semua peserta: hanya Ani, Budi, Cici terbuka.
+    let page = format!("{}?limit=100", path_list(b.order));
+    let r = w.get("korporat", &c.hr, &page).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["items"].as_array().unwrap().len(), 10);
+    assert_eq!(conclusion_of(&r, ani), json!("fit"));
+    assert_eq!(conclusion_of(&r, budi), json!("fit_with_notes"));
+    assert_eq!(conclusion_of(&r, cici), json!("temporarily_unfit"));
+    for m in [dedi, euis, fajar, gita, hadi, indah, joko] {
+        assert!(conclusion_of(&r, m).is_null(), "{}", r.body);
+    }
+    // E-05 daftar: subjek hanya tiga peserta yang terbuka; tanpa nama, tanggal lahir, atau kesimpulan.
+    let viewed = w
+        .events_of(b.order, "corporate_result_summary_viewed")
+        .await;
+    assert_eq!(viewed.len(), 1, "{viewed:?}");
+    let mut got = subjects(&viewed[0]);
+    got.sort_unstable();
+    let mut want: Vec<String> = [ani, budi, cici]
+        .iter()
+        .map(|m| m.participant.to_string())
+        .collect();
+    want.sort_unstable();
+    assert_eq!(got, want);
+    audit_support::assert_corporate_events_clean(
+        &viewed,
+        &["e_05"],
+        Some(&c.client.to_string()),
+        &["Ani Campur", "Rina Personalia", "1990-04-12", "fit"],
+    );
+
+    // Detail setiap peserta tertutup: bentuk jawaban sama persis (tanpa petunjuk alasan).
+    let mut shapes = Vec::new();
+    for m in [dedi, euis, fajar, gita, hadi, indah, joko] {
+        let r = w
+            .get("korporat", &c.hr, &path_detail(b.order, m.participant))
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let mut d = r.json()["data"].clone();
+        assert!(d["conclusion"].is_null(), "{}", r.body);
+        d["participant_id"] = Value::Null;
+        d["full_name"] = Value::Null;
+        d["employee_number"] = Value::Null;
+        shapes.push(d);
+    }
+    assert!(shapes.windows(2).all(|p| p[0] == p[1]), "{shapes:?}");
+
+    // Ekspor CSV: isi sama dengan daftar.
+    let r = w.get("korporat", &c.hr, &path_export(b.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["content"].as_str().unwrap(),
+        "\u{FEFF}\"Nama\",\"Nomor induk karyawan\",\"Ringkasan\"\r\n\
+         \"Ani Campur\",\"\",\"Fit\"\r\n\
+         \"Budi Campur\",\"\",\"Fit dengan catatan\"\r\n\
+         \"Cici Campur\",\"\",\"Tidak fit sementara\"\r\n\
+         \"Dedi Campur\",\"\",\"Ringkasan tidak tersedia\"\r\n\
+         \"Euis Campur\",\"\",\"Ringkasan tidak tersedia\"\r\n\
+         \"Fajar Campur\",\"\",\"Ringkasan tidak tersedia\"\r\n\
+         \"Gita Campur\",\"\",\"Ringkasan tidak tersedia\"\r\n\
+         \"Hadi Campur\",\"\",\"Ringkasan tidak tersedia\"\r\n\
+         \"Indah Campur\",\"\",\"Ringkasan tidak tersedia\"\r\n\
+         \"Joko Campur\",\"\",\"Ringkasan tidak tersedia\"\r\n",
+        "{}",
+        r.body
+    );
+
+    // Persetujuan Dedi yang tersimpan berlaku sendiri sesudah identitasnya disetujui; daftar dan ekspor ikut.
+    common::identity_request(&w.app, dedi_p.account, dedi_p.care_recipient, "approved").await;
+    let r = w.get("korporat", &c.hr, &page).await;
+    assert_eq!(conclusion_of(&r, dedi), json!("fit"));
+    for m in [euis, fajar, gita, hadi, indah, joko] {
+        assert!(conclusion_of(&r, m).is_null(), "{}", r.body);
+    }
+    let r = w.get("korporat", &c.hr, &path_export(b.order)).await;
+    let csv = r.json()["data"]["content"].as_str().unwrap().to_string();
+    assert!(csv.contains("\"Dedi Campur\",\"\",\"Fit\"\r\n"), "{csv}");
+    assert_eq!(csv.matches("Ringkasan tidak tersedia").count(), 6, "{csv}");
+}
+
+impl World {
+    /// Penautan menyimpang (TD-618): undangan kedua untuk peserta `m` dengan jawaban `accepted` oleh `p`, tanpa proyeksi
+    /// status (indeks unik `uqp_corp_inv_state_accepted` mencegahnya lewat jalur normal). Meniru data lama yang membuat
+    /// peserta punya lebih dari satu akun tertaut.
+    async fn stray_link(&self, c: &Company, order: Uuid, m: Member, p: &Patient) {
+        let inv = new_id();
+        sqlx::query(
+            "INSERT INTO app.corporate_invitation (id, corporate_client_id, corporate_order_id, corporate_participant_id, expires_at) \
+             VALUES ($1, $2, $3, $4, now() + interval '3 days')",
+        )
+        .bind(inv)
+        .bind(c.client)
+        .bind(order)
+        .bind(m.participant)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.corporate_invitation_response (id, corporate_invitation_id, corporate_client_id, decision, account_id, care_recipient_id) \
+             VALUES ($1, $2, $3, 'accepted', $4, $5)",
+        )
+        .bind(new_id())
+        .bind(inv)
+        .bind(c.client)
+        .bind(p.account)
+        .bind(p.care_recipient)
+        .execute(&self.app)
+        .await
+        .unwrap();
+    }
 }

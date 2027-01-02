@@ -594,6 +594,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
     let corporate_payments = config.corporate_payments.clone();
     let patient_payments = config.patient_payments.clone();
     let partner_delivery = config.partner_delivery.clone();
+    let consultation_no_show_enabled = config.consultation_no_show_enabled;
     let expiry = config.registration_expiry;
     let recovery_settings = crate::modules::corporate::api::RecoveryWorkerSettings::new(
         config.corporate_recovery_enabled,
@@ -908,10 +909,32 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             Arc::clone(&clock),
             crate::modules::ordering::api::UnpaidAnchorSettings::DEFAULT,
         );
+        // Ketidakhadiran sesi konsultasi (US-307 AC1–AC3): "Tenaga kesehatan tidak hadir" + refund RF-04 atau "Pasien
+        // tidak hadir" sesudah batas PB-03/PB-02 snapshot. Kunci proyeksi FOR UPDATE SKIP LOCKED dan penilaian ulang di
+        // bawah kunci, aman dijalankan semua instans worker. Sakelar `CONSULTATION_NO_SHOW_ENABLED` (bawaan mati, ditolak
+        // di production): jalur bergabung tenaga kesehatan belum ada (TD-2859), jadi pekerja yang menyala akan menjadikan
+        // setiap sesi "Tenaga kesehatan tidak hadir" dengan refund RF-04 yang immutable.
+        let no_show_loop = {
+            let pool = shared.clone();
+            let clock = Arc::clone(&clock);
+            async move {
+                if !consultation_no_show_enabled {
+                    tracing::info!("consultation_no_show_worker_disabled");
+                    std::future::pending::<()>().await;
+                }
+                crate::modules::ordering::api::run_consultation_no_shows(
+                    pool,
+                    clock,
+                    crate::modules::ordering::api::NoShowSweepSettings::DEFAULT,
+                )
+                .await;
+            }
+        };
         // Pekerja refund (US-808, KEPUTUSAN-2682): tanpa penyedia refund (adaptor DOKU asli menunggu TD-1606, penyedia
         // tiruan tidak pernah dipasang di sini), putaran hanya menandai refund "Diproses" yang melewati PB-19 menjadi
-        // "Perlu dicek" untuk ditangani Keuangan secara manual. Kunci baris dan pemeriksaan ulang di bawah kunci, aman
-        // dijalankan semua instans worker.
+        // "Perlu dicek" untuk ditangani Keuangan secara manual, dan menandai tereskalasi klaim refund yang melewati batas
+        // keputusan PB-05 (US-807 AC5, AB-33). Kunci baris dan pemeriksaan ulang di bawah kunci, aman dijalankan semua
+        // instans worker.
         let refund_loop = crate::modules::payment::api::run_refund_executor(
             shared.clone(),
             Arc::clone(&clock),
@@ -1075,6 +1098,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             () = unpaid_expiry_loop => {}
             () = attendance_loop => {}
             () = unpaid_anchor_loop => {}
+            () = no_show_loop => {}
             () = refund_loop => {}
             () = integration_health_loop => {}
             () = recovery_loop => {}

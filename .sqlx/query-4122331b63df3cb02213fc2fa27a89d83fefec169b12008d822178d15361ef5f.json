@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.id FROM app.claim c JOIN app.claim_state s ON s.claim_id = c.id WHERE c.decision_due_at < $1 AND s.status = 'submitted' AND NOT EXISTS (SELECT 1 FROM app.claim_escalation e WHERE e.claim_id = c.id) ORDER BY c.decision_due_at, c.id LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "claim",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4122331b63df3cb02213fc2fa27a89d83fefec169b12008d822178d15361ef5f"
+}

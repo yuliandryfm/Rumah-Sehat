@@ -6,6 +6,7 @@
 -- yang di-ROLLBACK. Data sintetis.
 -- Dasar: docs/04-data-dictionary.md §0.6 A, A6.5, A14.6-A14.8; docs/05-physical-schema.md §4, §11; PRD §3.5 (RF-07,
 -- AB-36), US-807 AC1, AC2, AC4; ADR-004, ADR-008; KEPUTUSAN-50, KEPUTUSAN-58. Migrasi 20261229410000.
+-- US-807 bagian 2 (migrasi 20261231410000): rantai versi riwayat (A14.7) dan A14.10 claim_escalation (AB-33, AC5).
 
 -- 1. Struktur.
 SELECT pg_temp.uji_nol('A14 klaim komentar kelas: klaim T, riwayat R, proyeksi P modul pembayaran; kalender M platform',
@@ -13,6 +14,7 @@ SELECT pg_temp.uji_nol('A14 klaim komentar kelas: klaim T, riwayat R, proyeksi P
           FROM (VALUES ('app.claim', 'class:T module:pembayaran'),
                        ('app.claim_status_event', 'class:R module:pembayaran'),
                        ('app.claim_state', 'class:P module:pembayaran'),
+                       ('app.claim_escalation', 'class:T module:pembayaran'),
                        ('app.workday_calendar', 'class:M module:platform')) v(t, harap)
          WHERE obj_description(t::regclass, 'pg_class') IS DISTINCT FROM harap));
 SELECT pg_temp.uji_nol('A14 klaim hak tabel persis: T dan R rs_app S,I; P rs_app S,I,U; M rs_app S,I,U + pekerja privasi S',
@@ -20,6 +22,7 @@ SELECT pg_temp.uji_nol('A14 klaim hak tabel persis: T dan R rs_app S,I; P rs_app
           FROM (VALUES ('app.claim', 'rs_app:INSERT,rs_app:SELECT'),
                        ('app.claim_status_event', 'rs_app:INSERT,rs_app:SELECT'),
                        ('app.claim_state', 'rs_app:INSERT,rs_app:SELECT,rs_app:UPDATE'),
+                       ('app.claim_escalation', 'rs_app:INSERT,rs_app:SELECT'),
                        ('app.workday_calendar', 'rs_app:INSERT,rs_app:SELECT,rs_app:UPDATE,rs_privacy_worker:SELECT')) v(t, harap)
           LEFT JOIN LATERAL (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
                                                ',' ORDER BY 1) AS k
@@ -35,11 +38,12 @@ SELECT pg_temp.uji_nol('A14 klaim hak kolom pekerja privasi persis (DD §0.6 A: 
                               WHERE p.attrelid = v.t::regclass AND p.attnum > 0 AND NOT p.attisdropped
                                 AND x.grantee = 'rs_privacy_worker'::regrole AND x.privilege_type = 'SELECT') a ON true
          WHERE a.k IS DISTINCT FROM v.harap));
-SELECT pg_temp.uji_nol('A14 klaim trigger persis (penolak UPDATE/DELETE dan TRUNCATE untuk T dan R; P dan M tanpa trigger)',
+SELECT pg_temp.uji_nol('A14 klaim trigger persis (penolak UPDATE/DELETE dan TRUNCATE untuk T dan R, rantai versi R, penjaga eskalasi; P dan M tanpa trigger)',
   ARRAY(SELECT format('%s: %s', v.t, coalesce(g.k, '<tanpa trigger>'))
           FROM (VALUES
             ('claim', 'tg_claim_reject_truncate,tg_claim_reject_ud'),
-            ('claim_status_event', 'tg_claim_status_event_reject_truncate,tg_claim_status_event_reject_ud'),
+            ('claim_status_event', 'tg_claim_status_event_chain,tg_claim_status_event_reject_truncate,tg_claim_status_event_reject_ud'),
+            ('claim_escalation', 'tg_claim_escalation_guard,tg_claim_escalation_reject_truncate,tg_claim_escalation_reject_ud'),
             ('claim_state', NULL),
             ('workday_calendar', NULL)) v(t, harap)
           LEFT JOIN LATERAL (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS k FROM pg_trigger
@@ -50,8 +54,18 @@ SELECT pg_temp.uji_nol('A14 klaim index persis (UQ pesanan KEPUTUSAN-50, UQ DEK,
           'CREATE UNIQUE INDEX pk_claim ON app.claim USING btree (id)',
           'CREATE UNIQUE INDEX uq_claim_patient_order_id ON app.claim USING btree (patient_order_id)',
           'CREATE UNIQUE INDEX uq_claim_data_key_id ON app.claim USING btree (data_key_id)',
+          'CREATE UNIQUE INDEX uq_claim_id_patient_order_id_claim_case ON app.claim USING btree (id, patient_order_id, claim_case)',
           'CREATE INDEX ix_claim_patient_id_created_at_id ON app.claim USING btree (patient_id, created_at DESC, id DESC)',
           'CREATE INDEX ix_claim_decision_due_at ON app.claim USING btree (decision_due_at)'])));
+SELECT pg_temp.uji_nol('A14.10 eskalasi klaim index persis (satu eskalasi per klaim)',
+  ARRAY(SELECT * FROM pg_temp.uji_indeks('app.claim_escalation'::regclass, ARRAY[
+          'CREATE UNIQUE INDEX pk_claim_escalation ON app.claim_escalation USING btree (id)',
+          'CREATE UNIQUE INDEX uq_claim_escalation_claim_id ON app.claim_escalation USING btree (claim_id)'])));
+SELECT pg_temp.uji_nol('A14 klaim fungsi trigger baru: SECURITY INVOKER, search_path terkunci, tanpa EXECUTE PUBLIC',
+  ARRAY(SELECT p.proname::text FROM pg_proc p
+         WHERE p.oid IN ('app.fn_claim_status_chain()'::regprocedure, 'app.fn_claim_escalation_guard()'::regprocedure)
+           AND (p.prosecdef OR NOT coalesce(p.proconfig @> ARRAY['search_path=pg_catalog, pg_temp'], false)
+                OR has_function_privilege('public', p.oid, 'EXECUTE'))));
 SELECT pg_temp.uji_nol('A14 kalender hari kerja index persis (satu baris aktif per tanggal)',
   ARRAY(SELECT * FROM pg_temp.uji_indeks('app.workday_calendar'::regclass, ARRAY[
           'CREATE UNIQUE INDEX pk_workday_calendar ON app.workday_calendar USING btree (id)',
@@ -116,6 +130,31 @@ SELECT pg_temp.uji_tolak('A14 klaim NEG penolakan tanpa alasan ditolak (US-807 A
   $q$INSERT INTO app.claim_status_event (id, claim_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id) VALUES
        ('00000000-0000-7000-8000-0000000c1442', '00000000-0000-7000-8000-0000000c1431', 2, 'submitted', 'rejected', 'rs_admin', '00000000-0000-7000-8000-0000000c1409', '00000000-0000-7000-8000-0000000c14d2')$q$,
   '23514', 'ck_claim_status_event_rejected_reason');
+SELECT pg_temp.uji_tolak('A14 klaim NEG versi melompat ditolak (rantai versi)', 'rs_api',
+  $q$INSERT INTO app.claim_status_event (id, claim_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id, reason_code, note_enc, note_data_key_id) VALUES
+       ('00000000-0000-7000-8000-0000000c1445', '00000000-0000-7000-8000-0000000c1431', 3, 'submitted', 'rejected', 'rs_admin', '00000000-0000-7000-8000-0000000c1409', '00000000-0000-7000-8000-0000000c14d5', 'other', '\x01' || decode(repeat('00', 40), 'hex'), '00000000-0000-7000-8000-0000000c1421')$q$,
+  '23514', 'ck_claim_status_event_version_chain');
+SELECT pg_temp.uji_tolak('A14.10 eskalasi NEG klaim yang belum lewat batas keputusan ditolak (AB-33)', 'rs_api',
+  $q$INSERT INTO app.claim_escalation (id, claim_id) VALUES
+       ('00000000-0000-7000-8000-0000000c1461', '00000000-0000-7000-8000-0000000c1431')$q$,
+  '23514', 'ck_claim_escalation_overdue_submitted');
+SELECT pg_temp.uji_boleh('A14.10 eskalasi klaim Diajukan yang melewati batas keputusan (created_at jam aplikasi)', 'rs_api',
+  $q$INSERT INTO app.claim_escalation (id, created_at, claim_id) VALUES
+       ('00000000-0000-7000-8000-0000000c1462', now() + interval '4 days', '00000000-0000-7000-8000-0000000c1431')$q$);
+SELECT pg_temp.uji_tolak('A14.10 eskalasi NEG eskalasi kedua untuk klaim yang sama ditolak', 'rs_api',
+  $q$INSERT INTO app.claim_escalation (id, created_at, claim_id) VALUES
+       ('00000000-0000-7000-8000-0000000c1463', now() + interval '4 days', '00000000-0000-7000-8000-0000000c1431')$q$,
+  '23505', 'uq_claim_escalation_claim_id');
+SELECT pg_temp.uji_tolak('A14.10 eskalasi NEG pencatat akun (bukan sistem) ditolak', 'rs_api',
+  $q$INSERT INTO app.claim_escalation (id, created_at, created_by, claim_id) VALUES
+       ('00000000-0000-7000-8000-0000000c1464', now() + interval '4 days', '00000000-0000-7000-8000-0000000c1409', '00000000-0000-7000-8000-0000000c1431')$q$,
+  '23514', 'ck_claim_escalation_created_by');
+SELECT pg_temp.uji_tolak('A14.10 eskalasi NEG rs_api tidak dapat menghapus eskalasi', 'rs_api',
+  $q$DELETE FROM app.claim_escalation WHERE claim_id = '00000000-0000-7000-8000-0000000c1431'$q$,
+  '42501', 'permission denied');
+SELECT pg_temp.uji_tolak('A14.10 eskalasi NEG pemilik skema tidak dapat menghapus eskalasi (trigger penolak)', 'rs_migration',
+  $q$DELETE FROM app.claim_escalation WHERE claim_id = '00000000-0000-7000-8000-0000000c1431'$q$,
+  '42501', 'immutable_violation: DELETE on app.claim_escalation rejected');
 SELECT pg_temp.uji_tolak('A14 klaim NEG versi ganda ditolak (AB-36)', 'rs_api',
   $q$INSERT INTO app.claim_status_event (id, claim_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id) VALUES
        ('00000000-0000-7000-8000-0000000c1443', '00000000-0000-7000-8000-0000000c1431', 1, NULL, 'submitted', 'patient', '00000000-0000-7000-8000-0000000c1401', '00000000-0000-7000-8000-0000000c14d3')$q$,
@@ -124,6 +163,14 @@ SELECT pg_temp.uji_boleh('A14 klaim disetujui admin Ruang Sehat (versi 2) dan pr
   $q$INSERT INTO app.claim_status_event (id, claim_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id) VALUES
        ('00000000-0000-7000-8000-0000000c1444', '00000000-0000-7000-8000-0000000c1431', 2, 'submitted', 'approved', 'rs_admin', '00000000-0000-7000-8000-0000000c1409', '00000000-0000-7000-8000-0000000c14d4');
      UPDATE app.claim_state SET status = 'approved', version = 2 WHERE claim_id = '00000000-0000-7000-8000-0000000c1431'$q$);
+SELECT pg_temp.uji_tolak('A14 klaim NEG keputusan kedua sesudah Disetujui ditolak (rantai versi, AB-36)', 'rs_api',
+  $q$INSERT INTO app.claim_status_event (id, claim_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id, reason_code, note_enc, note_data_key_id) VALUES
+       ('00000000-0000-7000-8000-0000000c1447', '00000000-0000-7000-8000-0000000c1431', 3, 'approved', 'rejected', 'rs_admin', '00000000-0000-7000-8000-0000000c1409', '00000000-0000-7000-8000-0000000c14d7', 'other', '\x01' || decode(repeat('00', 40), 'hex'), '00000000-0000-7000-8000-0000000c1421')$q$,
+  '23514', 'ck_claim_status_event_version_chain');
+SELECT pg_temp.uji_tolak('A14.10 eskalasi NEG klaim yang sudah diputuskan ditolak (AB-33)', 'rs_api',
+  $q$INSERT INTO app.claim_escalation (id, created_at, claim_id) VALUES
+       ('00000000-0000-7000-8000-0000000c1465', now() + interval '5 days', '00000000-0000-7000-8000-0000000c1431')$q$,
+  '23514', 'ck_claim_escalation_overdue_submitted');
 SELECT pg_temp.uji_tolak('A14 klaim NEG proyeksi ke status tanpa riwayat ditolak (FK komposit)', 'rs_api',
   $q$UPDATE app.claim_state SET status = 'rejected' WHERE claim_id = '00000000-0000-7000-8000-0000000c1431'$q$,
   '23503', 'fk_claim_state_claim_id_version_status');
@@ -158,6 +205,7 @@ ROLLBACK;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM app.claim) OR EXISTS (SELECT 1 FROM app.claim_status_event)
+     OR EXISTS (SELECT 1 FROM app.claim_escalation)
      OR EXISTS (SELECT 1 FROM app.claim_state) OR EXISTS (SELECT 1 FROM app.workday_calendar) THEN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a14-klaim: data uji tersisa';
   END IF;

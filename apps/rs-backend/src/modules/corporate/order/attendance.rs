@@ -14,7 +14,11 @@
 //! Aturan bersama Back Office dan rekanan:
 //! - pesanan Terjadwal atau Selesai (selain itu `409` `3290`), dan hari layanan sudah tiba: tanggal "sekarang" di zona
 //!   jadwal tidak sebelum tanggal jadwal (selain itu `409` `3291`); penjaga database `tg_co_attendance_guard` mengulang
-//!   keduanya;
+//!   keduanya. Jadwal boleh diubah sesudah sebagian peserta tercatat (`[USER]` KEPUTUSAN-4006): kehadiran yang sudah
+//!   tercatat tetap berlaku. Sesudah jadwal diundur, peserta yang SUDAH tercatat Hadir (baris berlaku `attended` di
+//!   pesanan ini) langsung diproses: kehadirannya boleh dikoreksi sebelum hari jadwal baru (`[USER]` keputusan owner
+//!   2027-01-01). Satu permintaan yang memuat peserta lain (tanpa kehadiran atau Tidak hadir) ditolak seluruhnya
+//!   `409` `3291`; penjaga database mengulang syarat per baris (migrasi `20261231500000`);
 //! - status dan konfirmasi identitas sama dengan baris berlaku = tidak ditulis (dihitung `unchanged_count`);
 //! - konfirmasi identitas di lokasi (`identity_confirmed`, US-1915 AC4, UP-87 `[USER] C21-P4`): pencatat menyatakan
 //!   identitas peserta sudah dicocokkan di lokasi layanan; hanya untuk status Hadir (selain itu `422` per field), bawaan
@@ -282,13 +286,17 @@ fn check_viewable(gate: &OrderGate) -> Result<(), CorporateError> {
     }
 }
 
-/// Pencatatan: [`check_viewable`] lalu hari layanan sudah tiba (KEPUTUSAN-1788).
-fn check_recordable(gate: &OrderGate) -> Result<(), CorporateError> {
+/// Pencatatan: [`check_viewable`] lalu hari layanan jadwal berlaku sudah tiba (KEPUTUSAN-1788), KECUALI setiap peserta
+/// yang dicatat sudah tercatat Hadir (`all_attended`: baris berlaku tanpa pengganti berstatus `attended` untuk peserta
+/// itu di pesanan ini) dan pesanan punya jadwal: kehadirannya boleh dikoreksi sebelum hari jadwal yang diundur
+/// (KEPUTUSAN-4032, jadwal diundur sesudah sebagian peserta hadir). Tanpa jadwal tetap ditolak
+/// (gagal-tertutup). Penjaga database `fn_co_attendance_guard` mengulang syarat yang sama per baris.
+fn check_recordable(gate: &OrderGate, all_attended: bool) -> Result<(), CorporateError> {
     check_viewable(gate)?;
-    if gate.service_day_reached == Some(true) {
-        Ok(())
-    } else {
-        Err(CorporateError::AttendanceBeforeServiceDay)
+    match gate.service_day_reached {
+        Some(true) => Ok(()),
+        Some(false) if all_attended => Ok(()),
+        _ => Err(CorporateError::AttendanceBeforeServiceDay),
     }
 }
 
@@ -494,8 +502,15 @@ async fn write(
         let gate = lock_order_gate(&mut *conn, client_id, order_id, now)
             .await?
             .ok_or(CorporateError::NotFound)?;
-        check_recordable(&gate)?;
+        check_viewable(&gate)?;
         let current = current_rows(&mut *conn, client_id, order_id).await?;
+        // Dibaca di bawah kunci proyeksi pesanan yang sama dengan perubahan jadwal dan pencatat lain.
+        let all_attended = group.iter().all(|t| {
+            current
+                .get(&t.participant_id)
+                .is_some_and(|c| c.status == AttendanceStatus::Attended)
+        });
+        check_recordable(&gate, all_attended)?;
         let mut changed: BTreeMap<(AttendanceStatus, bool), Vec<Uuid>> = BTreeMap::new();
         for t in group {
             let now_current = current.get(&t.participant_id);
@@ -1418,14 +1433,18 @@ mod tests {
         }
     }
 
-    // trace: US-1912 AC1 (hanya Terjadwal atau Selesai), KEPUTUSAN-1788 (sejak hari layanan)
+    // trace: US-1912 AC1 (hanya Terjadwal atau Selesai), KEPUTUSAN-1788 (sejak hari layanan), KEPUTUSAN-4032
     #[test]
     fn attendance_is_open_for_scheduled_or_completed_orders_from_the_service_day() {
         for s in ["scheduled", "completed"] {
             assert!(check_viewable(&gate(s, Some(false))).is_ok());
-            assert!(check_recordable(&gate(s, Some(true))).is_ok());
-            let e = check_recordable(&gate(s, Some(false))).unwrap_err();
+            for all_attended in [false, true] {
+                assert!(check_recordable(&gate(s, Some(true)), all_attended).is_ok());
+            }
+            let e = check_recordable(&gate(s, Some(false)), false).unwrap_err();
             assert!(matches!(e, CorporateError::AttendanceBeforeServiceDay));
+            // Jadwal diundur: peserta yang sudah tercatat Hadir boleh dikoreksi sebelum hari baru.
+            assert!(check_recordable(&gate(s, Some(false)), true).is_ok());
         }
         for s in [
             "awaiting_payment",
@@ -1437,16 +1456,20 @@ mod tests {
                 check_viewable(&gate(s, Some(true))).unwrap_err(),
                 CorporateError::AttendanceUnavailable
             ));
+            for all_attended in [false, true] {
+                assert!(matches!(
+                    check_recordable(&gate(s, Some(true)), all_attended).unwrap_err(),
+                    CorporateError::AttendanceUnavailable
+                ));
+            }
+        }
+        // Tanpa jadwal: gagal-tertutup, juga untuk peserta yang sudah Hadir.
+        for all_attended in [false, true] {
             assert!(matches!(
-                check_recordable(&gate(s, Some(true))).unwrap_err(),
-                CorporateError::AttendanceUnavailable
+                check_recordable(&gate("scheduled", None), all_attended).unwrap_err(),
+                CorporateError::AttendanceBeforeServiceDay
             ));
         }
-        // Tanpa jadwal: gagal-tertutup.
-        assert!(matches!(
-            check_recordable(&gate("scheduled", None)).unwrap_err(),
-            CorporateError::AttendanceBeforeServiceDay
-        ));
     }
 
     // trace: TD-2781 (penjaga database menolak sesudah gerbang aplikasi basi = kode gerbang yang sama, bukan 3005)

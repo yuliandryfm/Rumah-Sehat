@@ -479,6 +479,37 @@ pub async fn insert_price_lock_in_tx(
     Ok(id)
 }
 
+/// Bagian rekanan pada harga terkunci sebuah pesanan (dasar refund kelompok penyebab platform, US-807 AC3, AB-34).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LockedPartnerShare {
+    /// Harga rekanan terkunci.
+    pub service_partner_total_idr: i64,
+    /// MDR QRIS yang dipotong dari bagian rekanan (`None` untuk metode non-QRIS).
+    pub expected_mdr_idr: Option<i64>,
+    /// Bagian rekanan = harga rekanan dikurangi MDR.
+    pub expected_partner_share_idr: i64,
+    /// Total dibayar pasien.
+    pub total_idr: i64,
+}
+
+/// Bagian rekanan harga terkunci `lock_id` milik pesanan `order_id`, di transaksi pemanggil (`None` bila harga terkunci
+/// itu bukan milik pesanan tersebut). Dipakai modul `payment` saat klaim disetujui. Tidak menulis.
+pub async fn locked_partner_share_in_tx(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+    lock_id: Uuid,
+) -> Result<Option<LockedPartnerShare>, OrderingError> {
+    Ok(prepo::lock_partner_share(conn, order_id, lock_id)
+        .await
+        .map_err(repo_err)?
+        .map(|r| LockedPartnerShare {
+            service_partner_total_idr: r.service_partner_total_idr,
+            expected_mdr_idr: r.expected_mdr_idr,
+            expected_partner_share_idr: r.expected_partner_share_idr,
+            total_idr: r.total_idr,
+        }))
+}
+
 /// Tarif metode yang dikunci pada harga terkunci `lock_id` (`None` bila tidak ada).
 pub async fn price_lock_fee(pool: &PgPool, lock_id: Uuid) -> Result<Option<Uuid>, OrderingError> {
     prepo::price_lock_fee(pool, lock_id).await.map_err(repo_err)

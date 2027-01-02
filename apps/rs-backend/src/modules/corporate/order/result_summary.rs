@@ -35,6 +35,12 @@
 //! sesudah kunci proyeksi status pesanan, kunci yang juga diambil setiap penulisan kehadiran, jadi koreksi kehadiran
 //! bersamaan tidak dapat menyelip di antaranya.
 //!
+//! **Jadwal diundur sesudah sebagian peserta hadir (KEPUTUSAN-4032, KEPUTUSAN-4006):** sebelum
+//! hari pelaksanaan jadwal berlaku, ringkasan diterima bila SETIAP peserta di permintaan sudah tercatat Hadir; bila ada
+//! peserta lain, seluruh permintaan `409` `3293` (hari layanan belum tiba, didahulukan dari `422` `not_attended`).
+//! Pesanan tanpa jadwal tetap `3293`. Penjaga database `fn_co_result_summary_guard` mengulang syarat yang sama per baris
+//! (migrasi `20261231500000`).
+//!
 //! **Peserta tidak lagi terdaftar KEPUTUSAN-3106 (TD-1908):** baris snapshot pesanan yang `deleted_at` atau
 //! `anonymized_at`-nya terisi (penanda yang sama yang menutup kesimpulan di [`shared_rows`]; diisi pekerja privasi,
 //! TD-1840) dikirim ke HR tanpa nama dan tanpa nomor induk (`registered: false`) di daftar, detail, dan ekspor; layar
@@ -48,7 +54,7 @@ use super::attendance::{
 };
 use super::domain::ParticipantIdentity as Identity;
 use super::participant_repo::SnapshotOrder;
-use super::participant_result::{ParticipantResultError, identity_matched_owner};
+use super::participant_result::{ParticipantResultError, identity_matched_owners};
 use super::service::{corrupt, db_error};
 use crate::modules::corporate::error::CorporateError;
 use crate::modules::corporate::policy;
@@ -161,12 +167,18 @@ fn check_viewable(gate: &OrderGate) -> Result<(), CorporateError> {
 /// `corporate_order_schedule_change`, atau jadwal awal; KEPUTUSAN-1791) yang dibaca `att::order_gate`/`lock_order_gate`,
 /// lewat fungsi SQL bersama `app.fn_co_effective_schedule` yang juga dipakai penjaga database
 /// `fn_co_result_summary_guard` (migrasi `20261229300000`, TD-2817; sebelumnya `20261228500000`, TD-2760).
-fn check_recordable(gate: &OrderGate) -> Result<(), CorporateError> {
+///
+/// Pengecualian (KEPUTUSAN-4032, jadwal diundur sesudah sebagian peserta hadir): bila SETIAP peserta
+/// yang dicatat sudah tercatat Hadir (`all_attended`, kehadiran berlaku `attended` di pesanan ini) dan pesanan punya
+/// jadwal, ringkasan boleh dicatat sebelum hari jadwal berlaku. Sesudah hari layanan tiba, peserta yang tidak Hadir
+/// tetap ditolak `422` `not_attended` oleh pemanggil (KEPUTUSAN-2813); sebelum itu `409` `3293` (sama dengan
+/// sebelumnya). Tanpa jadwal tetap ditolak (gagal-tertutup). Penjaga database mengulang syarat yang sama per baris.
+fn check_recordable(gate: &OrderGate, all_attended: bool) -> Result<(), CorporateError> {
     check_viewable(gate)?;
-    if gate.service_day_reached == Some(true) {
-        Ok(())
-    } else {
-        Err(CorporateError::ResultSummaryBeforeServiceDay)
+    match gate.service_day_reached {
+        Some(true) => Ok(()),
+        Some(false) if all_attended => Ok(()),
+        _ => Err(CorporateError::ResultSummaryBeforeServiceDay),
     }
 }
 
@@ -197,7 +209,8 @@ struct SharedCandidate {
 ///
 /// **Gerbang identitas pemberi persetujuan (temuan keamanan B-1, AB-87):** sesudah itu, dan SEBELUM dekripsi, setiap
 /// peserta harus punya tepat satu akun tertaut yang identitas terverifikasinya cocok dengan snapshot peserta
-/// (`participant_result::identity_matched_owner`, gerbang yang sama dengan rilis hasil lengkap), dan persetujuan
+/// (`participant_result::identity_matched_owners`, gerbang yang sama dengan rilis hasil lengkap, dibaca sekaligus untuk
+/// semua calon dalam jumlah kueri tetap, TD-2871), dan persetujuan
 /// terkini harus berasal dari penautan akun itu. Persetujuan lama dari akun yang belum terverifikasi, tidak cocok
 /// (misalnya akun yang dikuasai HR lewat email snapshot), atau yang identitasnya kembali "Menunggu verifikasi" tidak
 /// dihormati. Dihitung ulang setiap pembacaan (pola KEPUTUSAN-3823); jawaban ke HR tetap seragam "Ringkasan tidak
@@ -241,24 +254,36 @@ async fn shared_rows(
     .fetch_all(&mut *conn)
     .await
     .map_err(db_error)?;
-    let mut rows = Vec::with_capacity(candidates.len());
-    for c in candidates {
-        let owner =
-            identity_matched_owner(&mut *conn, client_id, order_id, c.corporate_participant_id)
-                .await
-                .map_err(|e| match e {
-                    ParticipantResultError::Unavailable => CorporateError::Database,
-                    ParticipantResultError::Internal(w) => CorporateError::Internal(w),
-                })?;
-        if owner.is_some_and(|o| o.care_recipient_id == c.care_recipient_id) {
-            rows.push(SharedRow {
-                id: c.id,
-                corporate_participant_id: c.corporate_participant_id,
-                summary_enc: c.summary_enc,
-                data_key_id: c.data_key_id,
-            });
-        }
+    if candidates.is_empty() {
+        return Ok(Vec::new());
     }
+    // Gerbang identitas dalam jumlah kueri tetap untuk semua calon (TD-2871), sebelum dekripsi apa pun.
+    let mut ids: Vec<Uuid> = candidates
+        .iter()
+        .map(|c| c.corporate_participant_id)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let owners = identity_matched_owners(&mut *conn, client_id, order_id, &ids)
+        .await
+        .map_err(|e| match e {
+            ParticipantResultError::Unavailable => CorporateError::Database,
+            ParticipantResultError::Internal(w) => CorporateError::Internal(w),
+        })?;
+    let rows = candidates
+        .into_iter()
+        .filter(|c| {
+            owners
+                .get(&c.corporate_participant_id)
+                .is_some_and(|o| o.care_recipient_id == c.care_recipient_id)
+        })
+        .map(|c| SharedRow {
+            id: c.id,
+            corporate_participant_id: c.corporate_participant_id,
+            summary_enc: c.summary_enc,
+            data_key_id: c.data_key_id,
+        })
+        .collect();
     Ok(rows)
 }
 
@@ -709,7 +734,12 @@ pub(super) async fn backoffice_record(
     let gate = att::order_gate(&mut conn, client_id, order_id, now)
         .await?
         .ok_or(CorporateError::NotFound)?;
-    check_recordable(&gate)?;
+    // Hari layanan dinilai sesudah kehadiran peserta diketahui (pengecualian peserta Hadir); pesanan tanpa jadwal
+    // langsung ditolak seperti sebelumnya.
+    check_viewable(&gate)?;
+    if gate.service_day_reached.is_none() {
+        return Err(CorporateError::ResultSummaryBeforeServiceDay);
+    }
     let refs: Vec<Uuid> = records.iter().map(|r| r.participant_ref).collect();
     let known = sqlx::query!(
         "SELECT id, corporate_participant_id FROM app.corporate_order_participant \
@@ -749,6 +779,7 @@ pub(super) async fn backoffice_record(
     let attended = attended_ids(&mut conn, client_id, order_id, &participant_ids).await?;
     drop(conn);
     let absent = not_attended_errors(&participant_ids, &attended);
+    check_recordable(&gate, absent.is_empty())?;
     if !absent.is_empty() {
         return Err(CorporateError::Validation(absent));
     }
@@ -795,12 +826,13 @@ pub(super) async fn backoffice_record(
             let gate = att::lock_order_gate(&mut *conn, client_id, order_id, now)
                 .await?
                 .ok_or(CorporateError::NotFound)?;
-            check_recordable(&gate)?;
-            // Ulang di bawah kunci proyeksi status: penulisan kehadiran mengambil kunci yang sama lebih dulu, jadi
-            // koreksi menjadi Tidak hadir yang lolos sesudah pemeriksaan awal ditolak di sini (KEPUTUSAN-2813).
+            // Ulang di bawah kunci proyeksi status: penulisan kehadiran dan perubahan jadwal mengambil kunci yang sama
+            // lebih dulu, jadi koreksi menjadi Tidak hadir yang lolos sesudah pemeriksaan awal ditolak di sini
+            // (KEPUTUSAN-2813), begitu pula jadwal yang diundur selagi permintaan ini berjalan.
             let ids: Vec<Uuid> = prepared.iter().map(|p| p.participant_id).collect();
             let attended = attended_ids(&mut *conn, client_id, order_id, &ids).await?;
             let absent = not_attended_errors(&ids, &attended);
+            check_recordable(&gate, absent.is_empty())?;
             if !absent.is_empty() {
                 return Err(CorporateError::Validation(absent));
             }
@@ -939,16 +971,20 @@ mod tests {
         }
     }
 
-    // trace: US-1914 (hanya pesanan Terjadwal atau Selesai; pencatatan sejak hari layanan)
+    // trace: US-1914 (hanya pesanan Terjadwal atau Selesai; pencatatan sejak hari layanan), KEPUTUSAN-4032
+    // (peserta yang sudah Hadir diproses sebelum hari jadwal yang diundur)
     #[test]
     fn summaries_are_open_for_scheduled_or_completed_orders_from_the_service_day() {
         for s in ["scheduled", "completed"] {
             assert!(check_viewable(&gate(s, Some(false))).is_ok());
-            assert!(check_recordable(&gate(s, Some(true))).is_ok());
+            for all_attended in [false, true] {
+                assert!(check_recordable(&gate(s, Some(true)), all_attended).is_ok());
+            }
             assert!(matches!(
-                check_recordable(&gate(s, Some(false))).unwrap_err(),
+                check_recordable(&gate(s, Some(false)), false).unwrap_err(),
                 CorporateError::ResultSummaryBeforeServiceDay
             ));
+            assert!(check_recordable(&gate(s, Some(false)), true).is_ok());
         }
         for s in [
             "awaiting_payment",
@@ -960,11 +996,17 @@ mod tests {
                 check_viewable(&gate(s, Some(true))).unwrap_err(),
                 CorporateError::ResultSummaryUnavailable
             ));
+            assert!(matches!(
+                check_recordable(&gate(s, Some(false)), true).unwrap_err(),
+                CorporateError::ResultSummaryUnavailable
+            ));
         }
-        assert!(matches!(
-            check_recordable(&gate("scheduled", None)).unwrap_err(),
-            CorporateError::ResultSummaryBeforeServiceDay
-        ));
+        for all_attended in [false, true] {
+            assert!(matches!(
+                check_recordable(&gate("scheduled", None), all_attended).unwrap_err(),
+                CorporateError::ResultSummaryBeforeServiceDay
+            ));
+        }
     }
 
     // trace: US-1914 (penjaga database menolak sesudah gerbang aplikasi basi = kode gerbang yang sama, bukan 3005)

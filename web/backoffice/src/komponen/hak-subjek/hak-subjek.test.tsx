@@ -369,6 +369,26 @@ describe("bukti pengerjaan (US-1603 AC7)", () => {
     expect(dipanggil.at(-1)?.method).toBe("POST");
   });
 
+  // trace: bo35 (galat server slot bukti tidak ditaruh di isian bukti sebagai teks; hanya penolakan berkas)
+  test.each([
+    [401, RC.belumLogin, false],
+    [403, RC.tidakDiizinkan, false],
+    [500, null, false],
+    [503, null, false],
+    [413, null, true],
+    [415, null, true],
+  ] as const)("klien: slot bukti gagal %s: pesan di isian bukti = %s", async (status, kode, diIsian) => {
+    const fetchUji = () =>
+      Promise.resolve(new Response(JSON.stringify(kode === null ? {} : amplopGalat(kode)), { status, headers: { "content-type": "application/json" } }));
+    const k = buatKlienHakSubjek("t", { basis: "http://bff.test/bff", fetch: fetchUji as unknown as typeof fetch });
+    const g = await k.putuskan(ID, { hasil: "completed", tanggapan: "Selesai.", bukti: pdf() });
+    expect(g.ok).toBe(false);
+    if (!g.ok) {
+      expect(g.status).toBe(status);
+      expect(g.isian["evidence_upload_slot_id"] !== undefined).toBe(diIsian);
+    }
+  });
+
   test("pemeriksaan awal berkas: jenis, kosong, dan batas foto 5 MB / PDF 10 MB", () => {
     expect(periksaBukti({ type: "application/pdf", size: 10 * 1024 * 1024 })).toBeNull();
     expect(periksaBukti({ type: "application/pdf", size: 10 * 1024 * 1024 + 1 })).toBe("PDF paling besar 10 MB.");

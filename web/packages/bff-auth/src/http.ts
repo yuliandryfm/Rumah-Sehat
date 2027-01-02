@@ -211,6 +211,8 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "3238": { http: 409, message: "Pesanan ini sudah punya klaim. Satu pesanan hanya dapat diklaim satu kali" },
   "3239": { http: 409, message: "Ruang sesi belum dibuka. Silakan kembali saat jadwal sesi dimulai" },
   "3240": { http: 409, message: "Waktu sesi sudah berakhir" },
+  "3241": { http: 409, message: "Pesanan ini sudah punya refund lain sehingga klaim tidak dapat disetujui. Tolak klaim dengan keterangan yang sesuai" },
+  "3242": { http: 409, message: "Klaim ini tidak dapat Anda putuskan. Sebelum batas keputusan klaim diputuskan Layanan Pelanggan; sesudahnya hanya Super Admin" },
   "3260": { http: 409, message: "Invoice ini sudah punya nomor faktur pajak yang berlaku. Batalkan nomor itu dulu sebelum mencatat nomor baru" },
   "3290": { http: 409, message: "Kehadiran peserta tersedia setelah pesanan terjadwal" },
   "3291": { http: 409, message: "Kehadiran baru dapat dicatat mulai hari pelaksanaan" },

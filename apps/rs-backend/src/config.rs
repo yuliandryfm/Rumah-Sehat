@@ -496,7 +496,9 @@ impl ApiConfig {
         if config.deploy_env == DeployEnv::Production && config.complaint_partner_forwarding {
             return Err(ConfigError::invalid("COMPLAINT_PARTNER_FORWARDING_ENABLED"));
         }
-        // KEPUTUSAN-2293: mesin refund (KEPUTUSAN-2029) dan nilai batas Q6 belum ada; di production sakelar wajib mati.
+        // KEPUTUSAN-2293: nilai batas Q6 belum dikonfirmasi dan jalur bergabung tenaga kesehatan belum ada (TD-2859;
+        // tanpa itu setiap sesi terbayar berakhir "Tenaga kesehatan tidak hadir", US-307); di production sakelar wajib
+        // mati. Pekerja ketidakhadiran punya sakelarnya sendiri (`CONSULTATION_NO_SHOW_ENABLED`, WorkerConfig).
         if config.deploy_env == DeployEnv::Production && config.consultation_booking.is_some() {
             return Err(ConfigError::invalid("CONSULTATION_BOOKING_ENABLED"));
         }
@@ -1673,6 +1675,29 @@ pub struct WorkerConfig {
     /// Pekerja outbox integrasi keluar ke rekanan (TD-1320, bagian TD-732/TD-749 butir b): `None` = mati (bawaan;
     /// pesan tetap antre di outbox). Lihat [`load_partner_delivery`].
     pub partner_delivery: Option<PartnerDeliveryConfig>,
+    /// `CONSULTATION_NO_SHOW_ENABLED` (bawaan `false`): pekerja ketidakhadiran dan "Selesai" sesi konsultasi (US-307
+    /// AC1–AC3, US-305 AC4/US-306 AC3). Lihat [`load_consultation_no_show`].
+    pub consultation_no_show_enabled: bool,
+}
+
+/// `CONSULTATION_NO_SHOW_ENABLED` (bawaan `false`): pekerja ketidakhadiran sesi konsultasi (US-307 AC1–AC3). Gerbang
+/// keras: jalur bergabung tenaga kesehatan belum ada (TD-2859; hanya pasien yang mencatat bergabung), sehingga pekerja
+/// yang menyala akan menjadikan setiap sesi "Tenaga kesehatan tidak hadir" dengan refund RF-04 dan kewajiban klinik yang
+/// immutable. Hidup menuntut `DEPLOY_ENV` terisi dan bukan `production` (pola [`load_partner_delivery`],
+/// KEPUTUSAN-980); `DEPLOY_ENV` yang diisi selalu diurai (nilai tidak dikenal menggagalkan start walau flag mati).
+fn load_consultation_no_show(env: &EnvSource) -> Result<bool, ConfigError> {
+    const NAME: &str = "CONSULTATION_NO_SHOW_ENABLED";
+    let deploy_env = match env.required::<DeployEnv>("DEPLOY_ENV") {
+        Err(e) if e.kind() != ConfigErrorKind::Missing => return Err(e),
+        parsed => parsed,
+    };
+    if !env.optional_or(NAME, false)? {
+        return Ok(false);
+    }
+    match deploy_env? {
+        DeployEnv::Production => Err(ConfigError::invalid(NAME)),
+        DeployEnv::Local | DeployEnv::Staging => Ok(true),
+    }
 }
 
 /// Pekerja outbox integrasi keluar proses `worker` (TD-1320): keyring DEK untuk membuka rahasia penandatangan klien
@@ -1757,6 +1782,7 @@ impl WorkerConfig {
             corporate_payments: load_worker_corporate_payments(env)?,
             patient_payments: load_worker_patient_payments(env)?,
             partner_delivery: load_partner_delivery(env)?,
+            consultation_no_show_enabled: load_consultation_no_show(env)?,
         })
     }
 }
@@ -3415,6 +3441,41 @@ mod tests {
         let local =
             email_change_notices(&EnvSource::from_pairs([("DEPLOY_ENV", "local")])).unwrap();
         assert!(local.support.is_none());
+    }
+
+    // trace: US-307 gerbang keras TD-2859 (NEGATIF): pekerja ketidakhadiran konsultasi mati bawaan, production ditolak,
+    // tanpa DEPLOY_ENV ditolak saat menyala, nilai flag/DEPLOY_ENV tidak sah menggagalkan start; local/staging boleh
+    #[test]
+    fn consultation_no_show_is_off_by_default_and_never_on_in_production() {
+        let load = |v: &[(&'static str, &'static str)]| {
+            load_consultation_no_show(&EnvSource::from_pairs(v.to_vec()))
+        };
+        const FLAG: &str = "CONSULTATION_NO_SHOW_ENABLED";
+        assert_eq!(load(&[]), Ok(false));
+        assert_eq!(load(&[("DEPLOY_ENV", "production")]), Ok(false));
+        assert_eq!(
+            load(&[(FLAG, "false"), ("DEPLOY_ENV", "production")]),
+            Ok(false)
+        );
+        assert_eq!(
+            load(&[(FLAG, "true"), ("DEPLOY_ENV", "production")])
+                .unwrap_err()
+                .name(),
+            FLAG
+        );
+        assert_eq!(load(&[(FLAG, "true")]).unwrap_err().name(), "DEPLOY_ENV");
+        assert_eq!(
+            load(&[(FLAG, "ya"), ("DEPLOY_ENV", "local")])
+                .unwrap_err()
+                .name(),
+            FLAG
+        );
+        assert_eq!(
+            load(&[("DEPLOY_ENV", "prod")]).unwrap_err().name(),
+            "DEPLOY_ENV"
+        );
+        assert_eq!(load(&[(FLAG, "true"), ("DEPLOY_ENV", "local")]), Ok(true));
+        assert_eq!(load(&[(FLAG, "true"), ("DEPLOY_ENV", "staging")]), Ok(true));
     }
 
     // trace: TD-1320 (pekerja outbox rekanan mati bawaan; hidup hanya di luar production sampai TD-740 butir c dan

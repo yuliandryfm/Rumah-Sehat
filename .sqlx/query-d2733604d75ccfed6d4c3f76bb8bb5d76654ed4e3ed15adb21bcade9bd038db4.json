@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT service_partner_total_idr, expected_mdr_idr, expected_partner_share_idr, total_idr FROM app.order_price_lock WHERE id = $1 AND patient_order_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "service_partner_total_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "service_partner_total_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "expected_mdr_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "expected_mdr_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "expected_partner_share_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "expected_partner_share_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "total_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "total_idr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "d2733604d75ccfed6d4c3f76bb8bb5d76654ed4e3ed15adb21bcade9bd038db4"
+}

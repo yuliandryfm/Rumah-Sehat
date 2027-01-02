@@ -96,9 +96,14 @@ function FormUbah({
     setNik("");
     if (r.ok) {
       onSelesai(`Sub-peran ${akun.full_name} diperbarui.`);
-    } else {
-      setGalatServer(r);
+      return;
     }
+    // Galat isian dari server (422 `staff_nik`, `sub_roles`) tampil di bawah isiannya; galat lain lewat `PesanGalat` (bo35).
+    // Isian NIK hanya dirender bila `butuhNik`; galat `staff_nik` untuk isian yang tidak tampil (data layar basi) lewat `PesanGalat` (review bo36).
+    const nikServer = r.isian?.["staff_nik"];
+    const subPeranServer = r.isian?.["sub_roles"];
+    if ((nikServer !== undefined && !butuhNik) || (nikServer === undefined && subPeranServer === undefined)) setGalatServer(r);
+    else setGalat({ ...(subPeranServer === undefined ? {} : { subPeran: subPeranServer }), ...(nikServer === undefined ? {} : { nik: nikServer }) });
   };
 
   return (

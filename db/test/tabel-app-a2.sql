@@ -559,7 +559,9 @@ BEGIN
         || '01a20f24-ce02-77c5-8412-ddab61ba42b4,01a20f24-ce03-76b9-b9f6-5772c63ca9c3,'
         || '01a274b5-c100-7a6a-8539-05efa4830c96,01a274b5-c101-74bd-8f01-d1bcc5d9d509,'
         || '01a274b5-c102-7df1-bdad-a40c942147b9,01a274b5-c103-72c4-be1b-c93ce7c8e7a3,'
-        || '01a274b5-c104-7c02-b708-b738837f9e08'
+        || '01a274b5-c104-7c02-b708-b738837f9e08,'
+        -- dua ID seed claim_rejection DRAF (US-807 bagian 2, migrasi 20261231411000).
+        || '01a2cbf8-a600-713d-8478-2de6bf4144dd,01a2cbf8-a600-7f61-865c-e84e2d7e3412'
      OR EXISTS (SELECT 1 FROM app.data_key) OR EXISTS (SELECT 1 FROM app.stored_file) OR EXISTS (SELECT 1 FROM app.account) THEN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a2: data uji tersisa';
   END IF;

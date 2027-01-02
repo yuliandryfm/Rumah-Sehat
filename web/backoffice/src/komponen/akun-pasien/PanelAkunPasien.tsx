@@ -121,11 +121,18 @@ function DialogStatus({
       return;
     }
     setKirim(true);
+    setGalat(null);
     setGalatServer(null);
     const r = aksi.jenis === "aktifkan" ? await klien.aktifkan(aksi.akun.account_id, alasan) : await klien.nonaktifkan(aksi.akun.account_id, alasan);
     setKirim(false);
     if (r.ok) {
       onSelesai(t.sukses(aksi.akun));
+      return;
+    }
+    // Galat isian alasan dari server (422 `reason`) tampil di bawah isian alasan; galat lain lewat `PesanGalat` (bo35).
+    const isianAlasan = r.isian?.["reason"];
+    if (isianAlasan !== undefined) {
+      setGalat(isianAlasan);
       return;
     }
     setGalatServer(r);
@@ -228,11 +235,18 @@ function DialogAturUlang({
       return;
     }
     setKirim(true);
+    setGalat(null);
     setGalatServer(null);
     const r = await klien.aturUlangVerifikasi(akun.account_id, alasan);
     setKirim(false);
     if (r.ok) {
       onSelesai(`Tautan konfirmasi dikirim ke ${akun.email} dan berlaku sampai ${waktuWib(r.data.expires_at)}. Minta pasien membuka email itu di ponselnya.`);
+      return;
+    }
+    // Galat isian alasan dari server (422 `reason`) tampil di bawah isian alasan; galat lain lewat `PesanGalat` (bo35).
+    const isianAlasan = r.isian?.["reason"];
+    if (isianAlasan !== undefined) {
+      setGalat(isianAlasan);
       return;
     }
     setGalatServer(r);

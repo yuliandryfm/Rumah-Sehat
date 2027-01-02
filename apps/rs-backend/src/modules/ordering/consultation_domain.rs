@@ -359,6 +359,132 @@ pub(super) fn room_entry(
     Ok(entry)
 }
 
+/// Sistem menjadikan sesi "Tenaga kesehatan tidak hadir" saat batas PB-03 habis dan tenaga kesehatan belum bergabung
+/// (PRD §3.6 konsultasi online: dari "Terkonfirmasi" atau "Berlangsung", aktor Sistem, RF-04; US-307 AC1/AC3; seed
+/// `order_status_transition` 20261224610000).
+pub(super) struct SystemMarksHealthWorkerNoShow;
+
+impl TransitionRules<ConsultationStatus> for SystemMarksHealthWorkerNoShow {
+    fn allows(&self, from: Option<ConsultationStatus>, to: ConsultationStatus) -> bool {
+        matches!(
+            (from, to),
+            (
+                Some(ConsultationStatus::Confirmed | ConsultationStatus::InProgress),
+                ConsultationStatus::HealthWorkerNoShow
+            )
+        )
+    }
+}
+
+/// Sistem menjadikan sesi "Pasien tidak hadir" saat tenaga kesehatan sudah bergabung dan batas PB-02 habis tanpa pasien
+/// bergabung (PRD §3.6: hanya dari "Berlangsung", aktor Sistem, tanpa refund RF-03; US-307 AC2).
+pub(super) struct SystemMarksPatientNoShow;
+
+impl TransitionRules<ConsultationStatus> for SystemMarksPatientNoShow {
+    fn allows(&self, from: Option<ConsultationStatus>, to: ConsultationStatus) -> bool {
+        matches!(
+            (from, to),
+            (
+                Some(ConsultationStatus::InProgress),
+                ConsultationStatus::PatientNoShow
+            )
+        )
+    }
+}
+
+/// Sistem menjadikan sesi "Selesai" saat durasinya habis dan kedua pihak pernah bergabung (PRD §3.6 konsultasi online:
+/// hanya dari "Berlangsung", aktor Sistem, tanpa refund; US-305 AC4, US-306 AC3; seed `order_status_transition`
+/// 20261224610000 baris `in_progress → completed`).
+pub(super) struct SystemCompletesSession;
+
+impl TransitionRules<ConsultationStatus> for SystemCompletesSession {
+    fn allows(&self, from: Option<ConsultationStatus>, to: ConsultationStatus) -> bool {
+        matches!(
+            (from, to),
+            (
+                Some(ConsultationStatus::InProgress),
+                ConsultationStatus::Completed
+            )
+        )
+    }
+}
+
+/// Apakah sesi sudah dapat menjadi "Selesai" pada jam `now` (US-305 AC4, US-306 AC3): kedua pihak hadir (bergabung
+/// pertama sebelum batas pihak itu, [`AttendanceFacts::health_worker_present`]/[`AttendanceFacts::patient_present`]) dan
+/// durasi habis sejak tepat akhir jadwal (`now >= end`, sama dengan ruang sesi yang tertutup sejak akhir,
+/// [`room_entry`]). Salah satu pihak tidak hadir = bukan "Selesai" (berlaku US-307, [`no_show_verdict`]).
+pub(super) fn session_completion_due(f: &AttendanceFacts, now: OffsetDateTime) -> bool {
+    f.health_worker_present() && f.patient_present() && now >= f.scheduled_end_at
+}
+
+/// Ketidakhadiran yang ditetapkan job US-307.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NoShow {
+    /// Tenaga kesehatan belum bergabung saat batasnya habis (AC1; juga bila keduanya tidak bergabung, AC3).
+    HealthWorker,
+    /// Tenaga kesehatan sudah bergabung dan pasien belum bergabung saat batas pasien habis (AC2).
+    Patient,
+}
+
+/// Fakta satu sesi untuk penilaian ketidakhadiran (jam server; PB dari snapshot harga terkunci, ADR-038 butir 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct AttendanceFacts {
+    pub(super) scheduled_start_at: OffsetDateTime,
+    pub(super) scheduled_end_at: OffsetDateTime,
+    /// Waktu event "Terkonfirmasi" (dana diterima).
+    pub(super) confirmed_at: OffsetDateTime,
+    /// PB-02: toleransi keterlambatan pasien.
+    pub(super) pb_02: Duration,
+    /// PB-03: toleransi keterlambatan tenaga kesehatan.
+    pub(super) pb_03: Duration,
+    /// Tenaga kesehatan pertama kali bergabung (jam server, baris `joined` pertama, DD A9.2).
+    pub(super) health_worker_joined_at: Option<OffsetDateTime>,
+    /// Pasien pertama kali bergabung (jam server).
+    pub(super) patient_joined_at: Option<OffsetDateTime>,
+}
+
+impl AttendanceFacts {
+    /// Dasar batas `A = max(scheduled_start_at, confirmed_at)` (ADR-038 butir 9).
+    fn basis(&self) -> OffsetDateTime {
+        self.scheduled_start_at.max(self.confirmed_at)
+    }
+
+    /// Batas tenaga kesehatan `min(A + PB-03, scheduled_end_at)`.
+    pub(super) fn health_worker_deadline(&self) -> OffsetDateTime {
+        (self.basis() + self.pb_03).min(self.scheduled_end_at)
+    }
+
+    /// Batas pasien `min(A + PB-02, scheduled_end_at)`.
+    pub(super) fn patient_deadline(&self) -> OffsetDateTime {
+        (self.basis() + self.pb_02).min(self.scheduled_end_at)
+    }
+
+    /// Tenaga kesehatan hadir: bergabung pertama **sebelum** batasnya (PRD US-307 AC1 "belum bergabung saat batas
+    /// habis"); bergabung tepat pada atau sesudah batas = tidak hadir, walau baris itu tersimpan sebelum job berjalan.
+    pub(super) fn health_worker_present(&self) -> bool {
+        self.health_worker_joined_at
+            .is_some_and(|t| t < self.health_worker_deadline())
+    }
+
+    /// Pasien hadir: bergabung pertama sebelum batasnya (US-307 AC2).
+    pub(super) fn patient_present(&self) -> bool {
+        self.patient_joined_at
+            .is_some_and(|t| t < self.patient_deadline())
+    }
+}
+
+/// Penilaian ketidakhadiran pada jam `now` (US-307 AC1–AC3, PRD §3.5 "batas ketidakhadiran", ADR-038 butir 9). Batas
+/// "habis" sejak tepat instan batas (`now >= batas`). Kehadiran = bergabung pertama (jam server) sebelum batas pihak itu
+/// (dibaca pemanggil di bawah kunci pesanan); bergabung sesudah batas tidak menghapus ketidakhadiran. Tenaga kesehatan
+/// yang tidak hadir dinilai lebih dulu: selama batasnya belum habis tidak ada keputusan, walau batas pasien sudah habis
+/// (AC3).
+pub(super) fn no_show_verdict(f: &AttendanceFacts, now: OffsetDateTime) -> Option<NoShow> {
+    if !f.health_worker_present() {
+        return (now >= f.health_worker_deadline()).then_some(NoShow::HealthWorker);
+    }
+    (!f.patient_present() && now >= f.patient_deadline()).then_some(NoShow::Patient)
+}
+
 /// Alasan pesanan berakhir tanpa dibayar karena pasien (dihitung jeda, ADR-038 butir 13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EndingKind {
@@ -417,6 +543,184 @@ pub(super) fn cooldown_until(
 mod tests {
     use super::*;
     use time::macros::datetime;
+
+    fn facts(hw: bool, patient: bool) -> AttendanceFacts {
+        AttendanceFacts {
+            scheduled_start_at: datetime!(2027-01-10 09:00 UTC),
+            scheduled_end_at: datetime!(2027-01-10 09:30 UTC),
+            confirmed_at: datetime!(2027-01-09 12:00 UTC),
+            pb_02: Duration::minutes(15),
+            pb_03: Duration::minutes(15),
+            health_worker_joined_at: hw.then_some(datetime!(2027-01-10 09:01 UTC)),
+            patient_joined_at: patient.then_some(datetime!(2027-01-10 09:02 UTC)),
+        }
+    }
+
+    // trace: US-307 AC1 (tenaga kesehatan belum bergabung saat PB-03 habis), AC2 (tenaga kesehatan bergabung, pasien
+    // belum saat PB-02 habis), AC3 (keduanya tidak bergabung = AC1); NEG: sebelum batas dan kedua pihak hadir = tanpa
+    // keputusan; batas inklusif pada instannya
+    #[test]
+    fn no_show_follows_the_attendance_deadlines() {
+        let at = |m: i64| datetime!(2027-01-10 09:00 UTC) + Duration::minutes(m);
+        let just_before = at(15) - Duration::seconds(1);
+        // AC1 dan AC3.
+        for patient in [false, true] {
+            let f = facts(false, patient);
+            assert_eq!(no_show_verdict(&f, just_before), None);
+            assert_eq!(no_show_verdict(&f, at(15)), Some(NoShow::HealthWorker));
+            assert_eq!(no_show_verdict(&f, at(40)), Some(NoShow::HealthWorker));
+        }
+        // AC2.
+        let f = facts(true, false);
+        assert_eq!(no_show_verdict(&f, just_before), None);
+        assert_eq!(no_show_verdict(&f, at(15)), Some(NoShow::Patient));
+        // Keduanya hadir: tidak pernah (Selesai milik US-305 AC4/US-306 AC3).
+        assert_eq!(no_show_verdict(&facts(true, true), at(60)), None);
+        // Sebelum mulai sama sekali.
+        assert_eq!(no_show_verdict(&facts(false, false), at(-5)), None);
+    }
+
+    // trace: PRD §3.5 ("atau akhir durasi sesi bila lebih dulu"), ADR-038 butir 9 (A = max(mulai, terkonfirmasi)), AC3
+    // dengan PB-02 lebih pendek dari PB-03 (pasien terlambat tidak mendahului penilaian tenaga kesehatan)
+    #[test]
+    fn deadlines_are_cut_at_the_session_end_and_start_from_a_late_confirmation() {
+        let start = datetime!(2027-01-10 09:00 UTC);
+        let short = AttendanceFacts {
+            scheduled_end_at: start + Duration::minutes(10),
+            ..facts(false, false)
+        };
+        assert_eq!(
+            short.health_worker_deadline(),
+            start + Duration::minutes(10)
+        );
+        assert_eq!(short.patient_deadline(), start + Duration::minutes(10));
+        let late = AttendanceFacts {
+            confirmed_at: start + Duration::minutes(8),
+            scheduled_end_at: start + Duration::minutes(60),
+            ..facts(false, false)
+        };
+        assert_eq!(late.health_worker_deadline(), start + Duration::minutes(23));
+        assert_eq!(late.patient_deadline(), start + Duration::minutes(23));
+        assert_eq!(no_show_verdict(&late, start + Duration::minutes(22)), None);
+        let uneven = AttendanceFacts {
+            pb_02: Duration::minutes(5),
+            ..facts(false, false)
+        };
+        assert_eq!(
+            no_show_verdict(&uneven, start + Duration::minutes(10)),
+            None
+        );
+        assert_eq!(
+            no_show_verdict(&uneven, start + Duration::minutes(15)),
+            Some(NoShow::HealthWorker)
+        );
+    }
+
+    // trace: PRD §3.6 konsultasi online, seed 20261224610000 (system: confirmed|in_progress → health_worker_no_show,
+    // in_progress → patient_no_show), ADR-038 butir 2; NEG: semua asal lain ditolak
+    #[test]
+    fn no_show_rules_follow_the_transition_table() {
+        use ConsultationStatus as S;
+        for from in S::ALL {
+            assert_eq!(
+                SystemMarksHealthWorkerNoShow.allows(Some(from), S::HealthWorkerNoShow),
+                matches!(from, S::Confirmed | S::InProgress),
+                "{from:?}"
+            );
+            assert_eq!(
+                SystemMarksPatientNoShow.allows(Some(from), S::PatientNoShow),
+                from == S::InProgress,
+                "{from:?}"
+            );
+            assert!(!SystemMarksHealthWorkerNoShow.allows(Some(from), S::PatientNoShow));
+            assert!(!SystemMarksPatientNoShow.allows(Some(from), S::HealthWorkerNoShow));
+        }
+        assert!(!SystemMarksHealthWorkerNoShow.allows(None, S::HealthWorkerNoShow));
+        assert!(!SystemMarksPatientNoShow.allows(None, S::PatientNoShow));
+    }
+
+    // trace: US-305 AC4, US-306 AC3, PRD §3.6 (system: in_progress → completed, seed 20261224610000); NEG: semua asal
+    // lain dan semua tujuan lain ditolak
+    #[test]
+    fn completion_rule_follows_the_transition_table() {
+        use ConsultationStatus as S;
+        for from in S::ALL {
+            for to in S::ALL {
+                assert_eq!(
+                    SystemCompletesSession.allows(Some(from), to),
+                    from == S::InProgress && to == S::Completed,
+                    "{from:?} -> {to:?}"
+                );
+            }
+        }
+        assert!(!SystemCompletesSession.allows(None, S::Completed));
+    }
+
+    // trace: US-305 AC4, US-306 AC3 ("Selesai" hanya bila kedua pihak hadir, sejak tepat akhir durasi). NEG: sebelum
+    // akhir, salah satu/kedua pihak tidak pernah bergabung, atau bergabung sesudah batasnya = bukan "Selesai" (US-307)
+    #[test]
+    fn completion_needs_both_parties_in_time_and_the_end_of_the_session() {
+        let both = facts(true, true);
+        let end = both.scheduled_end_at;
+        let before = end - Duration::seconds(1);
+        assert!(session_completion_due(&both, end));
+        assert!(session_completion_due(&both, end + Duration::hours(5)));
+        assert!(!session_completion_due(&both, before));
+        for (hw, patient) in [(true, false), (false, true), (false, false)] {
+            for now in [before, end, end + Duration::days(1)] {
+                assert!(
+                    !session_completion_due(&facts(hw, patient), now),
+                    "{hw} {patient} {now}"
+                );
+            }
+        }
+        // Bergabung tepat pada batas pihak itu (09:15) = tidak hadir.
+        let late_hw = AttendanceFacts {
+            health_worker_joined_at: Some(datetime!(2027-01-10 09:15 UTC)),
+            ..both
+        };
+        let late_patient = AttendanceFacts {
+            patient_joined_at: Some(datetime!(2027-01-10 09:15 UTC)),
+            ..both
+        };
+        assert!(!session_completion_due(&late_hw, end));
+        assert!(!session_completion_due(&late_patient, end));
+        assert_eq!(no_show_verdict(&late_hw, end), Some(NoShow::HealthWorker));
+        assert_eq!(no_show_verdict(&late_patient, end), Some(NoShow::Patient));
+    }
+
+    // trace: US-307 AC1/AC2 NEG (T1, review keamanan M2ai): kehadiran = bergabung pertama sebelum batas pihak itu, bukan
+    // "pernah bergabung sebelum job berjalan". Tenaga kesehatan bergabung batas+1 dtk, job batas+5 dtk = tidak hadir;
+    // pasien bergabung sesudah PB-02 dengan tenaga kesehatan hadir = pasien tidak hadir; bergabung batas-1 dtk = hadir
+    #[test]
+    fn joining_after_the_deadline_does_not_count_as_attendance() {
+        let deadline = datetime!(2027-01-10 09:15 UTC);
+        let late_hw = AttendanceFacts {
+            health_worker_joined_at: Some(deadline + Duration::seconds(1)),
+            ..facts(false, true)
+        };
+        assert_eq!(
+            no_show_verdict(&late_hw, deadline + Duration::seconds(5)),
+            Some(NoShow::HealthWorker)
+        );
+        let late_patient = AttendanceFacts {
+            patient_joined_at: Some(deadline + Duration::seconds(1)),
+            ..facts(true, false)
+        };
+        assert_eq!(
+            no_show_verdict(&late_patient, deadline + Duration::seconds(5)),
+            Some(NoShow::Patient)
+        );
+        let in_time = AttendanceFacts {
+            health_worker_joined_at: Some(deadline - Duration::seconds(1)),
+            patient_joined_at: Some(deadline - Duration::seconds(1)),
+            ..facts(false, false)
+        };
+        assert_eq!(
+            no_show_verdict(&in_time, deadline + Duration::seconds(5)),
+            None
+        );
+    }
 
     // trace: TD-1781 (status pesanan konsultasi = semua tujuan seed `order_status_transition` jenis `consultation`,
     // migrasi 20261224610000; PRD §3.6), kode tidak dikenal ditolak

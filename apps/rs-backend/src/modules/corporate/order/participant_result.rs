@@ -58,6 +58,7 @@ use crate::modules::corporate::error::CorporateError;
 use crate::modules::profile::api::{self as profile, VerifiedIdentity};
 use foundation::Uuid;
 use sqlx::{PgConnection, PgPool};
+use std::collections::HashMap;
 use time::Date;
 
 /// Galat pembacaan penautan dan rilis hasil peserta.
@@ -229,20 +230,151 @@ async fn owner_identity_matched(
     Ok(m == IdentityMatch::Matched)
 }
 
-/// Akun tertaut TUNGGAL peserta `participant_id` yang identitas terverifikasinya cocok dengan snapshot peserta
-/// ([`identity_match`] = `Matched`); `None` bila belum tertaut, tertaut ganda, belum terverifikasi, atau tidak cocok.
-/// Gerbang yang sama dengan rilis hasil lengkap, dipakai pembacaan ringkasan HR atas persetujuan berbagi (AB-87,
-/// `result_summary::shared_rows`; temuan keamanan B-1). Hanya baca; dihitung ulang setiap pemanggilan.
-pub(in crate::modules::corporate) async fn identity_matched_owner(
+/// Gerbang persetujuan berbagi untuk penautan pemanggil (US-1913, TD-2872): hasil pencocokan identitas penerima layanan
+/// `care_recipient_id` dengan snapshot ([`identity_match`]) dan apakah persetujuan dari penautan itu DIHORMATI HR saat
+/// ini (penautan tunggal = penautan pemanggil DAN `Matched` DAN baris snapshot peserta masih terdaftar, yaitu
+/// `deleted_at` dan `anonymized_at` kosong; syarat yang sama dengan `result_summary::shared_rows`, yang memakai
+/// [`identity_matched_owners`] dan menyaring snapshot terhapus atau dianonimkan, KEPUTUSAN-3106). Gagal-tertutup: baris
+/// snapshot tidak ada = tidak dihormati. Hanya baca; dihitung ulang setiap pemanggilan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::modules::corporate) struct ConsentGate {
+    /// Pencocokan identitas penautan pemanggil.
+    pub(in crate::modules::corporate) identity: IdentityMatch,
+    /// Persetujuan dari penautan pemanggil akan dihormati pembacaan HR (`result_summary::shared_rows`).
+    pub(in crate::modules::corporate) honoured: bool,
+}
+
+/// Lihat [`ConsentGate`]. Empat kueri tetap (identitas terverifikasi dan snapshot, penautan, penanda terdaftar).
+pub(in crate::modules::corporate) async fn consent_gate(
     conn: &mut PgConnection,
     client_id: Uuid,
     order_id: Uuid,
     participant_id: Uuid,
-) -> Result<Option<LinkedParticipantAccount>, ParticipantResultError> {
+    care_recipient_id: Uuid,
+) -> Result<ConsentGate, ParticipantResultError> {
+    let identity = identity_match(
+        &mut *conn,
+        client_id,
+        order_id,
+        participant_id,
+        care_recipient_id,
+    )
+    .await?;
     let owner = unique_link(&mut *conn, client_id, order_id, participant_id).await?;
-    let matched =
-        owner_identity_matched(&mut *conn, client_id, order_id, participant_id, owner).await?;
-    Ok(owner.filter(|_| matched))
+    let registered = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM app.corporate_order_participant p
+             WHERE p.corporate_order_id = $1 AND p.corporate_participant_id = $2 AND p.corporate_client_id = $3
+               AND p.deleted_at IS NULL AND p.anonymized_at IS NULL) AS "registered!""#,
+        order_id,
+        participant_id,
+        client_id,
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(|e| ParticipantResultError::from(db_error(e)))?;
+    Ok(ConsentGate {
+        identity,
+        honoured: registered
+            && identity == IdentityMatch::Matched
+            && owner.is_some_and(|o| o.care_recipient_id == care_recipient_id),
+    })
+}
+
+struct ParticipantLinkRow {
+    corporate_participant_id: Uuid,
+    account_id: Uuid,
+    care_recipient_id: Option<Uuid>,
+}
+
+struct ParticipantSnapshotRow {
+    corporate_participant_id: Uuid,
+    full_name: String,
+    birth_date: Date,
+}
+
+/// Akun tertaut TUNGGAL setiap peserta di `participants` pesanan `order_id` yang identitas terverifikasinya cocok dengan
+/// snapshot peserta ([`identity_match`] = `Matched`); peserta yang belum tertaut, tertaut ganda, belum terverifikasi,
+/// atau tidak cocok TIDAK ADA di peta. Gerbang yang sama dengan rilis hasil lengkap, dipakai pembacaan ringkasan HR atas
+/// persetujuan berbagi (AB-87, `result_summary::shared_rows`; temuan keamanan B-1). Semantik sama persis dengan
+/// pemeriksaan satu peserta ([`unique_link`] dan [`identity_match`]: [`unique_of`] dan [`decide_identity`] yang sama;
+/// baris snapshot dibaca walau dihapus atau dianonimkan, penyaringan itu tugas pemanggil), tetapi dengan jumlah kueri tetap per panggilan: penautan, identitas terverifikasi
+/// (`profile::api::verified_identities`), dan snapshot, masing-masing satu kueri berapa pun jumlah pesertanya. Hanya
+/// baca; nama dan tanggal lahir tidak keluar fungsi ini dan tidak pernah dicatat ke log.
+pub(in crate::modules::corporate) async fn identity_matched_owners(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    order_id: Uuid,
+    participants: &[Uuid],
+) -> Result<HashMap<Uuid, LinkedParticipantAccount>, ParticipantResultError> {
+    if participants.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let links = sqlx::query_as!(
+        ParticipantLinkRow,
+        r#"SELECT DISTINCT i.corporate_participant_id, r.account_id, r.care_recipient_id
+           FROM app.corporate_invitation_response r
+           JOIN app.corporate_invitation i
+             ON i.id = r.corporate_invitation_id AND i.corporate_client_id = r.corporate_client_id
+           WHERE i.corporate_order_id = $1 AND i.corporate_participant_id = ANY($2) AND i.corporate_client_id = $3
+             AND r.decision = 'accepted'"#,
+        order_id,
+        participants,
+        client_id,
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|e| ParticipantResultError::from(db_error(e)))?;
+    let mut grouped: HashMap<Uuid, Vec<LinkRow>> = HashMap::new();
+    for l in links {
+        grouped
+            .entry(l.corporate_participant_id)
+            .or_default()
+            .push(LinkRow {
+                account_id: l.account_id,
+                care_recipient_id: l.care_recipient_id,
+            });
+    }
+    let owners: HashMap<Uuid, LinkedParticipantAccount> = grouped
+        .into_iter()
+        .filter_map(|(participant, rows)| unique_of(&rows).map(|o| (participant, o)))
+        .collect();
+    if owners.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut recipients: Vec<Uuid> = owners.values().map(|o| o.care_recipient_id).collect();
+    recipients.sort_unstable();
+    recipients.dedup();
+    let verified = profile::verified_identities(&mut *conn, &recipients)
+        .await
+        .map_err(|_| ParticipantResultError::Unavailable)?;
+    let linked: Vec<Uuid> = owners.keys().copied().collect();
+    let snapshots: HashMap<Uuid, (String, Date)> = sqlx::query_as!(
+        ParticipantSnapshotRow,
+        r#"SELECT p.corporate_participant_id, p.full_name, p.birth_date
+           FROM app.corporate_order_participant p
+           WHERE p.corporate_order_id = $1 AND p.corporate_participant_id = ANY($2) AND p.corporate_client_id = $3"#,
+        order_id,
+        linked.as_slice(),
+        client_id,
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|e| ParticipantResultError::from(db_error(e)))?
+    .into_iter()
+    .map(|r| (r.corporate_participant_id, (r.full_name, r.birth_date)))
+    .collect();
+    Ok(owners
+        .into_iter()
+        .filter(|(participant, owner)| {
+            decide_identity(
+                verified.get(&owner.care_recipient_id),
+                snapshots
+                    .get(participant)
+                    .map(|(name, birth)| (name.as_str(), *birth)),
+            ) == IdentityMatch::Matched
+        })
+        .collect())
 }
 
 /// Peserta yang hasilnya dirilis ke satu akun pasien, beserta label tampilan pesanannya.
@@ -298,14 +430,20 @@ async fn unique_link(
     .fetch_all(&mut *conn)
     .await
     .map_err(|e| ParticipantResultError::from(db_error(e)))?;
-    match rows.as_slice() {
-        [only] => Ok(only
+    Ok(unique_of(&rows))
+}
+
+/// Keputusan murni penautan tunggal: tepat satu pasangan (akun, penerima layanan) berbeda dengan penerima layanan
+/// terisi; nol atau lebih dari satu = `None` (gagal-tertutup, TD-618). Dipakai versi satu peserta dan versi batch.
+fn unique_of(rows: &[LinkRow]) -> Option<LinkedParticipantAccount> {
+    match rows {
+        [only] => only
             .care_recipient_id
             .map(|care_recipient_id| LinkedParticipantAccount {
                 account_id: only.account_id,
                 care_recipient_id,
-            })),
-        _ => Ok(None),
+            }),
+        _ => None,
     }
 }
 
@@ -611,6 +749,27 @@ mod tests {
             d,
         )
         .unwrap_or(Date::MIN)
+    }
+
+    // trace: TD-2871, TD-618 (penautan ganda gagal-tertutup), KEPUTUSAN-4001 (tepat satu akun tertaut)
+    #[test]
+    fn only_exactly_one_distinct_link_with_a_care_recipient_is_an_owner() {
+        let (a, b, cr) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let row = |account_id, care_recipient_id| LinkRow {
+            account_id,
+            care_recipient_id,
+        };
+        assert_eq!(
+            unique_of(&[row(a, Some(cr))]),
+            Some(LinkedParticipantAccount {
+                account_id: a,
+                care_recipient_id: cr
+            })
+        );
+        assert_eq!(unique_of(&[]), None);
+        assert_eq!(unique_of(&[row(a, None)]), None);
+        assert_eq!(unique_of(&[row(a, Some(cr)), row(b, Some(cr))]), None);
+        assert_eq!(unique_of(&[row(a, Some(cr)), row(a, Some(b))]), None);
     }
 
     // trace: temuan keamanan P-1 (rilis hasil hanya ke akun yang identitas terverifikasinya cocok dengan snapshot),

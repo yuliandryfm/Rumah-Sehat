@@ -47,8 +47,9 @@ use observability::EnvSource;
 use rs_backend::access_audit::AuditDenialRecorder;
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::ordering::api::{
-    ConsultationBooking, ConsultationBookingLimits, UnpaidAnchorSettings,
-    sweep_appointment_reminders, sweep_consultation_unpaid_anchors, warn_if_cursor_stalled,
+    ConsultationBooking, ConsultationBookingLimits, NoShowOutcome, UnpaidAnchorSettings,
+    close_consultation_no_show, consultation_no_show_candidates, sweep_appointment_reminders,
+    sweep_consultation_unpaid_anchors, warn_if_cursor_stalled,
 };
 use rs_backend::modules::payment::api::{
     DokuSimulation, GatewayOrderRef, NotificationProcessor, PatientPaymentSink, PatientPayments,
@@ -4499,4 +4500,986 @@ async fn simultaneous_room_entries_start_the_session_and_record_the_join_exactly
         assert_eq!((rows[0].0.as_str(), rows[0].1), ("patient", p.account_id));
         assert_eq!(World::started_events(&w.events_of(order).await), 1, "{i}");
     }
+}
+
+// ---------------------------------------------------------------- US-307 AC1–AC3: ketidakhadiran sesi konsultasi
+
+impl World {
+    /// Job ketidakhadiran US-307 untuk satu pesanan pada jam aplikasi `at`.
+    async fn no_show_at(&self, order: Uuid, at: time::OffsetDateTime) -> NoShowOutcome {
+        close_consultation_no_show(&self.app, Arc::new(FixedClock::new(at)), order)
+            .await
+            .unwrap()
+    }
+
+    /// Peserta `role` (akun `account`) bergabung di sesi pesanan `order` pada jam `at` (bagian aplikasi tenaga kesehatan
+    /// belum ada; baris pasien = hasil masuk ruang sesi).
+    async fn joins(&self, role: &str, account: Uuid, order: Uuid, at: time::OffsetDateTime) {
+        sqlx::query(
+            "INSERT INTO app.consultation_attendance_event \
+               (id, created_at, created_by, consultation_session_id, participant_role, account_id, event_type) \
+             SELECT $1, $2, $3, s.id, $4, $3, 'joined' \
+               FROM app.consultation_session s WHERE s.patient_order_id = $5",
+        )
+        .bind(new_id())
+        .bind(at)
+        .bind(account)
+        .bind(role)
+        .bind(order)
+        .execute(&self.app)
+        .await
+        .unwrap();
+    }
+
+    /// Pihak pertama `role` bergabung: kehadiran dicatat dan pesanan "Terkonfirmasi → Berlangsung" (pola test masuk ruang).
+    async fn first_joins(&self, role: &str, account: Uuid, order: Uuid, at: time::OffsetDateTime) {
+        self.joins(role, account, order, at).await;
+        let v = self.version_of(order).await;
+        self.advance(order, v + 1, "confirmed", "in_progress").await;
+    }
+
+    /// Notifikasi pasien untuk pesanan `order` dari kejadian US-307: (akun penerima, kode kejadian).
+    async fn no_show_inbox(&self, order: Uuid) -> Vec<(Uuid, String)> {
+        sqlx::query_as(
+            "SELECT recipient_account_id, event_type FROM app.in_app_notification \
+              WHERE target_id = $1 AND event_type IN ('refund_created', 'consultation_patient_no_show') \
+              ORDER BY created_at",
+        )
+        .bind(order)
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Harga terkunci percobaan yang dibayar pesanan `order`.
+    async fn paid_lock(&self, order: Uuid) -> Uuid {
+        sqlx::query_scalar(
+            "SELECT a.order_price_lock_id FROM app.payment_capture c \
+               JOIN app.payment_attempt a ON a.id = c.payment_attempt_id WHERE c.patient_order_id = $1",
+        )
+        .bind(order)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+}
+
+/// Pesanan `order` termasuk calon job ketidakhadiran pada jam `at` (semua halaman; baca-saja).
+async fn no_show_listed(w: &World, order: Uuid, at: time::OffsetDateTime) -> bool {
+    let mut after = None;
+    loop {
+        let (due, last) = consultation_no_show_candidates(&w.app, at, after, 500)
+            .await
+            .unwrap();
+        if due.contains(&order) {
+            return true;
+        }
+        match last {
+            Some(l) => after = Some(l),
+            None => return false,
+        }
+    }
+}
+
+/// Teks audit pesanan `order` beserta refund-nya tidak memuat data pribadi fixture (keluhan, nama, email).
+fn assert_no_personal_data(text: &str) {
+    for forbidden in [
+        COMPLAINT,
+        "batuk",
+        "Pasien Konsultasi Sintetis",
+        "@example.com",
+        "pasien-konsul-",
+    ] {
+        assert!(!text.contains(forbidden), "memuat {forbidden}: {text}");
+    }
+}
+
+// trace: US-307 AC1 + AC3 (keduanya tidak bergabung = tenaga kesehatan tidak hadir), RF-04 seluruh pembayaran, AB-34
+// kelompok penyebab rekanan (kewajiban klinik penaung "Terbuka"), AB-36, PRD §3.6 (system: confirmed →
+// health_worker_no_show, alasan rf_04, E-09 + E-08), ADR-038 butir 5 (acuan retensi status akhir), matriks EP-10
+// ("tenaga kesehatan tidak hadir, refund dibuat"). NEG (T1): satu detik sebelum batas = tanpa efek; empat job bersamaan
+// dan putaran ulang = tepat satu transisi, satu refund, satu kewajiban, dan satu notifikasi; ruang sesi sesudahnya 3005
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn absent_health_worker_closes_the_session_and_refunds_the_whole_payment_exactly_once() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let (order, slot) = w.confirmed(&p, &f, 120).await;
+    let start = session_start(&w, order).await;
+    let deadline = start + time::Duration::minutes(15);
+    let version = w.version_of(order).await;
+
+    // Sebelum batas PB-03: tanpa efek.
+    for at in [
+        start - time::Duration::minutes(1),
+        deadline - time::Duration::seconds(1),
+    ] {
+        assert_eq!(w.no_show_at(order, at).await, NoShowOutcome::Untouched);
+    }
+    assert_eq!(w.version_of(order).await, version);
+    assert!(w.refunds(order).await.is_empty());
+    // Calon pindaian hanya sesudah sesi mulai (baca-saja).
+    assert!(!no_show_listed(&w, order, start - time::Duration::seconds(1)).await);
+    assert!(no_show_listed(&w, order, start).await);
+
+    // Empat job bersamaan tepat pada batas: satu menutup, lainnya tanpa efek.
+    let barrier = Arc::new(tokio::sync::Barrier::new(4));
+    let mut tasks = Vec::new();
+    for _ in 0..4 {
+        let pool = w.app.clone();
+        let barrier = Arc::clone(&barrier);
+        tasks.push(tokio::spawn(async move {
+            barrier.wait().await;
+            close_consultation_no_show(&pool, Arc::new(FixedClock::new(deadline)), order)
+                .await
+                .unwrap()
+        }));
+    }
+    let mut outcomes = Vec::new();
+    for t in tasks {
+        outcomes.push(t.await.unwrap());
+    }
+    let closed = outcomes
+        .iter()
+        .filter(|o| {
+            **o == NoShowOutcome::HealthWorkerNoShow {
+                refund_created: true,
+            }
+        })
+        .count();
+    assert_eq!(closed, 1, "{outcomes:?}");
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|o| **o == NoShowOutcome::Untouched)
+            .count(),
+        3
+    );
+    // Putaran ulang sesudahnya: tanpa efek.
+    assert_eq!(
+        w.no_show_at(order, deadline + time::Duration::hours(1))
+            .await,
+        NoShowOutcome::Untouched
+    );
+
+    assert_eq!(
+        w.status(order).await,
+        (
+            "health_worker_no_show".to_string(),
+            Some("rf_04".to_string())
+        )
+    );
+    assert_eq!(w.version_of(order).await, version + 1);
+    let (actor, at): (String, time::OffsetDateTime) = sqlx::query_as(
+        "SELECT actor_type, created_at FROM app.order_status_event \
+          WHERE patient_order_id = $1 AND to_status = 'health_worker_no_show'",
+    )
+    .bind(order)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!((actor.as_str(), at), ("system", deadline));
+    // RF-04 = seluruh pembayaran (QRIS: tanpa biaya transaksi), kewajiban klinik = harga rekanan (margin oleh RS).
+    let refunds = w.refunds(order).await;
+    assert_eq!(refunds.len(), 1, "{refunds:?}");
+    let (refund, case, group, amount) = refunds[0].clone();
+    assert_eq!(
+        (case.as_str(), group.as_str(), amount),
+        ("rf_04", "partner_cause", PRICE)
+    );
+    assert_eq!(
+        w.obligations(refund).await,
+        [(
+            w.clinic_of(&f).await,
+            "partner_cause".to_string(),
+            FEE,
+            "open".to_string()
+        )]
+    );
+    // Pasien diberi tahu tepat sekali (email + di dalam aplikasi lewat "refund dibuat").
+    assert_eq!(
+        w.no_show_inbox(order).await,
+        [(p.account_id, "refund_created".to_string())]
+    );
+    // Sesi berakhir: kedua DEK beracuan, slot tetap tercatat dipesan sesi ini.
+    let anchors = anchors_of(&w, order).await;
+    assert_eq!(
+        anchors.iter().map(|a| a.0.as_str()).collect::<Vec<_>>(),
+        ["consultation_chat", "consultation_clinical"]
+    );
+    assert!(anchors.iter().all(|a| a.1 == deadline), "{anchors:?}");
+    assert_eq!(w.booked_by(slot).await, Some(order));
+    // E-09 status dan E-08 refund + kewajiban, lengkap dan tanpa data pribadi.
+    let events = w.events_of(order).await;
+    let closed_event = action_of(&events, "patient_order_health_worker_no_show");
+    audit_support::assert_event_complete(closed_event, "e_09");
+    assert!(closed_event.to_string().contains("health_worker_no_show"));
+    let refund_events = w.events_of(refund).await;
+    audit_support::assert_events_complete(&refund_events, &["e_08"]);
+    assert_eq!(
+        refund_events
+            .iter()
+            .filter(|e| e["action_name"] == "refund_created")
+            .count(),
+        1
+    );
+    assert_no_personal_data(&format!("{events:?}{refund_events:?}"));
+    // Ruang sesi tidak dapat dibuka lagi.
+    let r = w.enter_room(&p, order).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+}
+
+// trace: US-307 AC2 (tenaga kesehatan bergabung, pasien belum saat PB-02 habis), RF-03 tanpa refund, PRD §3.6 (system:
+// in_progress → patient_no_show, alasan rf_03), matriks EP-10 "Perubahan status lain" (di dalam aplikasi saja).
+// NEG: sebelum batas tanpa efek; tanpa refund dan tanpa kewajiban; putaran ulang tanpa notifikasi kedua
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn absent_patient_closes_the_session_without_a_refund() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let (order, _) = w.confirmed(&p, &f, 180).await;
+    let start = session_start(&w, order).await;
+    w.first_joins(
+        "health_worker",
+        f.account_id,
+        order,
+        start + time::Duration::minutes(2),
+    )
+    .await;
+    let deadline = start + time::Duration::minutes(15);
+    assert_eq!(
+        w.no_show_at(order, deadline - time::Duration::seconds(1))
+            .await,
+        NoShowOutcome::Untouched
+    );
+    assert_eq!(w.status(order).await.0, "in_progress");
+
+    assert_eq!(
+        w.no_show_at(order, deadline).await,
+        NoShowOutcome::PatientNoShow
+    );
+    assert_eq!(
+        w.no_show_at(order, deadline + time::Duration::minutes(5))
+            .await,
+        NoShowOutcome::Untouched
+    );
+    assert_eq!(
+        w.status(order).await,
+        ("patient_no_show".to_string(), Some("rf_03".to_string()))
+    );
+    assert!(w.refunds(order).await.is_empty());
+    assert_eq!(
+        w.no_show_inbox(order).await,
+        [(p.account_id, "consultation_patient_no_show".to_string())]
+    );
+    let email_jobs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.job WHERE job_type = 'notification_email' AND payload ->> 'event' = \
+         'consultation_patient_no_show'",
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(email_jobs, 0, "di dalam aplikasi saja");
+    assert_eq!(anchors_of(&w, order).await.len(), 2);
+    let events = w.events_of(order).await;
+    let closed = action_of(&events, "patient_order_no_show");
+    audit_support::assert_event_complete(closed, "e_09");
+    assert!(closed.to_string().contains("patient_no_show"));
+    assert_no_personal_data(&format!("{events:?}"));
+}
+
+// trace: US-307 AC1 (pasien sudah bergabung, tenaga kesehatan belum: tetap tenaga kesehatan tidak hadir dari
+// "Berlangsung" + RF-04), AC3 dengan batas yang dihitung dari konfirmasi sesudah jam mulai (ADR-038 butir 9:
+// A = max(mulai, terkonfirmasi)). NEG: kedua pihak hadir = tidak pernah dinyatakan tidak hadir; sebelum akhir sesi tanpa
+// efek (sesudah akhir sesi menjadi "Selesai", US-305 AC4/US-306 AC3, test `both_parties_complete_the_session_...`)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn waiting_patient_still_gets_rf_04_and_sessions_with_both_parties_are_never_marked_absent() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let g = w.health_worker("doctor", 365).await;
+    let (waiting, _) = w.confirmed(&p, &f, 240).await;
+    let start = session_start(&w, waiting).await;
+    w.first_joins(
+        "patient",
+        p.account_id,
+        waiting,
+        start + time::Duration::minutes(1),
+    )
+    .await;
+    assert_eq!(
+        w.no_show_at(waiting, start + time::Duration::minutes(15))
+            .await,
+        NoShowOutcome::HealthWorkerNoShow {
+            refund_created: true
+        }
+    );
+    assert_eq!(w.status(waiting).await.0, "health_worker_no_show");
+    assert_eq!(w.refunds(waiting).await.len(), 1);
+
+    // Konfirmasi 8 menit sesudah jam mulai: batas tenaga kesehatan = konfirmasi + PB-03.
+    let (late, late_start) = w
+        .confirmed_before_start(
+            &p,
+            &g,
+            far_future_minutes(66, 0),
+            -time::Duration::minutes(8),
+        )
+        .await;
+    assert_eq!(
+        w.no_show_at(late, late_start + time::Duration::minutes(22))
+            .await,
+        NoShowOutcome::Untouched
+    );
+    assert_eq!(
+        w.no_show_at(late, late_start + time::Duration::minutes(23))
+            .await,
+        NoShowOutcome::HealthWorkerNoShow {
+            refund_created: true
+        }
+    );
+
+    let h = w.health_worker("doctor", 365).await;
+    let (both, _) = w.confirmed(&p, &h, 300).await;
+    let both_start = session_start(&w, both).await;
+    w.first_joins(
+        "patient",
+        p.account_id,
+        both,
+        both_start + time::Duration::minutes(1),
+    )
+    .await;
+    w.joins(
+        "health_worker",
+        h.account_id,
+        both,
+        both_start + time::Duration::minutes(14),
+    )
+    .await;
+    for at in [15, 29] {
+        assert_eq!(
+            w.no_show_at(both, both_start + time::Duration::minutes(at))
+                .await,
+            NoShowOutcome::Untouched
+        );
+    }
+    assert_eq!(w.status(both).await.0, "in_progress");
+    assert_eq!(
+        w.no_show_at(both, both_start + time::Duration::minutes(31))
+            .await,
+        NoShowOutcome::Completed
+    );
+    assert!(w.refunds(both).await.is_empty());
+}
+
+// trace: US-307 AC1 negatif (T1: tenaga kesehatan yang bergabung tepat sebelum batas menang atas job). Bergabung yang
+// sedang memegang kunci pesanan (seperti masuk ruang sesi) membuat job melewati pesanan tanpa menunggu dan tanpa efek;
+// sesudah bergabung itu tersimpan, job menilai ulang dan tidak menutup sesi
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_join_just_before_the_deadline_wins_over_the_job() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let (order, _) = w.confirmed(&p, &f, 360).await;
+    let start = session_start(&w, order).await;
+    let deadline = start + time::Duration::minutes(15);
+    w.first_joins(
+        "patient",
+        p.account_id,
+        order,
+        start + time::Duration::minutes(1),
+    )
+    .await;
+    let version = w.version_of(order).await;
+
+    let mut tx = hold_order_lock(&w, order).await;
+    sqlx::query(
+        "INSERT INTO app.consultation_attendance_event \
+           (id, created_at, created_by, consultation_session_id, participant_role, account_id, event_type) \
+         SELECT $1, $2, $3, s.id, 'health_worker', $3, 'joined' \
+           FROM app.consultation_session s WHERE s.patient_order_id = $4",
+    )
+    .bind(new_id())
+    .bind(deadline - time::Duration::seconds(1))
+    .bind(f.account_id)
+    .bind(order)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let r = tokio::time::timeout(
+        Duration::from_secs(10),
+        w.no_show_at(order, deadline + time::Duration::seconds(5)),
+    )
+    .await
+    .expect("job menunggu kunci pesanan (harus SKIP LOCKED)");
+    assert_eq!(r, NoShowOutcome::Untouched);
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        w.no_show_at(order, deadline + time::Duration::seconds(6))
+            .await,
+        NoShowOutcome::Untouched
+    );
+    assert_eq!(w.version_of(order).await, version);
+    assert_eq!(w.status(order).await.0, "in_progress");
+    assert!(w.refunds(order).await.is_empty());
+    assert!(w.no_show_inbox(order).await.is_empty());
+}
+
+// trace: US-307 gagal-tertutup (PB-02/PB-03 snapshot harga terkunci tidak ada = pesanan tidak diproses, log
+// `consultation_no_show_pb_missing`, tanpa angka bawaan; ADR-038 butir 4). NEG: tanpa transisi, refund, notifikasi, atau
+// event; log tanpa data pribadi
+#[tokio::test]
+async fn missing_attendance_parameters_leave_the_session_untouched() {
+    use observability::LogLevel;
+    use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let (order, _) = w.confirmed(&p, &f, 420).await;
+    let start = session_start(&w, order).await;
+    let lock = w.paid_lock(order).await;
+    // Salinan PB-03 dihapus lewat pemilik skema (trigger penolak T dimatikan sesaat di transaksi yang sama).
+    let mut tx = w.owner.begin().await.unwrap();
+    sqlx::query(
+        "ALTER TABLE app.order_parameter_snapshot DISABLE TRIGGER tg_order_parameter_snapshot_reject_ud",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let deleted = sqlx::query(
+        "DELETE FROM app.order_parameter_snapshot WHERE order_price_lock_id = $1 AND param_code = 'pb_03'",
+    )
+    .bind(lock)
+    .execute(&mut *tx)
+    .await
+    .unwrap()
+    .rows_affected();
+    sqlx::query(
+        "ALTER TABLE app.order_parameter_snapshot ENABLE TRIGGER tg_order_parameter_snapshot_reject_ud",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(deleted, 1);
+    let version = w.version_of(order).await;
+    let events_before = w.events_of(order).await.len();
+
+    let app = MemorySink::default();
+    let sec = MemorySink::default();
+    let layer = JsonLogLayer::new(Component::Worker, LogLevel::Info, Arc::new(SystemClock))
+        .with_sinks(
+            Arc::new(app.clone()) as Arc<dyn LogSink>,
+            Arc::new(sec.clone()) as Arc<dyn LogSink>,
+        );
+    let guard = set_default_for_test(layer);
+    let r = close_consultation_no_show(
+        &w.app,
+        Arc::new(FixedClock::new(start + time::Duration::hours(2))),
+        order,
+    )
+    .await;
+    drop(guard);
+
+    assert!(
+        matches!(
+            r,
+            Err(rs_backend::modules::ordering::api::OrderingError::Unavailable)
+        ),
+        "{r:?}"
+    );
+    assert_eq!(w.version_of(order).await, version);
+    assert_eq!(w.status(order).await.0, "confirmed");
+    assert!(w.refunds(order).await.is_empty());
+    assert!(w.no_show_inbox(order).await.is_empty());
+    assert_eq!(w.events_of(order).await.len(), events_before);
+    let logs = app.text();
+    let line = logs
+        .lines()
+        .find(|l| l.contains("\"consultation_no_show_pb_missing\""))
+        .unwrap_or_else(|| panic!("log tidak ada: {logs}"));
+    assert!(line.contains(&order.hyphenated().to_string()), "{line}");
+    assert_no_personal_data(&logs);
+}
+
+// trace: US-307 (log job hanya ID, status, dan kode alasan; tanpa data pribadi), KEPUTUSAN-131 (jam aplikasi)
+#[tokio::test]
+async fn the_no_show_log_carries_ids_and_codes_only() {
+    use observability::LogLevel;
+    use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let (order, _) = w.confirmed(&p, &f, 480).await;
+    let start = session_start(&w, order).await;
+    let app = MemorySink::default();
+    let sec = MemorySink::default();
+    let layer = JsonLogLayer::new(Component::Worker, LogLevel::Info, Arc::new(SystemClock))
+        .with_sinks(
+            Arc::new(app.clone()) as Arc<dyn LogSink>,
+            Arc::new(sec.clone()) as Arc<dyn LogSink>,
+        );
+    let guard = set_default_for_test(layer);
+    let r = close_consultation_no_show(
+        &w.app,
+        Arc::new(FixedClock::new(start + time::Duration::minutes(20))),
+        order,
+    )
+    .await
+    .unwrap();
+    drop(guard);
+    assert_eq!(
+        r,
+        NoShowOutcome::HealthWorkerNoShow {
+            refund_created: true
+        }
+    );
+    let logs = app.text();
+    let line = logs
+        .lines()
+        .find(|l| l.contains("\"consultation_no_show_closed\""))
+        .unwrap_or_else(|| panic!("log tidak ada: {logs}"));
+    assert!(line.contains("health_worker_no_show"), "{line}");
+    assert_no_personal_data(&format!("{logs}{}", sec.text()));
+}
+
+// trace: US-307 NEG (hanya Terkonfirmasi/Berlangsung yang dinilai): pesanan "Dibatalkan pasien" sesudah bayar (RF-01) dan
+// "Kedaluwarsa" tanpa bayar tidak pernah disentuh job, juga jauh sesudah batasnya; refund RF-01 tidak bertambah
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelled_and_expired_orders_are_never_marked_absent() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let g = w.health_worker("doctor", 365).await;
+    let start_minutes = 4 * 24 * 60;
+    let (cancelled, _) = w.confirmed(&p, &f, start_minutes).await;
+    let r = w.cancel_paid(&p, cancelled, json!(PRICE)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let slot = w.slot(g.health_worker_id, start_minutes).await;
+    let expired = order_of(&w.book(&p, g.health_worker_id, slot).await);
+    w.elapse_hold(expired).await;
+    match expire_unpaid_registration(&w.app, &SystemClock, expired)
+        .await
+        .unwrap()
+    {
+        UnpaidExpiry::Expired { .. } => {}
+        other => panic!("kedaluwarsa: {other:?}"),
+    }
+    for order in [cancelled, expired] {
+        let before = (w.status(order).await, w.version_of(order).await);
+        let refunds = w.refunds(order).await;
+        let inbox = w.no_show_inbox(order).await;
+        let start = session_start(&w, order).await;
+        for at in [16, 60, 24 * 60] {
+            assert_eq!(
+                w.no_show_at(order, start + time::Duration::minutes(at))
+                    .await,
+                NoShowOutcome::Untouched
+            );
+        }
+        assert_eq!((w.status(order).await, w.version_of(order).await), before);
+        assert_eq!(w.refunds(order).await, refunds);
+        assert_eq!(w.no_show_inbox(order).await, inbox);
+    }
+    assert_eq!(w.refunds(cancelled).await.len(), 1);
+    assert_eq!(w.refunds(cancelled).await[0].1, "rf_01");
+}
+
+// ---------------------------------------------------------------- US-305 AC4 / US-306 AC3: sesi "Selesai"
+
+/// Akhir jadwal sesi pesanan `order`.
+async fn session_end(w: &World, order: Uuid) -> time::OffsetDateTime {
+    sqlx::query_scalar(
+        "SELECT scheduled_end_at FROM app.consultation_session WHERE patient_order_id = $1",
+    )
+    .bind(order)
+    .fetch_one(&w.app)
+    .await
+    .unwrap()
+}
+
+/// Semua notifikasi di dalam aplikasi untuk pesanan `order`.
+async fn inbox_count(w: &World, order: Uuid) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM app.in_app_notification WHERE target_id = $1")
+        .bind(order)
+        .fetch_one(&w.app)
+        .await
+        .unwrap()
+}
+
+/// Pesanan konsultasi Berlangsung yang kedua pihaknya bergabung (pasien lebih dulu, menit 1; tenaga kesehatan menit 3).
+async fn running_with_both(w: &World, p: &Patient, f: &Fixture, start_minutes: i32) -> Uuid {
+    let (order, _) = w.confirmed(p, f, start_minutes).await;
+    let start = session_start(w, order).await;
+    w.first_joins(
+        "patient",
+        p.account_id,
+        order,
+        start + time::Duration::minutes(1),
+    )
+    .await;
+    w.joins(
+        "health_worker",
+        f.account_id,
+        order,
+        start + time::Duration::minutes(3),
+    )
+    .await;
+    order
+}
+
+// trace: US-305 AC4, US-306 AC3 (durasi habis + kedua pihak pernah bergabung = "Selesai"), PRD §3.6 (system:
+// in_progress → completed, tanpa refund; seed 20261224610000), E-09 `patient_order_completed` alasan `duration_elapsed`,
+// ADR-038 butir 5 (acuan retensi status akhir `completed`). NEG (T1): satu detik sebelum akhir = tanpa efek; empat job
+// bersamaan dan putaran ulang = tepat satu transisi; tanpa refund dan tanpa notifikasi; ruang
+// sesi sesudahnya 3005; sesudah "Selesai" pesanan keluar dari pindaian (batas pindaian pesanan terbuka)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn both_parties_complete_the_session_at_its_end_exactly_once() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let order = running_with_both(&w, &p, &f, 540).await;
+    let end = session_end(&w, order).await;
+    let version = w.version_of(order).await;
+    let inbox_before = inbox_count(&w, order).await;
+    let events_before = w.events_of(order).await.len();
+
+    // Sebelum akhir: tanpa efek (sesi yang sedang berjalan tetap calon pindaian, dinilai ulang tiap putaran).
+    let before = end - time::Duration::seconds(1);
+    assert_eq!(w.no_show_at(order, before).await, NoShowOutcome::Untouched);
+    assert_eq!(w.version_of(order).await, version);
+    assert_eq!(w.status(order).await.0, "in_progress");
+    assert!(no_show_listed(&w, order, end).await);
+
+    // Empat job bersamaan tepat pada akhir sesi: satu menyelesaikan, lainnya tanpa efek.
+    let barrier = Arc::new(tokio::sync::Barrier::new(4));
+    let mut tasks = Vec::new();
+    for _ in 0..4 {
+        let pool = w.app.clone();
+        let barrier = Arc::clone(&barrier);
+        tasks.push(tokio::spawn(async move {
+            barrier.wait().await;
+            close_consultation_no_show(&pool, Arc::new(FixedClock::new(end)), order)
+                .await
+                .unwrap()
+        }));
+    }
+    let mut outcomes = Vec::new();
+    for t in tasks {
+        outcomes.push(t.await.unwrap());
+    }
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|o| **o == NoShowOutcome::Completed)
+            .count(),
+        1,
+        "{outcomes:?}"
+    );
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|o| **o == NoShowOutcome::Untouched)
+            .count(),
+        3
+    );
+    // Putaran ulang jauh sesudahnya: tanpa efek.
+    assert_eq!(
+        w.no_show_at(order, end + time::Duration::days(1)).await,
+        NoShowOutcome::Untouched
+    );
+
+    assert_eq!(
+        w.status(order).await,
+        (
+            "completed".to_string(),
+            Some("duration_elapsed".to_string())
+        )
+    );
+    assert_eq!(w.version_of(order).await, version + 1);
+    let (actor, from, at): (String, String, time::OffsetDateTime) = sqlx::query_as(
+        "SELECT actor_type, from_status, created_at FROM app.order_status_event \
+          WHERE patient_order_id = $1 AND to_status = 'completed'",
+    )
+    .bind(order)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        (actor.as_str(), from.as_str(), at),
+        ("system", "in_progress", end)
+    );
+    // Tanpa refund dan tanpa notifikasi.
+    assert!(w.refunds(order).await.is_empty());
+    assert_eq!(inbox_count(&w, order).await, inbox_before);
+    // Kedua DEK beracuan pada akhir sesi.
+    let anchors = anchors_of(&w, order).await;
+    assert_eq!(
+        anchors.iter().map(|a| a.0.as_str()).collect::<Vec<_>>(),
+        ["consultation_chat", "consultation_clinical"]
+    );
+    assert!(anchors.iter().all(|a| a.1 == end), "{anchors:?}");
+    // Satu E-09 baru, lengkap dan tanpa data pribadi.
+    let events = w.events_of(order).await;
+    assert_eq!(events.len(), events_before + 1);
+    let completed = action_of(&events, "patient_order_completed");
+    audit_support::assert_event_complete(completed, "e_09");
+    assert!(completed.to_string().contains("completed"));
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["action_name"] == "patient_order_completed")
+            .count(),
+        1
+    );
+    assert_no_personal_data(&format!("{events:?}"));
+    // Ruang sesi tidak dapat dibuka lagi, dan pesanan tidak lagi dipindai.
+    let r = w.enter_room(&p, order).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+    assert!(!no_show_listed(&w, order, end + time::Duration::days(1)).await);
+}
+
+// trace: US-305 AC4, US-306 AC3 NEG ("Selesai" hanya bila kedua pihak pernah bergabung; selain itu berlaku US-307):
+// hanya tenaga kesehatan yang bergabung = "Pasien tidak hadir" (RF-03), hanya pasien = "Tenaga kesehatan tidak hadir"
+// (RF-04), keduanya tidak = "Tenaga kesehatan tidak hadir"; tidak satu pun menjadi "Selesai", juga jauh sesudah akhir
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_where_a_party_never_joined_is_never_completed() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let g = w.health_worker("doctor", 365).await;
+    let h = w.health_worker("doctor", 365).await;
+
+    let (hw_only, _) = w.confirmed(&p, &f, 600).await;
+    let start = session_start(&w, hw_only).await;
+    w.first_joins(
+        "health_worker",
+        f.account_id,
+        hw_only,
+        start + time::Duration::minutes(1),
+    )
+    .await;
+    let (patient_only, _) = w.confirmed(&p, &g, 600).await;
+    let start = session_start(&w, patient_only).await;
+    w.first_joins(
+        "patient",
+        p.account_id,
+        patient_only,
+        start + time::Duration::minutes(1),
+    )
+    .await;
+    let (nobody, _) = w.confirmed(&p, &h, 600).await;
+
+    for (order, expected, status) in [
+        (hw_only, NoShowOutcome::PatientNoShow, "patient_no_show"),
+        (
+            patient_only,
+            NoShowOutcome::HealthWorkerNoShow {
+                refund_created: true,
+            },
+            "health_worker_no_show",
+        ),
+        (
+            nobody,
+            NoShowOutcome::HealthWorkerNoShow {
+                refund_created: true,
+            },
+            "health_worker_no_show",
+        ),
+    ] {
+        let end = session_end(&w, order).await;
+        assert_eq!(w.no_show_at(order, end).await, expected, "{status}");
+        assert_eq!(
+            w.no_show_at(order, end + time::Duration::days(1)).await,
+            NoShowOutcome::Untouched
+        );
+        assert_eq!(w.status(order).await.0, status);
+        let completed: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM app.order_status_event WHERE patient_order_id = $1 AND to_status = 'completed'",
+        )
+        .bind(order)
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+        assert_eq!(completed, 0, "{status}");
+        assert!(
+            !action_names(&w.events_of(order).await)
+                .contains(&"patient_order_completed".to_string())
+        );
+    }
+}
+
+fn action_names(events: &[Value]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| e["action_name"].as_str().map(str::to_string))
+        .collect()
+}
+
+// trace: US-305 AC4 / US-306 AC3 NEG (hanya "Berlangsung" yang dapat menjadi "Selesai", PRD §3.6): pesanan "Dibatalkan
+// pasien" sesudah bayar dan "Kedaluwarsa" tanpa bayar yang tercatat dihadiri kedua pihak tidak pernah disentuh job, juga
+// jauh sesudah akhir sesi; refund RF-01 tidak bertambah
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelled_and_expired_orders_are_never_completed() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let g = w.health_worker("doctor", 365).await;
+    let start_minutes = 5 * 24 * 60;
+    let (cancelled, _) = w.confirmed(&p, &f, start_minutes).await;
+    let r = w.cancel_paid(&p, cancelled, json!(PRICE)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let slot = w.slot(g.health_worker_id, start_minutes).await;
+    let expired = order_of(&w.book(&p, g.health_worker_id, slot).await);
+    w.elapse_hold(expired).await;
+    match expire_unpaid_registration(&w.app, &SystemClock, expired)
+        .await
+        .unwrap()
+    {
+        UnpaidExpiry::Expired { .. } => {}
+        other => panic!("kedaluwarsa: {other:?}"),
+    }
+    for (order, hw) in [(cancelled, f.account_id), (expired, g.account_id)] {
+        let start = session_start(&w, order).await;
+        // Baris kehadiran kedua pihak (data tidak konsisten yang disengaja): status tetap penentu.
+        w.joins(
+            "patient",
+            p.account_id,
+            order,
+            start + time::Duration::minutes(1),
+        )
+        .await;
+        w.joins(
+            "health_worker",
+            hw,
+            order,
+            start + time::Duration::minutes(2),
+        )
+        .await;
+        let before = (w.status(order).await, w.version_of(order).await);
+        let refunds = w.refunds(order).await;
+        let end = session_end(&w, order).await;
+        for at in [end, end + time::Duration::days(1)] {
+            assert_eq!(w.no_show_at(order, at).await, NoShowOutcome::Untouched);
+        }
+        assert!(!no_show_listed(&w, order, end).await);
+        assert_eq!((w.status(order).await, w.version_of(order).await), before);
+        assert_eq!(w.refunds(order).await, refunds);
+    }
+    assert_eq!(w.refunds(cancelled).await.len(), 1);
+}
+
+// trace: US-305 AC4 / US-306 AC3 (log job "Selesai" hanya ID, status, dan kode; tanpa data pribadi), KEPUTUSAN-131 (jam
+// aplikasi)
+#[tokio::test]
+async fn the_completion_log_carries_ids_and_codes_only() {
+    use observability::LogLevel;
+    use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let order = running_with_both(&w, &p, &f, 660).await;
+    let end = session_end(&w, order).await;
+    let app = MemorySink::default();
+    let sec = MemorySink::default();
+    let layer = JsonLogLayer::new(Component::Worker, LogLevel::Info, Arc::new(SystemClock))
+        .with_sinks(
+            Arc::new(app.clone()) as Arc<dyn LogSink>,
+            Arc::new(sec.clone()) as Arc<dyn LogSink>,
+        );
+    let guard = set_default_for_test(layer);
+    let r = close_consultation_no_show(&w.app, Arc::new(FixedClock::new(end)), order)
+        .await
+        .unwrap();
+    drop(guard);
+    assert_eq!(r, NoShowOutcome::Completed);
+    let logs = app.text();
+    let line = logs
+        .lines()
+        .find(|l| l.contains("\"consultation_no_show_closed\""))
+        .unwrap_or_else(|| panic!("log tidak ada: {logs}"));
+    assert!(line.contains("\"completed\""), "{line}");
+    assert!(line.contains(&order.hyphenated().to_string()), "{line}");
+    assert_no_personal_data(&format!("{logs}{}", sec.text()));
+}
+
+// trace: US-307 AC1 NEG (T1, review keamanan M2ai BLOKIR: kehadiran = bergabung pertama sebelum batas, PRD "belum
+// bergabung saat batas habis"): tenaga kesehatan bergabung batas+1 dtk (baris tersimpan sebelum job), job batas+5 dtk =
+// "Tenaga kesehatan tidak hadir" + refund RF-04; bukan "Selesai" walau kedua pihak tercatat bergabung
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_health_worker_joining_after_the_deadline_is_still_absent() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let (order, _) = w.confirmed(&p, &f, 720).await;
+    let start = session_start(&w, order).await;
+    let deadline = start + time::Duration::minutes(15);
+    w.first_joins(
+        "patient",
+        p.account_id,
+        order,
+        start + time::Duration::minutes(1),
+    )
+    .await;
+    w.joins(
+        "health_worker",
+        f.account_id,
+        order,
+        deadline + time::Duration::seconds(1),
+    )
+    .await;
+    assert_eq!(
+        w.no_show_at(order, deadline + time::Duration::seconds(5))
+            .await,
+        NoShowOutcome::HealthWorkerNoShow {
+            refund_created: true
+        }
+    );
+    assert_eq!(
+        w.status(order).await,
+        (
+            "health_worker_no_show".to_string(),
+            Some("rf_04".to_string())
+        )
+    );
+    assert_eq!(w.refunds(order).await.len(), 1);
+    let end = session_end(&w, order).await;
+    assert_eq!(w.no_show_at(order, end).await, NoShowOutcome::Untouched);
+}
+
+// trace: US-307 AC2 NEG (cermin AC1): tenaga kesehatan hadir, pasien bergabung sesudah PB-02 (baris tersimpan sebelum
+// job) = "Pasien tidak hadir" tanpa refund; bukan "Selesai" sesudah akhir sesi
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_patient_joining_after_the_deadline_is_still_absent() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let (order, _) = w.confirmed(&p, &f, 780).await;
+    let start = session_start(&w, order).await;
+    let deadline = start + time::Duration::minutes(15);
+    w.first_joins(
+        "health_worker",
+        f.account_id,
+        order,
+        start + time::Duration::minutes(1),
+    )
+    .await;
+    w.joins(
+        "patient",
+        p.account_id,
+        order,
+        deadline + time::Duration::seconds(1),
+    )
+    .await;
+    assert_eq!(
+        w.no_show_at(order, deadline + time::Duration::seconds(5))
+            .await,
+        NoShowOutcome::PatientNoShow
+    );
+    assert_eq!(
+        w.status(order).await,
+        ("patient_no_show".to_string(), Some("rf_03".to_string()))
+    );
+    assert!(w.refunds(order).await.is_empty());
 }
