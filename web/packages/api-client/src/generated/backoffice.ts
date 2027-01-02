@@ -2096,6 +2096,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/identity-verifications/{identity_verification_request_id}/selfie-photo-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * URL unduh swafoto pemilik akun memegang KTP berumur pendek (KEPUTUSAN-4007; US-201 AC1, AC6; ADR-018 butir 3).
+         *     E-05 tercatat sebelum URL terbit; gagal mencatat = tidak ada URL.
+         */
+        post: operations["identity_verification_selfie_photo_url"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/manual-settlement-cases": {
         parameters: {
             query?: never;
@@ -3075,12 +3095,34 @@ export interface paths {
         };
         /**
          * Dana pasien yang masuk tetapi tidak menjadi pembayaran pesanan (RF-12, RF-13, RF-14), terbaru dulu, berpaginasi
-         *     cursor (TD-1205). Sampai mesin refund ada, Keuangan mengembalikan dana ini secara manual lewat payment gateway
-         *     (KEPUTUSAN-2029); antrean tidak mencatat penyelesaian.
+         *     cursor (TD-1205), masing-masing dengan refund-nya bila sudah dibuat (US-806). RF-12/RF-13 di-refund otomatis; RF-14
+         *     menunggu Keuangan dalam PB-16 (`POST .../{payment_receipt_id}/refund`) atau dibuat otomatis sesudahnya.
          */
         get: operations["patient_refund_queue_list"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/patient-refund-queue/{payment_receipt_id}/refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keuangan membuat refund seluruh dana atas satu dana pasien di antrean (RF-14 nominal berbeda dalam PB-16, US-802 AC3;
+         *     juga RF-12/RF-13 yang belum punya refund). Kasus diturunkan dari penilaian dana. Refund lahir "Diproses" (E-08),
+         *     pasien diberi tahu, dan pekerja refund mengeksekusinya. Dana yang sudah punya refund = refund itu dengan
+         *     `replayed: true` tanpa efek. Tanpa badan permintaan.
+         */
+        post: operations["patient_refund_queue_refund_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3269,6 +3311,26 @@ export interface paths {
          *     Layanan Pelanggan, sesudahnya hanya Super Admin (AB-33).
          */
         post: operations["backoffice_refund_claim_decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/refund-claims/{claim_id}/evidence/{evidence_id}/download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * URL unduh berumur pendek untuk satu foto bukti klaim (US-807 "Audit: E-05 (membuka bukti)", ADR-018 butir 3). Akses
+         *     dicatat E-05 dengan subjek penerima layanan pesanan dan di-commit sebelum URL diterbitkan.
+         */
+        post: operations["backoffice_refund_claim_evidence_download_url"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3720,6 +3782,8 @@ export interface components {
             decision: components["schemas"]["AdminClaimDecisionDto"] | null;
             /** @description Alasan klaim dari pasien; `null` bila kunci datanya sudah dimusnahkan. */
             description: string | null;
+            /** @description Foto bukti dari pasien (URL unduh diminta per foto; membuka foto dicatat E-05). */
+            evidence: components["schemas"]["ClaimEvidenceDto"][];
             /** @description Pesanan sudah punya refund lain: klaim tidak dapat disetujui (`3241`), hanya dapat ditolak. */
             order_refunded: boolean;
             refund_preview: components["schemas"]["AdminRefundPreviewDto"] | null;
@@ -4747,6 +4811,34 @@ export interface components {
          * @enum {string}
          */
         ClaimCase: "rf_06" | "rf_07" | "rf_10" | "rf_16" | "rf_17";
+        /** @description Satu foto bukti klaim (URL unduh diminta terpisah per foto). */
+        ClaimEvidenceDto: {
+            /**
+             * Format: date-time
+             * @description Waktu foto dilampirkan.
+             */
+            created_at: string;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d */
+            id: string;
+        };
+        /** @description URL unduh foto bukti berumur pendek (ADR-018 butir 3). URL rahasia: `Debug` menyamarkannya. */
+        ClaimEvidenceUrlDto: {
+            /** Format: date-time */
+            expires_at: string;
+            /** @example image/jpeg */
+            mime_type: string;
+            /**
+             * Format: int32
+             * @example 204800
+             */
+            size_bytes: number;
+            url: string;
+        };
+        /** @description Bentuk dokumentasi respons URL unduh foto bukti klaim. */
+        ClaimEvidenceUrlEnvelope: {
+            data: components["schemas"]["ClaimEvidenceUrlDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Satu kode alasan penolakan klaim yang aktif. */
         ClaimRejectionReasonDto: {
             /** @example not_platform_failure */
@@ -8516,6 +8608,30 @@ export interface components {
              */
             trigger_type: string;
         };
+        /** @description Refund yang dibuat (atau sudah ada) atas satu dana. */
+        ReceiptRefundDto: {
+            /**
+             * Format: int64
+             * @description Nominal refund (Rupiah) = seluruh dana yang diterima.
+             */
+            amount_idr: number;
+            refund_case: components["schemas"]["RefundCaseDto"];
+            refund_id: string;
+            /** @description `true` bila refund sudah ada sebelum permintaan ini (dibuat otomatis atau kiriman ulang); tanpa efek. */
+            replayed: boolean;
+            /**
+             * @description Status refund kini (lihat `RefundQueueRefundDto.status`).
+             * @example processing
+             */
+            status: string;
+            /** Format: date-time */
+            status_changed_at: string;
+        };
+        /** @description Respons refund atas satu dana pasien. */
+        ReceiptRefundEnvelope: {
+            data: components["schemas"]["ReceiptRefundDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /**
          * @description Status percobaan saat diperiksa (sebelum rekonsiliasi mencatat dana).
          * @enum {string}
@@ -8998,6 +9114,7 @@ export interface components {
              * @description Waktu dana dicatat Ruang Sehat (urutan antrean).
              */
             recorded_at: string;
+            refund?: components["schemas"]["RefundQueueRefundDto"] | null;
             refund_case: components["schemas"]["RefundCaseDto"];
         };
         /** @description Pesanan asal dana (tanpa data pasien atau penerima layanan). */
@@ -9018,6 +9135,15 @@ export interface components {
             /**
              * @description Status pesanan kini (kode PRD §3.6).
              * @example expired
+             */
+            status: string;
+        };
+        /** @description Refund atas satu dana di antrean. */
+        RefundQueueRefundDto: {
+            refund_id: string;
+            /**
+             * @description Status refund: `processing` (Diproses), `succeeded` (Berhasil), `failed` (Gagal), `needs_review` (Perlu dicek).
+             * @example processing
              */
             status: string;
         };
@@ -9951,6 +10077,12 @@ export interface components {
             document_type: string;
             /** @example Pasien Sintetis */
             full_name: string;
+            /**
+             * @description Pengajuan memuat swafoto pemilik akun memegang KTP (KEPUTUSAN-4007); fotonya dibuka lewat
+             *     `POST .../selfie-photo-url`. Verifikator memastikan wajah di swafoto sama dengan foto KTP dan KTP yang dipegang
+             *     adalah KTP yang diajukan. Wajib bagi akun yang terhubung ke perusahaan; `false` tidak menghalangi keputusan.
+             */
+            has_selfie: boolean;
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
             identity_verification_request_id: string;
             is_account_owner: boolean;
@@ -19867,6 +19999,65 @@ export interface operations {
             };
         };
     };
+    identity_verification_selfie_photo_url: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID permintaan verifikasi (UUID). */
+                identity_verification_request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description URL unduh berumur pendek. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentPhotoEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pengajuan tidak ada, tanpa swafoto, atau berkas tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     manual_settlement_case_list: {
         parameters: {
             query?: never;
@@ -24329,6 +24520,65 @@ export interface operations {
             };
         };
     };
+    patient_refund_queue_refund_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID penerimaan dana (UUID) dari antrean. */
+                payment_receipt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Refund dibuat (atau sudah ada sebelumnya, `replayed`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceiptRefundEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: dana tidak ada di antrean (tidak dikenal atau sudah menjadi pembayaran pesanan). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     patient_transactions_list: {
         parameters: {
             query?: {
@@ -25146,6 +25396,67 @@ export interface operations {
             };
             /** @description Keputusan tidak dikenal; penolakan tanpa kode alasan aktif atau keterangan; persetujuan dengan kode alasan atau keterangan. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    backoffice_refund_claim_evidence_download_url: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID klaim (UUID). */
+                claim_id: string;
+                /** @description ID foto bukti (UUID) dari `evidence` detail klaim. */
+                evidence_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description URL unduh diterbitkan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimEvidenceUrlEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Layanan Pelanggan atau Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Klaim atau foto tidak ada, atau foto bukan milik klaim itu. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

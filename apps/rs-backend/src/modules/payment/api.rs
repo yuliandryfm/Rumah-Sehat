@@ -171,6 +171,8 @@ pub use super::refund_gateway::{
 pub use super::refund_notification::{
     JOB_TYPE as REFUND_NOTIFICATION_JOB_TYPE, retry_refund_notifications,
 };
+/// Refund RF-14 otomatis sesudah PB-16 habis (US-802 AC3, US-806); dijalankan pekerja refund tiap putaran.
+pub use super::refund_unconfirmed::refund_overdue_amount_mismatch;
 pub use super::service::Ingested;
 /// Batas laju dan konkurensi ekspor laporan transaksi pasien (TD-1622), dipasang di `AppState`.
 pub use super::transaction_export_limit::{

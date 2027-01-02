@@ -963,7 +963,10 @@ mod tests {
         //   Admin; aplikasi Umum)
         // + 4 klaim refund pasien Layanan Pelanggan atau Super Admin (US-807 AC3-AC5: antrean, detail, keputusan, daftar
         //   alasan penolakan; wewenang per klaim AB-33 di service; aplikasi Umum)
-        assert_eq!(entries.len(), 206);
+        // + 1 Keuangan membuat refund atas dana di antrean dana pasien (US-806 RF-12/RF-13/RF-14, TD-1605; aplikasi Umum)
+        // + 1 URL unduh foto bukti klaim refund untuk Layanan Pelanggan atau Super Admin (US-807 AC1, TD-2892; aplikasi Umum)
+        // + 1 URL swafoto memegang KTP untuk Verifikator (KEPUTUSAN-4007, KEPUTUSAN-4044)
+        assert_eq!(entries.len(), 209);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             // CR-063: setiap endpoint menyatakan aplikasi Back Office-nya (diperiksa terpisah dari sub-peran di bawah).
@@ -1129,6 +1132,8 @@ mod tests {
                     || path == "/backoffice/v1/patient-payment-method-fees"
                     // TD-1205 (KEPUTUSAN-2029): antrean refund manual dana pasien hanya Keuangan; Super Admin ditolak.
                     || path == "/backoffice/v1/patient-refund-queue"
+                    // US-806 (TD-1605): refund RF-12/RF-13/RF-14 atas dana di antrean dibuat Keuangan.
+                    || path == "/backoffice/v1/patient-refund-queue/{payment_receipt_id}/refund"
                     // TD-1942 (US-808 AC2, AC5): tindak lanjut refund dan kewajiban rekanan hanya Keuangan.
                     || path == "/backoffice/v1/refunds"
                     || path == "/backoffice/v1/refunds/{refund_id}/requeue"
@@ -1413,7 +1418,8 @@ mod tests {
         // + 1 penerima layanan untuk saringan riwayat termasuk anggota keluarga terhapus (TD-1641)
         // + 4 klaim refund (US-807: penanda kelayakan per pesanan, ajukan, daftar, detail)
         // + 1 membuka ruang sesi konsultasi (US-305 AC1, US-306 AC1)
-        assert_eq!(entries.len(), 96);
+        // + 3 bukti klaim refund (US-807 AC1, TD-2892: slot unggah, tambah bukti, URL unduh)
+        assert_eq!(entries.len(), 99);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

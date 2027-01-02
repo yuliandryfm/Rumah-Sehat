@@ -22,6 +22,16 @@
 //! Negatif: keputusan kedua `3204`; pesanan yang sudah punya refund lain `3241` tanpa efek (klaim tetap dapat ditolak);
 //! Layanan Pelanggan atas klaim tereskalasi dan Super Admin atas klaim belum tereskalasi `3242`; Keuangan `403`;
 //! penolakan tanpa kode/keterangan, kode tidak dikenal, persetujuan berketerangan `422` tanpa efek; klaim tidak ada 404.
+//!
+//! US-807 sisa (TD-2892 bukti klaim, TD-2893 acuan retensi, TD-2894 email eskalasi):
+//! Positif: foto bukti lewat slot unggah (SeaweedFS efemeral) saat pengajuan dan sesudahnya, berkas `claim_evidence`
+//! berwadah klaim milik pasien, E-08 `evidence_count`; pasien membuka fotonya tanpa E-05, Layanan Pelanggan dengan E-05
+//! lengkap; keputusan menulis acuan retensi `claim` sekali; eskalasi mengantre email ke setiap Super Admin aktif dan
+//! pekerja email admin mengirimnya tanpa rincian klaim.
+//! Negatif: klaim/foto akun lain 404 (E-05 gagal), foto klaim lain lewat klaim sendiri 404, slot dipakai ulang 404, isi
+//! bukan foto 415, lebih dari 5 foto 422, klaim sudah diputuskan 3204, Keuangan 403; klaim Diajukan tanpa acuan
+//! retensi; Super Admin yang dicabut sebelum kirim tidak menerima email (`recipient_unavailable`), Layanan Pelanggan,
+//! Auditor, dan Keuangan tidak diantre.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -38,16 +48,22 @@ mod valkey_support;
 use authz::{DenialAuditor, DenialSink};
 use common::{ADMIN_AUD, ADMIN_ISS, PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token};
 use crypto::{DataKeyring, Keyring, KeyringConfig, System};
-use foundation::{Clock, SystemClock, Uuid, new_id};
+use email_template::{AppLink, Branding, RenderedEmail, SupportContact};
+use foundation::{Clock, Sensitive, SystemClock, Uuid, new_id};
 use identity_support::TestKek;
 use observability::EnvSource;
 use rs_backend::access_audit::AuditDenialRecorder;
 use rs_backend::app::{AppServices, AppState};
+use rs_backend::modules::notification::api::{
+    AdminIdentityRecipientDirectory, AdminNotificationJobs, MailError, MailFuture, MailSender,
+    admin_worker_config,
+};
+use rs_backend::modules::platform::api::UploadInstruction;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime, UtcOffset};
 
@@ -57,6 +73,7 @@ const REJECTION_REASONS: &str = "/backoffice/v1/refund-claim-rejection-reasons";
 /// Keterangan penolakan sintetis.
 const NOTE: &str = "Catatan sistem menunjukkan check-in berhasil dan layanan diterima";
 const ELIGIBILITY: &str = "/patient/v1/refund-claim-eligibility";
+const EVIDENCE_SLOTS: &str = "/patient/v1/refund-claim-evidence-upload-slots";
 const SERVICE_IDR: i64 = 110_000;
 const PARTNER_IDR: i64 = 100_000;
 const MARGIN_IDR: i64 = 10_000;
@@ -141,6 +158,8 @@ struct World {
     app: PgPool,
     owner: PgPool,
     relay: PgPool,
+    /// SeaweedFS efemeral (hanya world berkas, TD-2892); dihentikan saat World dibuang.
+    _sw: Option<files::SeaweedFs>,
 }
 
 async fn world() -> World {
@@ -149,10 +168,36 @@ async fn world() -> World {
 
 /// `keyring = false`: endpoint klaim tanpa keyring DEK terpasang (harus 503).
 async fn world_with(keyring: bool) -> World {
+    build_world(keyring, None).await
+}
+
+/// World dengan object storage sungguhan (SeaweedFS efemeral, Docker) untuk foto bukti klaim (TD-2892).
+async fn world_files() -> World {
+    let sw = files::SeaweedFs::start().await;
+    let storage = sw
+        .file_storage(
+            rs_backend::modules::platform::api::UploadMethod::Post,
+            std::time::Duration::from_secs(600),
+        )
+        .await;
+    sw.create_other_buckets(&storage).await;
+    build_world(true, Some((sw, Arc::new(storage)))).await
+}
+
+async fn build_world(
+    keyring: bool,
+    storage: Option<(
+        files::SeaweedFs,
+        Arc<rs_backend::modules::platform::api::FileStorage>,
+    )>,
+) -> World {
     let app = pool("RS_TEST_DB_APP_URL").await;
     let owner = pool("RS_TEST_DB_OWNER_URL").await;
     let relay = pool("RS_TEST_DB_RELAY_URL").await;
-    let files = Arc::new(common::unused_file_storage());
+    let (sw, files) = match storage {
+        Some((sw, f)) => (Some(sw), f),
+        None => (None, Arc::new(common::unused_file_storage())),
+    };
     let keys = TestKeys::generate();
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let mut state = AppState::new(
@@ -197,6 +242,7 @@ async fn world_with(keyring: bool) -> World {
         app,
         owner,
         relay,
+        _sw: sw,
     };
     // Pengajuan membutuhkan kalender hari kerja yang mencakup batas PB-05 (KEPUTUSAN-3972).
     w.seed_calendar(CALENDAR_DAYS).await;
@@ -1341,6 +1387,9 @@ async fn customer_service_approves_a_claim_and_a_platform_cause_refund_is_create
         "{d}"
     );
     assert!(d["decision"].is_null(), "{d}");
+    assert_eq!(d["evidence"], json!([]), "{d}");
+    // TD-2893: klaim Diajukan belum beracuan retensi (acuan = status akhir).
+    assert_eq!(w.retention_anchor(claim).await, None);
     let opened: Vec<Value> = w
         .events_of(claim)
         .await
@@ -1363,6 +1412,11 @@ async fn customer_service_approves_a_claim_and_a_platform_cause_refund_is_create
     let out = r.json()["data"].clone();
     assert_eq!(out["status"], "approved", "{out}");
     assert_eq!(out["refund_amount_idr"], SERVICE_IDR + FEE_IDR, "{out}");
+    // TD-2893: keputusan menulis acuan retensi wadah `claim` sekali (pemutus tercatat).
+    assert_eq!(
+        w.retention_anchor(claim).await,
+        Some(("claim".to_string(), Some(cs_id)))
+    );
     let refund: Uuid = out["refund_id"].as_str().unwrap().parse().unwrap();
 
     let (case, group, amount, claim_of, created_by, status): (
@@ -1568,6 +1622,11 @@ async fn rejection_requires_an_active_reason_and_a_note_and_the_patient_reads_it
     .unwrap();
     assert_eq!(code, "other");
     assert_eq!(note_key, claim_key);
+    // TD-2893: penolakan juga status akhir = acuan retensi wadah `claim`.
+    assert_eq!(
+        w.retention_anchor(claim).await.map(|(c, _)| c),
+        Some("claim".to_string())
+    );
     assert_eq!(enc[0], 1);
     assert!(!String::from_utf8_lossy(&enc).contains("check-in berhasil"));
     assert_eq!(w.refunds_of(o.id).await, 0);
@@ -1682,8 +1741,10 @@ async fn overdue_claims_are_escalated_once_and_decided_only_by_super_admin() {
     let w = world().await;
     let o = w.order(now() - Duration::hours(1), Fate::Confirmed).await;
     let claim = w.overdue_claim(&o).await;
-    let (cs, _) = w.admin(&["customer_service"]).await;
+    let (cs, cs_id) = w.admin(&["customer_service"]).await;
     let (sa, sa_id) = w.admin(&["super_admin"]).await;
+    let (_, sa_revoked) = w.admin(&["super_admin"]).await;
+    let (_, auditor) = w.admin(&["auditor"]).await;
     let (finance, _) = w.admin(&["finance"]).await;
 
     // Sebelum job berjalan, klaim sudah tereskalasi menurut jam server: Layanan Pelanggan 3242 tanpa efek.
@@ -1737,6 +1798,90 @@ async fn overdue_claims_are_escalated_once_and_decided_only_by_super_admin() {
         .collect();
     assert_eq!(escalations.len(), 1);
     audit_support::assert_event_complete(&escalations[0], "e_08");
+    assert!(
+        escalations[0].to_string().contains("\"queued\""),
+        "{}",
+        escalations[0]
+    );
+
+    // TD-2894: email eskalasi diantre sekali per Super Admin aktif (bukan Layanan Pelanggan, Auditor, Keuangan), hanya
+    // kode kejadian dan dua ID di payload; penerima diperiksa ulang saat kirim.
+    let queued = w.admin_email_jobs(claim).await;
+    assert!(
+        queued.contains(&sa_id) && queued.contains(&sa_revoked),
+        "{queued:?}"
+    );
+    assert!(
+        !queued.contains(&cs_id) && !queued.contains(&auditor),
+        "{queued:?}"
+    );
+    assert_eq!(
+        queued.len(),
+        queued
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+    );
+    let payload: Value = sqlx::query_scalar(
+        "SELECT payload FROM app.job WHERE job_type = 'notification_admin_email' AND payload ->> 'subject_id' = $1           AND payload ->> 'account_id' = $2",
+    )
+    .bind(claim.hyphenated().to_string())
+    .bind(sa_id.hyphenated().to_string())
+    .fetch_one(&w.owner)
+    .await
+    .unwrap();
+    assert_eq!(
+        payload["event"], "admin_refund_claim_escalated",
+        "{payload}"
+    );
+    assert_eq!(payload.as_object().unwrap().len(), 3, "{payload}");
+    sqlx::query(
+        "UPDATE app.rs_admin_role SET deleted_at = now(), delete_reason = 'uji_cabut' WHERE account_id = $1",
+    )
+    .bind(sa_revoked)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let mail = Arc::new(FakeMail::default());
+    let worker = admin_worker(&w.app, Arc::clone(&mail));
+    for _ in 0..500 {
+        if worker.round().await.unwrap().claimed == 0 {
+            break;
+        }
+    }
+    let sa_email = format!("uji-klaim-admin-{}@example.com", sa_id.simple());
+    let sent: Vec<(String, String, String)> = mail
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(to, m)| (to.clone(), m.subject.to_string(), m.text.clone()))
+        .collect();
+    let to_sa: Vec<_> = sent.iter().filter(|(to, _, _)| *to == sa_email).collect();
+    assert_eq!(to_sa.len(), 1, "{sent:?}");
+    assert_eq!(
+        to_sa[0].1,
+        "Klaim refund terlambat diputuskan dan dieskalasi ke Super Admin"
+    );
+    assert!(!to_sa[0].2.contains(&o.id.hyphenated().to_string()));
+    assert!(!to_sa[0].2.contains("galat saat check-in"));
+    let revoked_email = format!("uji-klaim-admin-{}@example.com", sa_revoked.simple());
+    assert!(
+        !sent.iter().any(|(to, _, _)| *to == revoked_email),
+        "{sent:?}"
+    );
+    let (status, error): (String, Option<String>) = sqlx::query_as(
+        "SELECT status, last_error FROM app.job WHERE job_type = 'notification_admin_email'            AND payload ->> 'subject_id' = $1 AND payload ->> 'account_id' = $2",
+    )
+    .bind(claim.hyphenated().to_string())
+    .bind(sa_revoked.hyphenated().to_string())
+    .fetch_one(&w.owner)
+    .await
+    .unwrap();
+    assert_eq!(
+        (status.as_str(), error.as_deref()),
+        ("failed", Some("recipient_unavailable"))
+    );
 
     // Keuangan tidak punya akses (403); Layanan Pelanggan tetap 3242; Super Admin memutuskan.
     let r = w
@@ -2023,4 +2168,331 @@ async fn concurrent_decisions_on_one_claim_have_exactly_one_winner() {
             .count();
         assert_eq!(decided, 1, "{label}");
     }
+}
+
+/// Pengirim email tiruan: mencatat kiriman.
+#[derive(Default)]
+struct FakeMail {
+    sent: Mutex<Vec<(String, RenderedEmail)>>,
+}
+
+impl MailSender for FakeMail {
+    fn send<'a>(&'a self, to: &'a Sensitive<String>, mail: &'a RenderedEmail) -> MailFuture<'a> {
+        Box::pin(async move {
+            self.sent
+                .lock()
+                .unwrap()
+                .push((to.expose().clone(), mail.clone()));
+            Ok::<(), MailError>(())
+        })
+    }
+}
+
+/// Pekerja email admin Ruang Sehat dengan direktori sungguhan (penerima diperiksa ulang saat kirim).
+fn admin_worker(app: &PgPool, mail: Arc<FakeMail>) -> AdminNotificationJobs {
+    AdminNotificationJobs::new(
+        app.clone(),
+        Arc::new(AdminIdentityRecipientDirectory::new(app.clone())),
+        mail,
+        Branding {
+            app_link: AppLink::new("https://backoffice.example.test").unwrap(),
+            support: SupportContact::new("bantuan@example.test").unwrap(),
+        },
+        Arc::new(SystemClock),
+        admin_worker_config().unwrap(),
+    )
+}
+
+impl World {
+    /// Acuan retensi DEK klaim `claim` (kategori, pencatat) bila sudah ditulis (TD-2893).
+    async fn retention_anchor(&self, claim: Uuid) -> Option<(String, Option<Uuid>)> {
+        sqlx::query_as(
+            "SELECT a.retention_category, a.created_by FROM app.data_key_retention_anchor a \
+               JOIN app.claim c ON c.data_key_id = a.data_key_id WHERE c.id = $1",
+        )
+        .bind(claim)
+        .fetch_optional(&self.owner)
+        .await
+        .unwrap()
+    }
+
+    /// Akun penerima job email admin eskalasi klaim `claim` (TD-2894).
+    async fn admin_email_jobs(&self, claim: Uuid) -> Vec<Uuid> {
+        sqlx::query_scalar(
+            "SELECT (payload ->> 'account_id')::uuid FROM app.job WHERE job_type = 'notification_admin_email' \
+              AND payload ->> 'event' = 'admin_refund_claim_escalated' AND payload ->> 'subject_id' = $1",
+        )
+        .bind(claim.hyphenated().to_string())
+        .fetch_all(&self.owner)
+        .await
+        .unwrap()
+    }
+
+    async fn post(&self, auth: &str, path: &str, body: &Value) -> Resp {
+        common::request_json(self.addr, "POST", path, &[auth], body).await
+    }
+
+    /// Slot foto bukti untuk pemilik `token` lalu berkas `bytes` diunggah; mengembalikan ID slot.
+    async fn upload_evidence(&self, token: &str, declared: &str, bytes: &[u8]) -> String {
+        let r = self
+            .post(
+                &format!("Authorization: Bearer {token}"),
+                EVIDENCE_SLOTS,
+                &json!({"content_type": declared, "size_bytes": bytes.len()}),
+            )
+            .await;
+        assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+        let d = &r.json()["data"];
+        assert_eq!(d["method"], "post");
+        let instruction = UploadInstruction::Post {
+            url: d["url"].as_str().unwrap().to_string(),
+            fields: d["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| {
+                    (
+                        f["name"].as_str().unwrap().to_string(),
+                        f["value"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect(),
+        };
+        let provider = files::upload(&instruction, bytes);
+        assert!((200..300).contains(&provider), "unggah {provider}");
+        d["upload_slot_id"].as_str().unwrap().to_string()
+    }
+
+    async fn add_evidence(&self, token: &str, claim: Uuid, slots: &[&str]) -> Resp {
+        self.post(
+            &format!("Authorization: Bearer {token}"),
+            &format!("{CLAIMS}/{claim}/evidence"),
+            &json!({ "evidence_upload_slot_ids": slots }),
+        )
+        .await
+    }
+
+    /// Berkas foto bukti klaim `claim`: (bucket, kategori, jenis wadah, ID wadah, pemilik).
+    async fn evidence_files(&self, claim: Uuid) -> Vec<(String, String, String, Uuid, Uuid)> {
+        sqlx::query_as(
+            "SELECT f.bucket, f.category, f.container_type, f.container_id, f.owner_account_id \
+               FROM app.claim_evidence e JOIN app.stored_file f ON f.id = e.file_id \
+              WHERE e.claim_id = $1 ORDER BY e.created_at, e.id",
+        )
+        .bind(claim)
+        .fetch_all(&self.owner)
+        .await
+        .unwrap()
+    }
+
+    async fn evidence_file_id(&self, evidence: &str) -> Uuid {
+        sqlx::query_scalar("SELECT file_id FROM app.claim_evidence WHERE id = $1")
+            .bind(evidence.parse::<Uuid>().unwrap())
+            .fetch_one(&self.owner)
+            .await
+            .unwrap()
+    }
+}
+
+fn evidence_ids(v: &Value) -> Vec<String> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+// trace: US-807 AC1 ("alasan dan bukti"), DD A14.9, ADR-018 butir 2-4 (slot, validasi isi, wadah retensi `claim`),
+// US-807 "Audit: E-05 (membuka bukti)", E-08; TD-2892
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn patient_attaches_evidence_and_staff_open_it_with_e05() {
+    let _serial = SERIAL.lock().await;
+    let w = world_files().await;
+    let o = w.order(now() - Duration::hours(1), Fate::Confirmed).await;
+
+    // Pengajuan dengan satu foto bukti.
+    let s1 = w
+        .upload_evidence(&o.token, "image/jpeg", &files::jpeg_with_exif(8, 8))
+        .await;
+    common::assert_sukses("POST", "/patient/v1/refund-claim-evidence-upload-slots");
+    let r = w
+        .submit_body(
+            &o.token,
+            &json!({"patient_order_id": o.id.hyphenated().to_string(), "claim_case": "rf_07",
+                    "description": REASON, "evidence_upload_slot_ids": [s1]}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+    let claim: Uuid = r.json()["data"]["id"].as_str().unwrap().parse().unwrap();
+    let first = evidence_ids(&r.json()["data"]["evidence"]);
+    assert_eq!(first.len(), 1, "{}", r.body);
+    let submitted: Vec<Value> = w
+        .events_of(claim)
+        .await
+        .into_iter()
+        .filter(|e| e["action_name"] == "refund_claim_submitted")
+        .collect();
+    assert!(
+        submitted[0].to_string().contains("evidence_count"),
+        "{}",
+        submitted[0]
+    );
+
+    // Sesudah pengajuan: foto kedua (PNG) selama klaim Diajukan; E-08 jumlah bukti 1 -> 2.
+    let s2 = w
+        .upload_evidence(&o.token, "image/png", &files::png(8, 8))
+        .await;
+    let r = w.add_evidence(&o.token, claim, &[&s2]).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    common::assert_sukses("POST", "/patient/v1/refund-claims/{claim_id}/evidence");
+    let all = evidence_ids(&r.json()["data"]["items"]);
+    assert_eq!(all.len(), 2, "{}", r.body);
+    assert_eq!(all[0], first[0]);
+    let added: Vec<Value> = w
+        .events_of(claim)
+        .await
+        .into_iter()
+        .filter(|e| e["action_name"] == "refund_claim_evidence_added")
+        .collect();
+    assert_eq!(added.len(), 1);
+    audit_support::assert_event_complete(&added[0], "e_08");
+    assert_eq!(
+        added[0]["actor_account_id"],
+        o.account.hyphenated().to_string()
+    );
+    let stored = w.evidence_files(claim).await;
+    assert_eq!(stored.len(), 2);
+    for (bucket, category, container, container_id, owner) in &stored {
+        assert_eq!(
+            (bucket.as_str(), category.as_str(), container.as_str()),
+            ("claim_evidence", "claim_evidence_photo", "claim")
+        );
+        assert_eq!((*container_id, *owner), (claim, o.account));
+    }
+
+    // Detail pasien memuat bukti; pasien membuka fotonya sendiri tanpa E-05.
+    let r = w.get(Some(&o.token), &format!("{CLAIMS}/{claim}")).await;
+    assert_eq!(
+        evidence_ids(&r.json()["data"]["evidence"]),
+        all,
+        "{}",
+        r.body
+    );
+    let path = |side: &str, e: &str| format!("{side}/{claim}/evidence/{e}/download-url");
+    let me = format!("Authorization: Bearer {}", o.token);
+    let r = w.post(&me, &path(CLAIMS, &all[0]), &json!({})).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    common::assert_sukses(
+        "POST",
+        "/patient/v1/refund-claims/{claim_id}/evidence/{evidence_id}/download-url",
+    );
+    assert!(
+        r.json()["data"]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("http")
+    );
+    let file0 = w.evidence_file_id(&all[0]).await;
+    assert!(w.events_of(file0).await.is_empty(), "pemilik tanpa E-05");
+
+    // Layanan Pelanggan: detail memuat bukti, URL unduh dicatat E-05 dengan subjek penerima layanan.
+    let (cs, cs_id) = w.admin(&["customer_service"]).await;
+    let r = w.admin_get(&cs, &format!("{ADMIN_CLAIMS}/{claim}")).await;
+    assert_eq!(
+        evidence_ids(&r.json()["data"]["evidence"]),
+        all,
+        "{}",
+        r.body
+    );
+    let r = w.post(&cs, &path(ADMIN_CLAIMS, &all[1]), &json!({})).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/refund-claims/{claim_id}/evidence/{evidence_id}/download-url",
+    );
+    let file1 = w.evidence_file_id(&all[1]).await;
+    let opened = w.events_of(file1).await;
+    assert_eq!(opened.len(), 1, "E-05 staf membuka bukti");
+    audit_support::assert_event_complete(&opened[0], "e_05");
+    assert_eq!(
+        opened[0]["actor_account_id"],
+        cs_id.hyphenated().to_string()
+    );
+    assert!(
+        opened[0]
+            .to_string()
+            .contains(&o.recipient.hyphenated().to_string())
+    );
+
+    // Keuangan 403; bukti milik klaim lain lewat klaim ini 404.
+    let (finance, _) = w.admin(&["finance"]).await;
+    let r = w
+        .post(&finance, &path(ADMIN_CLAIMS, &all[1]), &json!({}))
+        .await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    let (o2, claim2) = w.submitted_claim().await;
+    let r = w
+        .post(
+            &cs,
+            &format!("{ADMIN_CLAIMS}/{claim2}/evidence/{}/download-url", all[1]),
+            &json!({}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+
+    // Pasien lain: klaim dan foto milik pasien ini 404 identik (E-05 gagal tercatat), foto klaim lain lewat klaimnya
+    // sendiri 404; slot pasien lain tidak dapat dipakai.
+    let other = format!("Authorization: Bearer {}", o2.token);
+    let r = w.post(&other, &path(CLAIMS, &all[0]), &json!({})).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    let r = w
+        .post(
+            &other,
+            &format!("{CLAIMS}/{claim2}/evidence/{}/download-url", all[0]),
+            &json!({}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    let s3 = w
+        .upload_evidence(&o.token, "image/jpeg", &files::jpeg(8, 8))
+        .await;
+    let r = w.add_evidence(&o2.token, claim, &[&s3]).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    let r = w.add_evidence(&o2.token, claim2, &[&s3]).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    // E-05 berhasil staf membuka detail (1) + dua penolakan pasien lain atas klaim ini.
+    assert!(
+        w.e05_of(claim, 3).await.len() >= 3,
+        "E-05 gagal atas klaim akun lain"
+    );
+
+    // Slot dipakai ulang 404; isi bukan foto 415; lebih dari sisa kuota 5 foto 422; semuanya tanpa bukti baru.
+    let r = w.add_evidence(&o.token, claim, &[&s1]).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    let fake = w
+        .upload_evidence(&o.token, "image/jpeg", b"bukan gambar sintetis")
+        .await;
+    let r = w.add_evidence(&o.token, claim, &[&fake]).await;
+    assert_eq!(r.status, 415, "{}", r.body);
+    let four: Vec<String> = (0..4).map(|_| new_id().to_string()).collect();
+    let refs: Vec<&str> = four.iter().map(String::as_str).collect();
+    let r = w.add_evidence(&o.token, claim, &refs).await;
+    assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
+    let r = w.add_evidence(&o.token, claim, &[]).await;
+    assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
+    assert_eq!(w.evidence_files(claim).await.len(), 2);
+
+    // Sesudah keputusan: bukti tidak dapat ditambah (3204) dan slot tetap tidak terpakai.
+    let r = w
+        .decide(
+            &cs,
+            claim,
+            &json!({"decision": "reject", "reason_code": "other", "note": NOTE}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let r = w.add_evidence(&o.token, claim, &[&s3]).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3204"), "{}", r.body);
+    assert_eq!(w.evidence_files(claim).await.len(), 2);
 }

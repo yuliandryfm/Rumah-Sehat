@@ -262,7 +262,8 @@ pub async fn create_patient_cancellation_refund_in_tx(
             case: RefundCase::PatientCancellation,
             order_id: input.order_id,
             partner_id: input.partner_id,
-            funds: input.funds,
+            receipt_id: input.funds.receipt_id,
+            attempt_id: input.funds.attempt_id,
             plan: input.plan,
             created_by: None,
             claim_id: None,
@@ -294,7 +295,8 @@ pub async fn create_health_worker_no_show_refund_in_tx(
             case: RefundCase::HealthWorkerNoShow,
             order_id: input.order_id,
             partner_id: input.partner_id,
-            funds: input.funds,
+            receipt_id: input.funds.receipt_id,
+            attempt_id: input.funds.attempt_id,
             plan: input.plan,
             created_by: None,
             claim_id: None,
@@ -344,11 +346,70 @@ pub(super) async fn create_claim_refund_in_tx(
             case: RefundCase::PlatformFailureClaim,
             order_id: input.order_id,
             partner_id: input.partner_id,
-            funds: input.funds,
+            receipt_id: input.funds.receipt_id,
+            attempt_id: input.funds.attempt_id,
             plan: input.plan,
             created_by: Some(input.decided_by),
             claim_id: Some(input.claim_id),
             status_actor: StatusActor::ClaimDecider(input.decided_by),
+            audit_actor: input.audit_actor,
+        },
+        correlation_id,
+        context,
+        now,
+    )
+    .await
+}
+
+/// Dana yang tidak menjadi pembayaran pesanan (RF-12/RF-13/RF-14) yang akan dikembalikan.
+#[derive(Debug, Clone)]
+pub(super) struct UnconfirmedReceiptRefund {
+    /// RF-12, RF-13, atau RF-14, diturunkan dari `payment_receipt.outcome` (trigger DB menolak kasus yang tidak cocok).
+    pub(super) case: RefundCase,
+    /// Pesanan dana itu.
+    pub(super) order_id: Uuid,
+    /// Rekanan pesanan (tenant event; tanpa kewajiban rekanan, lihat `refund_domain::plan_unconfirmed_receipt`).
+    pub(super) partner_id: Uuid,
+    /// `payment_receipt.id`.
+    pub(super) receipt_id: Uuid,
+    /// `payment_attempt.id`.
+    pub(super) attempt_id: Uuid,
+    /// Rencana ([`super::refund_domain::plan_unconfirmed_receipt`]).
+    pub(super) plan: RefundPlan,
+    /// Pembuat: `None` = sistem (RF-12/RF-13 saat dana dicatat, RF-14 sesudah PB-16 habis); `Some` = Keuangan.
+    pub(super) created_by: Option<Uuid>,
+    /// Pelaku audit (sistem atau Keuangan beserta sub-perannya).
+    pub(super) audit_actor: Actor,
+}
+
+/// Membuat refund RF-12/RF-13/RF-14 (seluruh dana diterima, penyebab platform; PRD §3.5, AB-36) di transaksi pemanggil,
+/// yang sudah mengunci proyeksi status pesanan. Aturan tulis, E-08, dan pemberitahuan "refund dibuat" sama dengan
+/// refund lain; kewajiban rekanan tidak dicatat (Rp0). Penerimaan dana yang sudah punya refund =
+/// [`RefundError::AlreadyRefunded`] tanpa efek (idempoten per `payment_receipt`, UQ DB). Batas satu refund per pesanan
+/// tidak berlaku untuk ketiga kasus ini (AB-36, KEPUTUSAN-67).
+pub(super) async fn create_unconfirmed_receipt_refund_in_tx(
+    conn: &mut PgConnection,
+    input: UnconfirmedReceiptRefund,
+    correlation_id: CorrelationId,
+    context: &AuditContext,
+    now: OffsetDateTime,
+) -> Result<RefundCreated, RefundError> {
+    let status_actor = match input.created_by {
+        Some(finance) => StatusActor::Finance(finance),
+        None => StatusActor::System,
+    };
+    create_refund_in_tx(
+        conn,
+        RefundSpec {
+            case: input.case,
+            order_id: input.order_id,
+            partner_id: input.partner_id,
+            receipt_id: input.receipt_id,
+            attempt_id: input.attempt_id,
+            plan: input.plan,
+            created_by: input.created_by,
+            claim_id: None,
+            status_actor,
             audit_actor: input.audit_actor,
         },
         correlation_id,
@@ -363,7 +424,10 @@ struct RefundSpec {
     case: RefundCase,
     order_id: Uuid,
     partner_id: Uuid,
-    funds: CapturedFunds,
+    /// `payment_receipt.id` dana yang dikembalikan.
+    receipt_id: Uuid,
+    /// `payment_attempt.id` dana itu.
+    attempt_id: Uuid,
     plan: RefundPlan,
     created_by: Option<Uuid>,
     claim_id: Option<Uuid>,
@@ -382,7 +446,7 @@ async fn create_refund_in_tx(
 ) -> Result<RefundCreated, RefundError> {
     let refund_id = new_id();
     let case = input.case;
-    if repo::receipt_refunded(conn, input.funds.receipt_id)
+    if repo::receipt_refunded(conn, input.receipt_id)
         .await
         .map_err(|e| db_error(&e))?
     {
@@ -393,8 +457,8 @@ async fn create_refund_in_tx(
         &NewRefund {
             id: refund_id,
             order_id: input.order_id,
-            receipt_id: input.funds.receipt_id,
-            attempt_id: input.funds.attempt_id,
+            receipt_id: input.receipt_id,
+            attempt_id: input.attempt_id,
             refund_case: case.as_str(),
             liability_group: case.liability_group(),
             amount_idr: input.plan.amount_idr,
@@ -626,6 +690,8 @@ pub struct RefundSweepReport {
     pub notified: usize,
     /// Klaim refund yang baru ditandai tereskalasi karena batas keputusan PB-05 lewat (US-807 AC5, AB-33).
     pub escalated: usize,
+    /// Refund RF-14 yang dibuat otomatis karena PB-16 habis tanpa tindakan Keuangan (US-802 AC3).
+    pub amount_mismatch_refunded: usize,
 }
 
 enum Fail {
@@ -1161,6 +1227,12 @@ pub async fn sweep_refunds(
         Ok(n) => report.escalated = n,
         Err(e) => tracing::warn!(error = %e, "refund_claim_escalation_round_failed"),
     }
+    // RF-14 sesudah PB-16 habis (US-802 AC3) berjalan dengan atau tanpa penyedia; galatnya tidak menghentikan putaran.
+    // Dibuat sebelum pengiriman agar refund baru ikut dikirim di putaran yang sama.
+    match super::refund_unconfirmed::refund_overdue_amount_mismatch(pool, clock, batch).await {
+        Ok(n) => report.amount_mismatch_refunded = n,
+        Err(e) => tracing::warn!(error = %e, "refund_amount_mismatch_round_failed"),
+    }
     // Notifikasi tertunda (TD-1905) berjalan dengan atau tanpa penyedia; galatnya tidak menghentikan putaran.
     match retry_refund_notifications(
         pool,
@@ -1223,7 +1295,8 @@ pub async fn run_refund_executor(
                     || r.settled > 0
                     || r.failed > 0
                     || r.notified > 0
-                    || r.escalated > 0 =>
+                    || r.escalated > 0
+                    || r.amount_mismatch_refunded > 0 =>
             {
                 tracing::info!(
                     flagged = r.flagged,
@@ -1232,6 +1305,7 @@ pub async fn run_refund_executor(
                     failed = r.failed,
                     notified = r.notified,
                     escalated = r.escalated,
+                    amount_mismatch_refunded = r.amount_mismatch_refunded,
                     "refund_round"
                 );
             }

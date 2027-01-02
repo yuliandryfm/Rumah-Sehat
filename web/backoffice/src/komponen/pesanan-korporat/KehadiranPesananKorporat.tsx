@@ -2,7 +2,7 @@
 
 import { gabungHalaman } from "@rs/api-client";
 import { Alert, Badge, Button, Checkbox, DataTable, Select, RingkasPonsel } from "@rs/ui";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   KODE_ISIAN_IDENTITAS_TANPA_HADIR,
   type CatatanKehadiran,
@@ -14,6 +14,7 @@ import {
 } from "../../lib/pesanan-korporat/klien.ts";
 import { labelPencatatKehadiran, labelStatusKehadiran } from "../../lib/pesanan-korporat/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
+import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
 import { PesanGalat } from "../PesanGalat.tsx";
 
 /** Batas catatan per permintaan (server: 1-100). */
@@ -65,7 +66,10 @@ const tanggalLahir = (iso: string): string => {
  * Layanan Pelanggan. Hanya perubahan yang dikirim; status dan konfirmasi identitas yang sama tidak ditulis ulang,
  * koreksi menjadi catatan baru di server. Kehadiran yang dikirim sistem klinik tampil dengan pencatatnya. Mulai hari
  * pelaksanaan saja (server `3291`), kecuali koreksi peserta yang sudah tercatat Hadir: sesudah jadwal diundur, barisnya
- * tetap dapat diubah sebelum hari jadwal baru (KEPUTUSAN-4032); peserta lain menunggu hari jadwal baru.
+ * tetap dapat diubah sebelum hari jadwal baru (KEPUTUSAN-4032); peserta lain menunggu hari jadwal baru. Di masa itu
+ * koreksi Hadir menjadi Tidak hadir tidak dapat dibatalkan sampai hari pelaksanaan (barisnya bukan lagi Hadir), jadi
+ * akibatnya dikonfirmasi di panel sebaris sebelum dikirim (TD-2896). Ada tidaknya peserta Hadir dinilai dari hitungan
+ * server untuk seluruh pesanan (`counts.attended`), bukan dari halaman yang sudah dimuat (TD-2897).
  *
  * Konfirmasi identitas di lokasi (US-1915 AC4, TD-2700, PT-66 centang eksplisit): kotak "Identitas dicocokkan" hanya
  * untuk pilihan Hadir dan tidak pernah tercentang otomatis untuk catatan Hadir baru; catatan Hadir yang sudah
@@ -83,6 +87,8 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
   const [ditolak, setDitolak] = useState<readonly string[]>([]);
   const [info, setInfo] = useState<string | null>(null);
   const [sibuk, setSibuk] = useState(false);
+  const [konfirmasi, setKonfirmasi] = useState(false);
+  const pemicu = useRef<HTMLButtonElement | null>(null);
 
   const muat = useCallback(async () => {
     const h = await klien.kehadiran(pesananId);
@@ -120,6 +126,7 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
     setInfo(null);
     setGalatSimpan(null);
     setDitolak([]);
+    setKonfirmasi(false);
     setDraf((d) => {
       const lain = Object.fromEntries(Object.entries(d).filter(([ref]) => ref !== p.participant_ref));
       return baru === null || (baru.status === p.attendance_status && baru.identitas === p.identity_confirmed)
@@ -160,6 +167,7 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
       const h = await klien.catatKehadiran(pesananId, kirim);
       if (!h.ok) {
         setSibuk(false);
+        setKonfirmasi(false);
         const tolak = identitasDitolak(h, kirim, namaPeserta);
         if (tolak.length > 0) setDitolak(tolak);
         else setGalatSimpan(h);
@@ -171,6 +179,7 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
       dicatat += h.data.recorded_count;
     }
     setSibuk(false);
+    setKonfirmasi(false);
     setDraf({});
     const tanpaIdentitas = perubahan.filter((c) => c.status === "attended" && !c.identity_confirmed).length;
     setInfo(
@@ -193,7 +202,11 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
 
   // Sebelum hari pelaksanaan jadwal berlaku hanya baris yang sudah tercatat Hadir yang dapat dikoreksi (server `3291`).
   const dapatDiubah = (p: PesertaKehadiran): boolean => daftar?.recordable === true || p.attendance_status === "attended";
-  const adaHadir = butir.some((p) => p.attendance_status === "attended");
+  // Seluruh pesanan, bukan hanya halaman yang sudah dimuat (TD-2897).
+  const adaHadir = (daftar?.counts.attended ?? 0) > 0;
+  const hadirBelumDimuat = adaHadir && lanjut !== null && !butir.some((p) => p.attendance_status === "attended");
+  // TD-2896: sebelum hari pelaksanaan setiap draf adalah koreksi peserta Hadir; yang menjadi Tidak hadir terkunci.
+  const terkunci = daftar?.recordable === false ? perubahan.filter((c) => c.status === "absent").map((c) => c.participant_ref) : [];
 
   return (
     <section className="bo-panel" aria-labelledby="judul-kehadiran-bo">
@@ -215,7 +228,9 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
           {daftar.recordable ? null : (
             <Alert variant="info" title="Belum hari pelaksanaan">
               {adaHadir
-                ? "Kehadiran peserta lain dapat dicatat mulai hari pelaksanaan pesanan. Peserta yang sudah tercatat Hadir tetap dapat dikoreksi."
+                ? `Kehadiran peserta lain dapat dicatat mulai hari pelaksanaan pesanan. Peserta yang sudah tercatat Hadir tetap dapat dikoreksi.${
+                    hadirBelumDimuat ? " Pilih Tampilkan lebih banyak untuk menemukannya." : ""
+                  }`
                 : "Kehadiran dapat dicatat mulai hari pelaksanaan pesanan."}
             </Alert>
           )}
@@ -307,6 +322,28 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
               </tbody>
             </DataTable>
           )}
+          {konfirmasi && terkunci.length > 0 ? (
+            <KonfirmasiAksi
+              judul="Simpan sebagai Tidak hadir?"
+              labelAksi="Simpan kehadiran"
+              sibuk={sibuk}
+              onBatal={() => {
+                setKonfirmasi(false);
+                pemicu.current?.focus();
+              }}
+              onKirim={() => void simpan()}
+            >
+              <p>
+                {`${String(terkunci.length)} peserta diubah dari Hadir menjadi Tidak hadir. Hari pelaksanaan pesanan belum tiba, jadi perubahan ini tidak dapat dibatalkan sampai hari itu. Kehadirannya baru dapat diubah lagi mulai hari pelaksanaan, dan ringkasan hasilnya tidak dapat dicatat selama tidak tercatat Hadir.`}
+              </p>
+              <ul aria-label="Peserta yang menjadi Tidak hadir">
+                {terkunci.map((ref) => (
+                  <li key={ref}>{namaPeserta.get(ref) ?? "Peserta"}</li>
+                ))}
+              </ul>
+              {perubahan.length > terkunci.length ? <p>{`${String(perubahan.length - terkunci.length)} perubahan lain ikut disimpan.`}</p> : null}
+            </KonfirmasiAksi>
+          ) : null}
           <div className="bo-aksi">
             {lanjut === null ? null : (
               <Button variant="text" loading={sibuk} onClick={() => void muatLagi()}>
@@ -314,7 +351,15 @@ export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: Keha
               </Button>
             )}
             {daftar.recordable || adaHadir ? (
-              <Button loading={sibuk} disabled={perubahan.length === 0} onClick={() => void simpan()}>
+              <Button
+                loading={sibuk}
+                disabled={perubahan.length === 0}
+                onClick={(e) => {
+                  pemicu.current = e.currentTarget;
+                  if (terkunci.length > 0) setKonfirmasi(true);
+                  else void simpan();
+                }}
+              >
                 {perubahan.length === 0 ? "Simpan kehadiran" : `Simpan kehadiran (${String(perubahan.length)})`}
               </Button>
             ) : null}

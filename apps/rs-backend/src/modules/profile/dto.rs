@@ -124,6 +124,13 @@ pub(super) struct IdentitySubmissionRequest {
     /// ID slot dari `POST /patient/v1/ktp-photos/upload-slots` yang berkasnya sudah diunggah.
     #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")]
     pub(super) upload_slot_id: String,
+    /// Swafoto pemilik akun memegang KTP-nya (KEPUTUSAN-4007): ID slot kedua dari endpoint slot foto KTP yang sama,
+    /// berbeda dari `upload_slot_id`. Hanya untuk pemilik akun (anggota keluarga = `422`). Wajib bagi akun yang
+    /// terhubung ke perusahaan: tanpa swafoto, hasil lab lengkap program perusahaan tidak dirilis ke akun ini walau
+    /// identitas disetujui. Boleh dikosongkan oleh akun lain.
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d")]
+    #[serde(default)]
+    pub(super) selfie_upload_slot_id: Option<String>,
 }
 
 impl fmt::Debug for IdentitySubmissionRequest {
@@ -131,6 +138,7 @@ impl fmt::Debug for IdentitySubmissionRequest {
         f.debug_struct("IdentitySubmissionRequest")
             .field("nik", &"[REDACTED]")
             .field("upload_slot_id", &self.upload_slot_id)
+            .field("selfie_upload_slot_id", &self.selfie_upload_slot_id)
             .finish()
     }
 }
@@ -227,6 +235,10 @@ pub(super) struct IdentityDto {
     pub(super) can_submit: bool,
     /// Pengajuan yang menunggu dapat dibatalkan (US-106 AC5).
     pub(super) can_cancel: bool,
+    /// Pengajuan efektif memuat swafoto memegang KTP (KEPUTUSAN-4007). Bila akun terhubung ke perusahaan dan nilainya
+    /// `false`, aplikasi meminta pengajuan ulang NIK + foto KTP + swafoto: hasil lab lengkap program perusahaan
+    /// ditahan sampai pengajuan dengan swafoto disetujui.
+    pub(super) selfie_included: bool,
 }
 
 impl IdentityDto {
@@ -242,6 +254,7 @@ impl IdentityDto {
             submitted_at: v.submitted_at.map(ts).transpose()?,
             can_submit: v.can_submit,
             can_cancel: v.can_cancel,
+            selfie_included: v.selfie_included,
         })
     }
 }
@@ -322,6 +335,7 @@ mod tests {
         let req = IdentitySubmissionRequest {
             nik: "9900000000000001".to_string(),
             upload_slot_id: "slot".to_string(),
+            selfie_upload_slot_id: None,
         };
         let d = format!("{req:?}");
         assert!(!d.contains("9900000000000001"), "{d}");

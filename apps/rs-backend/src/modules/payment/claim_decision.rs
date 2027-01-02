@@ -17,6 +17,12 @@
 //!     lewat notifikasi `refund_claim_rejected` (tanpa alasan di email).
 //! - Eskalasi ([`escalate_overdue_claims`], dipanggil pekerja refund tiap putaran): klaim Diajukan yang melewati batas
 //!   keputusan PB-05 ditandai (`claim_escalation`) dan E-08 dicatat; tidak pernah disetujui atau ditolak otomatis (AC5).
+//!   Email pemberitahuan ke semua Super Admin aktif diantre di transaksi yang sama (kanal email admin US-1003, TD-2894);
+//!   gagal mengantre = eskalasi batal dan dicoba putaran berikutnya.
+//! - Retensi (TD-2893, ADR-013 §3 dan §5, PT-24): keputusan (status akhir klaim) menulis acuan retensi sekali-isi
+//!   kategori [`RETENTION_CLAIM`] untuk DEK wadah klaim di transaksi keputusan (acuan = waktu keputusan, pola acuan
+//!   konsultasi ADR-038 butir 5). Lama retensi `[TIDAK DIKETAHUI]` (PT-24): kebijakan retensi kosong = tidak ada yang
+//!   dimusnahkan; pemusnahan (DEK, lalu foto bukti berwadah klaim) hanya oleh pekerja privasi umum (EN-23, US-1606).
 //!
 //! Tidak pernah mencatat alasan klaim, keterangan penolakan, nomor pesanan, atau ID subjek di application log.
 
@@ -32,7 +38,10 @@ use super::claim_repo::{self as repo, ClaimStatusStore, DecisionRow, EventDetail
 use super::error::ClaimError;
 use super::refund::{self, ClaimRefund, RefundError};
 use super::refund_domain::{PlatformCauseFacts, plan_platform_cause};
-use crate::modules::notification::api::{NotificationEvent, notify_patient};
+use crate::modules::identity::api as identity;
+use crate::modules::notification::api::{
+    AdminNotificationEvent, NotificationEvent, enqueue_admin, notify_patient,
+};
 use crate::modules::ordering::api as ordering;
 use crate::modules::platform::api as platform;
 use audit::{
@@ -40,7 +49,7 @@ use audit::{
     ObjectPolicy, ObjectRef, Outcome, Source, SourceComponent, Subject, Value, in_audited_tx,
 };
 use authz::{AdminSubRole, Principal};
-use crypto::EncryptionContext;
+use crypto::{EncryptionContext, insert_retention_anchor};
 use envelope::{FieldError, Meta};
 use foundation::{Clock, CorrelationId, FixedClock, Uuid, new_id};
 use sqlx::PgPool;
@@ -52,6 +61,9 @@ const DEFAULT_PAGE_SIZE: i64 = 20;
 const MAX_PAGE_SIZE: i64 = 100;
 /// Konteks A6.7 `reason_code` untuk penolakan klaim (CHECK `ck_reason_code_context`).
 const REJECTION_CONTEXT: &str = "claim_rejection";
+/// Kategori retensi wadah `claim` (DD §0.7 baris claim, A6.6 `data_category`); lama retensinya `[TIDAK DIKETAHUI]`
+/// (PT-24, TD-2893).
+pub(super) const RETENTION_CLAIM: &str = "claim";
 
 /// Objek E-05 membuka detail klaim (alasan klaim = data pribadi spesifik). Hanya akses yang dicatat.
 static REFUND_CLAIM_ACCESS: ObjectPolicy = ObjectPolicy::non_clinical("refund_claim", &[]);
@@ -242,6 +254,8 @@ pub(super) struct ClaimDetail {
     pub(super) order_refunded: bool,
     /// Keputusan, bila sudah.
     pub(super) decision: Option<DecisionView>,
+    /// Foto bukti klaim (TD-2892); URL unduh diminta per foto dan dicatat E-05.
+    pub(super) evidence: Vec<super::claim_evidence::EvidenceRef>,
 }
 
 impl fmt::Debug for ClaimDetail {
@@ -418,12 +432,14 @@ pub(super) async fn claim_detail(
         }
     };
     let decision = decision_view(ctx.pool, claim_id, key.as_ref()).await?;
+    let evidence = super::claim_evidence::evidence_of(ctx, claim_id).await?;
     Ok(ClaimDetail {
         item,
         description,
         refund_preview,
         order_refunded,
         decision,
+        evidence,
     })
 }
 
@@ -625,6 +641,16 @@ pub(super) async fn decide(
                 }
                 Err(e) => return Err(transition_error(e)),
             };
+            // TD-2893: status akhir klaim = acuan retensi wadah `claim` (sekali-isi; pemusnahan menunggu PT-24).
+            insert_retention_anchor(
+                &mut *conn,
+                locked.data_key_id,
+                RETENTION_CLAIM,
+                now,
+                Some(account_id),
+            )
+            .await
+            .map_err(crypto_error)?;
             let mut event = AuditEvent::new(
                 EventCode::E08,
                 audit_code(match decision {
@@ -787,6 +813,22 @@ async fn escalate_one(
             if !repo::insert_escalation(&mut *conn, new_id(), claim_id, now).await? {
                 return Ok((false, Vec::new()));
             }
+            // TD-2894: email ke semua Super Admin aktif, di transaksi eskalasi (gagal = eskalasi batal, diulang).
+            let recipients = identity::active_super_admin_accounts(&mut *conn)
+                .await
+                .map_err(|_| ClaimError::Unavailable)?;
+            enqueue_admin(
+                &mut *conn,
+                AdminNotificationEvent::RefundClaimEscalated,
+                &recipients,
+                claim_id,
+                &FixedClock::new(now),
+            )
+            .await
+            .map_err(|_| {
+                tracing::error!("refund_claim_escalation_notice_enqueue_failed");
+                ClaimError::Unavailable
+            })?;
             let event = AuditEvent::new(
                 EventCode::E08,
                 audit_code("refund_claim_escalated")?,
@@ -797,6 +839,15 @@ async fn escalate_one(
                 "escalated",
                 Some(Value::Bool(false)),
                 Some(Value::Bool(true)),
+            ))
+            .change(FieldChange::new(
+                "notification",
+                None,
+                Some(audit_value(if recipients.is_empty() {
+                    "no_recipient"
+                } else {
+                    "queued"
+                })?),
             ))
             .outcome(Outcome::success())
             .context(&context);

@@ -21,10 +21,10 @@ import type { GalatTampil } from "../../lib/sesi.ts";
 /** Batas alasan penonaktifan sama dengan API (`reason` maks 500). */
 const BATAS_ALASAN = 500;
 
-function GalatKelompok({ teks }: { teks: string | undefined }) {
+function GalatKelompok({ id, teks }: { id?: string; teks: string | undefined }) {
   if (teks === undefined) return null;
   return (
-    <p role="alert" className="rs-field__error">
+    <p id={id} role="alert" className="rs-field__error">
       <span aria-hidden="true" className="rs-field__error-icon">
         !
       </span>
@@ -32,6 +32,10 @@ function GalatKelompok({ teks }: { teks: string | undefined }) {
     </p>
   );
 }
+
+/** Penanda kelompok kotak centang bergalat: sasaran fokus dan galatnya terbaca bersama kelompoknya. */
+const atributKelompok = (galat: string | undefined, idGalat: string) =>
+  galat === undefined ? {} : { "data-bergalat": true, "aria-describedby": idGalat };
 
 /**
  * Kotak centang aplikasi Back Office (CR-063), urutan sama dengan pemilih aplikasi di pita.
@@ -49,8 +53,9 @@ function PilihanAplikasi({
   onAlih: (kode: KodeAplikasiAdmin, nyala: boolean) => void;
   legenda?: string;
 }) {
+  const idGalat = useId();
   return (
-    <fieldset className="bo-fieldset bo-fieldset--aplikasi">
+    <fieldset className="bo-fieldset bo-fieldset--aplikasi" {...atributKelompok(galat, idGalat)}>
       <legend>{legenda}</legend>
       <p className="bo-kecil bo-bantu">Admin hanya melihat menu aplikasi yang dipilih di sini dan sesuai sub-perannya.</p>
       {APLIKASI_ADMIN.map((a) => (
@@ -64,7 +69,7 @@ function PilihanAplikasi({
           disabled={kirim}
         />
       ))}
-      <GalatKelompok teks={galat} />
+      <GalatKelompok id={idGalat} teks={galat} />
     </fieldset>
   );
 }
@@ -195,6 +200,7 @@ export function DialogTambahAdmin({
   const [galatServer, setGalatServer] = useState<GalatTampil | null>(null);
   const [kirim, setKirim] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
+  const idGalatSubPeran = useId();
   const butuhNik = dipilih.includes("verifier");
   const catatan = catatanPemberitahuan([], dipilih);
 
@@ -204,10 +210,24 @@ export function DialogTambahAdmin({
     setGalatServer(null);
   };
 
+  /**
+   * Dialog panjang: fokus ke isian bergalat pertama menurut urutan layar supaya galatnya tidak tertinggal di luar layar
+   * (pola `FormBuatPerusahaan`); kelompok kotak centang difokuskan pada kotak pertamanya (TD-2898).
+   */
+  const fokusGalat = () => {
+    requestAnimationFrame(() => {
+      const sasaran = formRef.current?.querySelector<HTMLElement>("[aria-invalid='true'], [data-bergalat]");
+      (sasaran?.matches("fieldset") === true ? sasaran.querySelector<HTMLElement>("input") : sasaran)?.focus();
+    });
+  };
+
   const simpan = async () => {
     const g = periksaAkunBaru(email, nama, dipilih, nik, aplikasi);
     setGalat(g);
-    if (adaGalat(g)) return;
+    if (adaGalat(g)) {
+      fokusGalat();
+      return;
+    }
     setKirim(true);
     setGalatServer(null);
     const r = await klien.buat({ email, namaLengkap: nama, subPeran: dipilih, aplikasi, ...(butuhNik ? { nikStaf: nik } : {}) });
@@ -225,11 +245,7 @@ export function DialogTambahAdmin({
       return;
     }
     setGalat(gi);
-    // Dialog panjang: fokus ke isian bergalat pertama supaya galatnya tidak tertinggal di luar layar (pola
-    // `FormBuatPerusahaan`).
-    requestAnimationFrame(() => {
-      formRef.current?.querySelector<HTMLElement>("[aria-invalid='true']")?.focus();
-    });
+    fokusGalat();
   };
 
   return (
@@ -286,7 +302,7 @@ export function DialogTambahAdmin({
           }}
           {...(galat.nama === undefined ? {} : { error: galat.nama })}
         />
-        <fieldset className="bo-fieldset">
+        <fieldset className="bo-fieldset" {...atributKelompok(galat.subPeran, idGalatSubPeran)}>
           <legend>Sub-peran</legend>
           {SUB_PERAN_ADMIN.map((s) => (
             <Checkbox
@@ -299,7 +315,7 @@ export function DialogTambahAdmin({
               disabled={kirim}
             />
           ))}
-          <GalatKelompok teks={galat.subPeran} />
+          <GalatKelompok id={idGalatSubPeran} teks={galat.subPeran} />
           {catatan === undefined ? null : <p className="bo-kecil bo-bantu">{catatan}</p>}
         </fieldset>
         <PilihanAplikasi

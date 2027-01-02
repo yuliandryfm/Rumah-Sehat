@@ -86,7 +86,8 @@ fn identity_response(
 }
 
 /// Slot unggah foto KTP untuk akun pemanggil (US-106 AC3). Berkas diunggah langsung ke object storage,
-/// lalu dikirim bersama NIK lewat `identity-submissions`.
+/// lalu dikirim bersama NIK lewat `identity-submissions`. Swafoto memegang KTP (KEPUTUSAN-4007) memakai slot kedua
+/// dari endpoint yang sama, dengan jenis dan batas ukuran yang sama.
 #[utoipa::path(
     post,
     path = "/patient/v1/ktp-photos/upload-slots",
@@ -163,7 +164,9 @@ async fn get_identity(
 }
 
 /// Pengajuan NIK dan foto KTP (US-106 AC1, AC2, AC4, AC5). Status menjadi "Menunggu verifikasi";
-/// verifikasi dilakukan manual oleh admin.
+/// verifikasi dilakukan manual oleh admin. Pemilik akun dapat menyertakan swafoto memegang KTP
+/// (`selfie_upload_slot_id`); wajib bagi akun yang terhubung ke perusahaan agar hasil lab lengkap program perusahaan
+/// dapat dirilis (KEPUTUSAN-4007).
 #[utoipa::path(
     post,
     path = "/patient/v1/care-recipients/{care_recipient_id}/identity-submissions",
@@ -197,7 +200,7 @@ async fn get_identity(
         ),
         (status = 413, description = "Berkas melebihi 5.242.880 byte, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Jenis berkas menurut isinya bukan JPG/PNG, atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "NIK bukan 16 digit angka (1001), slot tidak valid, atau berkas belum diunggah.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "NIK bukan 16 digit angka (1001), slot tidak valid, atau berkas belum diunggah. `selfie_upload_slot_id` (1001): `not_allowed` bila penerima layanan bukan pemilik akun, `same_as_document` bila sama dengan `upload_slot_id` (KEPUTUSAN-4007).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -230,6 +233,21 @@ async fn submit(
             );
         }
     };
+    let selfie = match req.selfie_upload_slot_id.as_deref().map(Uuid::parse_str) {
+        None => None,
+        Some(Ok(s)) => Some(s),
+        Some(Err(_)) => {
+            return fail(
+                &state,
+                cid,
+                ProfileError::Validation(vec![FieldError::new(
+                    "selfie_upload_slot_id",
+                    "invalid_format",
+                    "ID slot unggah swafoto tidak valid",
+                )]),
+            );
+        }
+    };
     let r = submit_identity_document(
         state.identity(),
         &principal,
@@ -237,6 +255,7 @@ async fn submit(
         id,
         &req.nik,
         slot,
+        selfie,
     )
     .await
     .and_then(|a| {

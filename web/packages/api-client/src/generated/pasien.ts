@@ -79,7 +79,9 @@ export interface paths {
         put?: never;
         /**
          * Pengajuan NIK dan foto KTP (US-106 AC1, AC2, AC4, AC5). Status menjadi "Menunggu verifikasi";
-         *     verifikasi dilakukan manual oleh admin.
+         *     verifikasi dilakukan manual oleh admin. Pemilik akun dapat menyertakan swafoto memegang KTP
+         *     (`selfie_upload_slot_id`); wajib bagi akun yang terhubung ke perusahaan agar hasil lab lengkap program perusahaan
+         *     dapat dirilis (KEPUTUSAN-4007).
          */
         post: operations["identity_submission_create"];
         delete?: never;
@@ -1290,7 +1292,8 @@ export interface paths {
         put?: never;
         /**
          * Slot unggah foto KTP untuk akun pemanggil (US-106 AC3). Berkas diunggah langsung ke object storage,
-         *     lalu dikirim bersama NIK lewat `identity-submissions`.
+         *     lalu dikirim bersama NIK lewat `identity-submissions`. Swafoto memegang KTP (KEPUTUSAN-4007) memakai slot kedua
+         *     dari endpoint yang sama, dengan jenis dan batas ukuran yang sama.
          */
         post: operations["identity_ktp_upload_slot_create"];
         delete?: never;
@@ -1576,6 +1579,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/refund-claim-evidence-upload-slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Slot unggah foto bukti klaim (US-807 AC1; ADR-018): URL bertanda tangan berumur pendek ke object storage. Foto baru
+         *     terlampir setelah ID slot disebut di pengajuan klaim atau di `POST /patient/v1/refund-claims/{claim_id}/evidence` (isi
+         *     diperiksa: JPG/PNG, metadata dibuang).
+         */
+        post: operations["refund_claim_evidence_upload_slot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/refund-claims": {
         parameters: {
             query?: never;
@@ -1609,6 +1633,43 @@ export interface paths {
         get: operations["refund_claim_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/refund-claims/{claim_id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Melampirkan foto bukti ke klaim milik pemanggil yang masih Diajukan (US-807 AC1). Jawaban = seluruh foto bukti klaim. */
+        post: operations["refund_claim_evidence_add"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/refund-claims/{claim_id}/evidence/{evidence_id}/download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * URL unduh berumur pendek untuk satu foto bukti di klaim milik pemanggil (ADR-018 butir 3). Klaim pasien lain atau foto
+         *     yang bukan milik klaim itu dijawab 404 yang sama (KU-03).
+         */
+        post: operations["refund_claim_evidence_download_url"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1798,6 +1859,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Melampirkan foto bukti ke klaim yang masih Diajukan (US-807 AC1). */
+        AddClaimEvidenceRequest: {
+            /** @description ID slot foto bukti yang sudah diunggah (1-5; total foto per klaim paling banyak 5, tanpa duplikat). */
+            evidence_upload_slot_ids: string[];
+        };
         /** @description Tambah anggota keluarga (US-108 AC1, AC2). `Debug` manual tanpa nilai (NIK dan data pribadi). */
         AddFamilyMemberRequest: {
             /** @description Butir yang dipilih; semua butir wajib harus ada (US-108 AC3). Paling banyak 20. */
@@ -1990,9 +2056,14 @@ export interface components {
          * @enum {string}
          */
         ClaimCase: "rf_06" | "rf_07" | "rf_10" | "rf_16" | "rf_17";
+        /** @description Klaim yang baru diajukan beserta foto buktinya. */
+        ClaimCreatedDto: components["schemas"]["ClaimSummaryDto"] & {
+            /** @description Foto bukti yang dilampirkan saat pengajuan (boleh kosong). */
+            evidence: components["schemas"]["ClaimEvidenceDto"][];
+        };
         /** @description Bentuk dokumentasi respons pengajuan klaim. */
         ClaimCreatedEnvelope: {
-            data: components["schemas"]["ClaimSummaryDto"];
+            data: components["schemas"]["ClaimCreatedDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Keputusan klaim bagi pasien (US-807 AC3, AC4). */
@@ -2011,6 +2082,8 @@ export interface components {
             decision: components["schemas"]["ClaimDecisionDto"] | null;
             /** @description Alasan klaim; `null` bila kunci datanya sudah dimusnahkan sesuai retensi. */
             description: string | null;
+            /** @description Foto bukti klaim, urut waktu dilampirkan. */
+            evidence: components["schemas"]["ClaimEvidenceDto"][];
         };
         /** @description Bentuk dokumentasi respons detail klaim. */
         ClaimDetailEnvelope: {
@@ -2032,6 +2105,91 @@ export interface components {
         /** @description Bentuk dokumentasi respons penanda klaim pesanan. */
         ClaimEligibilityEnvelope: {
             data: components["schemas"]["ClaimEligibilityDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu foto bukti klaim (URL unduh diminta terpisah per foto). */
+        ClaimEvidenceDto: {
+            /**
+             * Format: date-time
+             * @description Waktu foto dilampirkan.
+             */
+            created_at: string;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d */
+            id: string;
+        };
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        ClaimEvidenceList: {
+            items: components["schemas"]["ClaimEvidenceDto"][];
+        };
+        /** @description Bentuk dokumentasi respons daftar foto bukti klaim sesudah dilampirkan. */
+        ClaimEvidenceListEnvelope: {
+            data: components["schemas"]["ClaimEvidenceList"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Pasangan nama-nilai (field formulir POST atau header PUT); bagian dari tanda tangan URL unggah (rahasia berumur
+         *     pendek, tanpa `Debug`).
+         */
+        ClaimEvidenceNameValueDto: {
+            name: string;
+            value: string;
+        };
+        /**
+         * @description Slot unggah foto bukti yang diterbitkan. `url`, `fields`, dan `headers` rahasia berumur pendek: `Debug` manual
+         *     menyamarkannya.
+         */
+        ClaimEvidenceSlotDto: {
+            /** Format: date-time */
+            expires_at: string;
+            /** @description Field formulir (POST); kosong untuk PUT. */
+            fields: components["schemas"]["ClaimEvidenceNameValueDto"][];
+            /** @description Header wajib (PUT); kosong untuk POST. */
+            headers: components["schemas"]["ClaimEvidenceNameValueDto"][];
+            method: components["schemas"]["ClaimEvidenceUploadMethodDto"];
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            upload_slot_id: string;
+            url: string;
+        };
+        /** @description Bentuk dokumentasi respons slot unggah foto bukti klaim. */
+        ClaimEvidenceSlotEnvelope: {
+            data: components["schemas"]["ClaimEvidenceSlotDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Permintaan slot unggah foto bukti klaim. */
+        ClaimEvidenceSlotRequest: {
+            /**
+             * @description Jenis yang dinyatakan: `image/jpeg` atau `image/png` (isi tetap diperiksa setelah unggah).
+             * @example image/jpeg
+             */
+            content_type: string;
+            /**
+             * Format: int64
+             * @description Ukuran berkas (byte), maksimal 5.242.880 (KEPUTUSAN-08).
+             * @example 204800
+             */
+            size_bytes: number;
+        };
+        /**
+         * @description Cara unggah langsung ke object storage.
+         * @enum {string}
+         */
+        ClaimEvidenceUploadMethodDto: "post" | "put";
+        /** @description URL unduh foto bukti berumur pendek (ADR-018 butir 3). URL rahasia: `Debug` menyamarkannya. */
+        ClaimEvidenceUrlDto: {
+            /** Format: date-time */
+            expires_at: string;
+            /** @example image/jpeg */
+            mime_type: string;
+            /**
+             * Format: int32
+             * @example 204800
+             */
+            size_bytes: number;
+            url: string;
+        };
+        /** @description Bentuk dokumentasi respons URL unduh foto bukti klaim. */
+        ClaimEvidenceUrlEnvelope: {
+            data: components["schemas"]["ClaimEvidenceUrlDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Bentuk dokumentasi respons daftar klaim. */
@@ -3359,6 +3517,12 @@ export interface components {
              * @example photo_unreadable
              */
             rejection_reason?: string | null;
+            /**
+             * @description Pengajuan efektif memuat swafoto memegang KTP (KEPUTUSAN-4007). Bila akun terhubung ke perusahaan dan nilainya
+             *     `false`, aplikasi meminta pengajuan ulang NIK + foto KTP + swafoto: hasil lab lengkap program perusahaan
+             *     ditahan sampai pengajuan dengan swafoto disetujui.
+             */
+            selfie_included: boolean;
             status: components["schemas"]["IdentityStatusDto"];
             /**
              * Format: date-time
@@ -3383,6 +3547,14 @@ export interface components {
              * @example 9900000000000001
              */
             nik: string;
+            /**
+             * @description Swafoto pemilik akun memegang KTP-nya (KEPUTUSAN-4007): ID slot kedua dari endpoint slot foto KTP yang sama,
+             *     berbeda dari `upload_slot_id`. Hanya untuk pemilik akun (anggota keluarga = `422`). Wajib bagi akun yang
+             *     terhubung ke perusahaan: tanpa swafoto, hasil lab lengkap program perusahaan tidak dirilis ke akun ini walau
+             *     identitas disetujui. Boleh dikosongkan oleh akun lain.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d
+             */
+            selfie_upload_slot_id?: string | null;
             /**
              * @description ID slot dari `POST /patient/v1/ktp-photos/upload-slots` yang berkasnya sudah diunggah.
              * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
@@ -4818,6 +4990,11 @@ export interface components {
             /** @description Alasan klaim (1-2000 karakter setelah dipangkas). */
             description: string;
             /**
+             * @description ID slot foto bukti yang sudah diunggah lewat `POST /patient/v1/refund-claim-evidence-upload-slots` (opsional,
+             *     paling banyak 5, tanpa duplikat; wajib minimal satu untuk `rf_10`).
+             */
+            evidence_upload_slot_ids?: string[];
+            /**
              * @description Pesanan milik pemanggil yang diklaim.
              * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
              */
@@ -5423,7 +5600,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description NIK bukan 16 digit angka (1001), slot tidak valid, atau berkas belum diunggah. */
+            /** @description NIK bukan 16 digit angka (1001), slot tidak valid, atau berkas belum diunggah. `selfie_upload_slot_id` (1001): `not_allowed` bila penerima layanan bukan pemilik akun, `same_as_document` bila sama dengan `upload_slot_id` (KEPUTUSAN-4007). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -11131,6 +11308,102 @@ export interface operations {
             };
         };
     };
+    refund_claim_evidence_upload_slot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClaimEvidenceSlotRequest"];
+            };
+        };
+        responses: {
+            /** @description Slot unggah diterbitkan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimEvidenceSlotEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun belum memiliki data pasien. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ukuran melebihi 5 MiB, atau badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis bukan image/jpeg atau image/png, atau badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas slot unggah foto bukti per jam tercapai (1006). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     refund_claim_list: {
         parameters: {
             query?: {
@@ -11232,7 +11505,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Akun belum memiliki data pasien, atau pesanan tidak ada atau milik akun lain (KU-03). */
+            /** @description Akun belum memiliki data pasien, pesanan tidak ada atau milik akun lain (KU-03), atau slot foto bukti tidak dikenal, milik akun lain, kedaluwarsa, atau sudah dipakai. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -11250,7 +11523,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Badan permintaan terlalu besar. */
+            /** @description Badan permintaan terlalu besar, atau foto bukti melebihi 5 MiB. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -11259,7 +11532,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Badan bukan JSON. */
+            /** @description Badan bukan JSON, atau isi foto bukti bukan JPG/PNG. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -11268,7 +11541,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ID pesanan bukan UUID, kasus klaim tidak dikenal, atau alasan tidak valid (1-2000 karakter). */
+            /** @description ID pesanan bukan UUID, kasus klaim tidak dikenal, alasan tidak valid (1-2000 karakter), atau ID slot foto bukti tidak valid (lebih dari 5, berulang, bukan UUID; wajib untuk `rf_10`). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -11319,6 +11592,157 @@ export interface operations {
                 };
             };
             /** @description Klaim tidak ada atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    refund_claim_evidence_add: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID klaim (UUID). */
+                claim_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddClaimEvidenceRequest"];
+            };
+        };
+        responses: {
+            /** @description Foto terlampir; seluruh foto bukti klaim. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimEvidenceListEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Klaim tidak ada atau bukan milik akun ini (KU-03), atau slot foto tidak dikenal, milik akun lain, kedaluwarsa, atau sudah dipakai. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3204: klaim sudah diputuskan; foto bukti tidak dapat ditambah. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Foto melebihi 5 MiB, atau badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isi foto bukan JPG/PNG, atau badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ID slot kosong, bukan UUID, berulang, atau total foto klaim melebihi 5. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    refund_claim_evidence_download_url: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID klaim (UUID). */
+                claim_id: string;
+                /** @description ID foto bukti (UUID) dari `evidence` detail klaim. */
+                evidence_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description URL unduh diterbitkan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimEvidenceUrlEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Klaim atau foto tidak ada atau bukan milik akun ini (KU-03). */
             404: {
                 headers: {
                     [name: string]: unknown;

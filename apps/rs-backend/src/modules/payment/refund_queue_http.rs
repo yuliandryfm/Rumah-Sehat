@@ -1,29 +1,31 @@
 //! Handler dan DTO Back Office antrean dana pasien yang perlu dikembalikan secara manual (TD-1205, TD-749(c) bagian
-//! manual). Hanya Keuangan (`policy::refund_queue`); sub-peran lain `403`, realm lain `401`. Respons `no-store` (data
-//! keuangan). Hanya membaca.
+//! manual; US-806 RF-12/RF-13/RF-14). Hanya Keuangan (`policy::refund_queue`); sub-peran lain `403`, realm lain `401`.
+//! Respons `no-store` (data keuangan). Daftar hanya membaca; pembuatan refund (`POST .../refund`) beraudit E-08.
 
 use super::error::RefundQueueError as E;
 use super::policy;
-use super::refund_queue::{self as service, QueueItem, RefundCase};
+use super::refund_queue::{self as service, QueueItem, ReceiptRefundOutcome, RefundCase};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
 use crate::openapi::{ErrorEnvelope, envelope_schema};
 use authz::{PolicyRouter, Principal};
 use axum::Extension;
 use axum::extract::rejection::QueryRejection;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderValue;
 use axum::http::header::CACHE_CONTROL;
 use axum::response::{IntoResponse, Response};
 use envelope::{FieldError, Meta, Success};
-use foundation::CorrelationId;
+use foundation::{CorrelationId, Uuid};
 use serde::{Deserialize, Serialize};
 use time::format_description::well_known::Rfc3339;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
 pub(super) fn router() -> PolicyRouter<AppState> {
-    PolicyRouter::new().routes(policy::refund_queue(), routes!(list_refund_queue))
+    PolicyRouter::new()
+        .routes(policy::refund_queue(), routes!(list_refund_queue))
+        .routes(policy::refund_queue(), routes!(create_receipt_refund))
 }
 
 // ---------------------------------------------------------------- DTO
@@ -113,6 +115,50 @@ pub(super) struct RefundQueueItemDto {
     #[schema(example = "QRIS")]
     payment_method_code: String,
     order: RefundQueueOrderDto,
+    /// Refund atas dana ini bila sudah dibuat (otomatis untuk `rf_12`/`rf_13`, oleh Keuangan atau otomatis sesudah PB-16
+    /// untuk `rf_14`); `null` = belum ada refund.
+    refund: Option<RefundQueueRefundDto>,
+}
+
+/// Refund atas satu dana di antrean.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct RefundQueueRefundDto {
+    refund_id: String,
+    /// Status refund: `processing` (Diproses), `succeeded` (Berhasil), `failed` (Gagal), `needs_review` (Perlu dicek).
+    #[schema(example = "processing")]
+    status: String,
+}
+
+/// Refund yang dibuat (atau sudah ada) atas satu dana.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct ReceiptRefundDto {
+    refund_id: String,
+    refund_case: RefundCaseDto,
+    /// Status refund kini (lihat `RefundQueueRefundDto.status`).
+    #[schema(example = "processing")]
+    status: String,
+    /// Nominal refund (Rupiah) = seluruh dana yang diterima.
+    amount_idr: i64,
+    #[schema(format = DateTime)]
+    status_changed_at: String,
+    /// `true` bila refund sudah ada sebelum permintaan ini (dibuat otomatis atau kiriman ulang); tanpa efek.
+    replayed: bool,
+}
+
+impl ReceiptRefundDto {
+    fn new(o: ReceiptRefundOutcome) -> Result<Self, E> {
+        Ok(Self {
+            refund_id: o.refund_id.hyphenated().to_string(),
+            refund_case: RefundCaseDto::from_case(o.refund_case),
+            status: o.status.as_str().to_owned(),
+            amount_idr: o.amount_idr,
+            status_changed_at: o
+                .status_changed_at
+                .format(&Rfc3339)
+                .map_err(|_| E::Internal("timestamp_format"))?,
+            replayed: o.replayed,
+        })
+    }
 }
 
 impl RefundQueueItemDto {
@@ -135,6 +181,10 @@ impl RefundQueueItemDto {
                 status: i.order.status,
                 partner_name: i.order.partner_name,
             },
+            refund: i.refund.map(|(id, status)| RefundQueueRefundDto {
+                refund_id: id.hyphenated().to_string(),
+                status: status.as_str().to_owned(),
+            }),
         })
     }
 }
@@ -144,6 +194,13 @@ envelope_schema!(
     RefundQueueEnvelope {
         page: RefundQueueItemDto,
         RefundQueueData
+    }
+);
+
+envelope_schema!(
+    /// Respons refund atas satu dana pasien.
+    ReceiptRefundEnvelope {
+        data: ReceiptRefundDto
     }
 );
 
@@ -175,8 +232,8 @@ const READ_401: &str = "Belum login, token tidak sah, atau akun nonaktif.";
 // ---------------------------------------------------------------- handler
 
 /// Dana pasien yang masuk tetapi tidak menjadi pembayaran pesanan (RF-12, RF-13, RF-14), terbaru dulu, berpaginasi
-/// cursor (TD-1205). Sampai mesin refund ada, Keuangan mengembalikan dana ini secara manual lewat payment gateway
-/// (KEPUTUSAN-2029); antrean tidak mencatat penyelesaian.
+/// cursor (TD-1205), masing-masing dengan refund-nya bila sudah dibuat (US-806). RF-12/RF-13 di-refund otomatis; RF-14
+/// menunggu Keuangan dalam PB-16 (`POST .../{payment_receipt_id}/refund`) atau dibuat otomatis sesudahnya.
 #[utoipa::path(
     get,
     path = "/backoffice/v1/patient-refund-queue",
@@ -221,6 +278,43 @@ async fn list_refund_queue(
         Ok((items, meta)) => no_store(
             ApiSuccess(Success::page(items, meta).with_correlation_id(cid)).into_response(),
         ),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Keuangan membuat refund seluruh dana atas satu dana pasien di antrean (RF-14 nominal berbeda dalam PB-16, US-802 AC3;
+/// juga RF-12/RF-13 yang belum punya refund). Kasus diturunkan dari penilaian dana. Refund lahir "Diproses" (E-08),
+/// pasien diberi tahu, dan pekerja refund mengeksekusinya. Dana yang sudah punya refund = refund itu dengan
+/// `replayed: true` tanpa efek. Tanpa badan permintaan.
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/patient-refund-queue/{payment_receipt_id}/refund",
+    tag = "payment-refund",
+    operation_id = "patient_refund_queue_refund_create",
+    security(("bearer" = [])),
+    params(("payment_receipt_id" = String, Path, description = "ID penerimaan dana (UUID) dari antrean.")),
+    responses(
+        (status = 200, description = "Refund dibuat (atau sudah ada sebelumnya, `replayed`).", body = ReceiptRefundEnvelope, content_type = "application/json"),
+        (status = 401, description = READ_401, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Keuangan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: dana tidak ada di antrean (tidak dikenal atau sudah menjadi pembayaran pesanan).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn create_receipt_refund(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+) -> Response {
+    let r = async {
+        let id = Uuid::parse_str(&raw).map_err(|_| E::NotFound)?;
+        let o = service::create_refund(state.pool(), state.clock(), &principal, id).await?;
+        ReceiptRefundDto::new(o)
+    }
+    .await;
+    match r {
+        Ok(d) => no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response()),
         Err(e) => fail(&state, cid, e),
     }
 }

@@ -384,6 +384,81 @@ pub(super) async fn insert_escalation(
     Ok(n == 1)
 }
 
+/// Satu foto bukti klaim (A14.9), tanpa rujukan berkas.
+pub(super) struct EvidenceRow {
+    pub(super) id: Uuid,
+    pub(super) created_at: OffsetDateTime,
+}
+
+/// Foto bukti klaim `claim_id`, urut waktu unggah lalu ID.
+pub(super) async fn evidence_of(
+    pool: &PgPool,
+    claim_id: Uuid,
+) -> Result<Vec<EvidenceRow>, RepoError> {
+    sqlx::query_as!(
+        EvidenceRow,
+        "SELECT id, created_at FROM app.claim_evidence WHERE claim_id = $1 ORDER BY created_at, id",
+        claim_id,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Jumlah foto bukti klaim `claim_id` di transaksi pemanggil (proyeksi klaim sudah dikunci).
+pub(super) async fn evidence_count(
+    conn: &mut PgConnection,
+    claim_id: Uuid,
+) -> Result<i64, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.claim_evidence WHERE claim_id = $1"#,
+        claim_id,
+    )
+    .fetch_one(conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Berkas foto bukti `evidence_id` bila milik klaim `claim_id`; bukti klaim lain = `None` (sama dengan tidak ada).
+pub(super) async fn evidence_file(
+    pool: &PgPool,
+    claim_id: Uuid,
+    evidence_id: Uuid,
+) -> Result<Option<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT file_id FROM app.claim_evidence WHERE id = $1 AND claim_id = $2",
+        evidence_id,
+        claim_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Mencatat satu foto bukti (A14.9) di transaksi pemanggil.
+pub(super) async fn insert_evidence(
+    conn: &mut PgConnection,
+    id: Uuid,
+    at: OffsetDateTime,
+    created_by: Uuid,
+    claim_id: Uuid,
+    file_id: Uuid,
+) -> Result<(), RepoError> {
+    sqlx::query!(
+        "INSERT INTO app.claim_evidence (id, created_at, created_by, claim_id, file_id) \
+         VALUES ($1, $2, $3, $4, $5)",
+        id,
+        at,
+        created_by,
+        claim_id,
+        file_id,
+    )
+    .execute(conn)
+    .await
+    .map_err(map_db)?;
+    Ok(())
+}
+
 /// Keterangan satu event status yang akan ditulis.
 pub(super) struct EventDetails {
     pub(super) event_id: Uuid,

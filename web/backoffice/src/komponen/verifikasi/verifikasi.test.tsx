@@ -31,6 +31,10 @@ function klienHitung(ke: "identitas" | "persetujuan") {
 const NIK = "9900000000000003";
 const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
 const URL_FOTO = "https://neo.example.test/dok/abc?X-Sig=rahasia";
+const URL_SWAFOTO = "https://neo.example.test/dok/swa?X-Sig=rahasia";
+/** Pengajuan KTP pemilik akun (KEPUTUSAN-4007: swafoto hanya untuk pemilik akun). */
+const pemilikKtp = (o: Partial<Detail> = {}): Detail =>
+  detail({ is_account_owner: true, document_type: "ktp", relationship: null, account_owner: null, birth_date: "1990-01-01", ...o });
 
 const item = (o: Partial<ItemAntrean> = {}): ItemAntrean => ({
   identity_verification_request_id: ID,
@@ -61,6 +65,7 @@ const detail = (o: Partial<Detail> = {}): Detail => ({
   requested_by_you: false,
   relationship: "child",
   account_owner: { full_name: "Dewi Pemilik", birth_date: "1988-07-09", identity_status: "approved" },
+  has_selfie: false,
   ...o,
 });
 
@@ -79,6 +84,7 @@ function klienUji(o: Partial<KlienVerifikasi> = {}): KlienVerifikasi {
       ]),
     detail: () => ok(detail()),
     fotoUrl: () => ok({ url: URL_FOTO, expires_at: new Date(Date.now() + 60_000).toISOString(), mime_type: "image/jpeg", size_bytes: 10 }),
+    swafotoUrl: () => ok({ url: URL_SWAFOTO, expires_at: new Date(Date.now() + 60_000).toISOString(), mime_type: "image/jpeg", size_bytes: 10 }),
     setujui: () => ok({ identity_verification_request_id: ID, status: "approved" as const }),
     tolak: () => ok({ identity_verification_request_id: ID, status: "rejected" as const }),
     ...o,
@@ -165,6 +171,59 @@ describe("panel detail", () => {
     fireEvent.error(screen.getByAltText("Foto KK pengajuan"));
     expect(await screen.findByText("Foto tidak dapat dimuat")).toBeTruthy();
     expect(document.body.innerHTML).not.toContain("rahasia");
+  });
+
+  // trace: KEPUTUSAN-4007 (Verifikator mencocokkan swafoto memegang KTP dengan foto KTP; setiap pembukaan lewat URL bertanda tangan)
+  test("swafoto memegang KTP tampil berdampingan dengan foto KTP dan dibuang saat panel ditutup", async () => {
+    const swafotoUrl = vi.fn((id: string) => klienUji().swafotoUrl(id));
+    await bukaPanel(klienUji({ detail: () => ok(pemilikKtp({ has_selfie: true })), swafotoUrl }));
+    expect(screen.getByText("Disertakan")).toBeTruthy();
+    expect(screen.getByText(/Pastikan wajah di swafoto sama dengan foto di KTP/)).toBeTruthy();
+    expect(swafotoUrl).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Tampilkan foto KTP dan swafoto" }));
+    const swa = await screen.findByAltText("Swafoto pasien memegang KTP");
+    expect(swa.getAttribute("src")).toBe(URL_SWAFOTO);
+    expect(swa.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(screen.getByAltText("Foto KTP pengajuan").getAttribute("src")).toBe(URL_FOTO);
+    expect(swafotoUrl).toHaveBeenCalledWith(ID);
+    fireEvent.click(screen.getByRole("button", { name: "Tutup" }));
+    expect(document.querySelector("img")).toBeNull();
+  });
+
+  // trace: KEPUTUSAN-4007 (swafoto yang disertakan wajib terlihat sebelum Setujui; gagal muat tidak boleh tampak seperti tanpa swafoto)
+  test("swafoto gagal dimuat: foto KTP tidak ditampilkan sendiri, tombol Tampilkan tetap ada, Setujui nonaktif sampai swafoto tampil", async () => {
+    let gagalSekali = true;
+    const swafotoUrl = vi.fn((id: string) => {
+      if (gagalSekali) {
+        gagalSekali = false;
+        return gagal(503);
+      }
+      return klienUji().swafotoUrl(id);
+    });
+    await bukaPanel(klienUji({ detail: () => ok(pemilikKtp({ has_selfie: true })), swafotoUrl }));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Setujui" }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Tolak" }).disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Tampilkan foto KTP dan swafoto" }));
+    await waitFor(() => { expect(swafotoUrl).toHaveBeenCalledTimes(1); });
+    const ulang = await screen.findByRole("button", { name: "Tampilkan foto KTP dan swafoto" });
+    expect(document.querySelector("img")).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Setujui" }).disabled).toBe(true);
+    fireEvent.click(ulang);
+    expect(await screen.findByAltText("Swafoto pasien memegang KTP")).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Setujui" }).disabled).toBe(false);
+  });
+
+  // trace: KEPUTUSAN-4007 (pengajuan pemilik akun tanpa swafoto tetap dapat diputuskan; tidak ada URL swafoto diminta)
+  test("pengajuan pemilik akun tanpa swafoto: ditandai dan tidak meminta URL swafoto", async () => {
+    const swafotoUrl = vi.fn((id: string) => klienUji().swafotoUrl(id));
+    await bukaPanel(klienUji({ detail: () => ok(pemilikKtp()), swafotoUrl }));
+    expect(screen.getByText("Tidak disertakan")).toBeTruthy();
+    expect(screen.getByText(/Hasil lab program perusahaan tidak dirilis/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Tampilkan foto dokumen" }));
+    await waitFor(() => { expect(document.querySelector("img")).not.toBeNull(); });
+    expect(document.querySelectorAll("img").length).toBe(1);
+    expect(swafotoUrl).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Setujui" })).toBeTruthy();
   });
 
   test("pengajuan yang tidak lagi menunggu: tanpa tombol keputusan", async () => {

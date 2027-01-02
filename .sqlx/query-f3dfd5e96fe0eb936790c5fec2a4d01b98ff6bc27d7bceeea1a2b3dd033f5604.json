@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.identity_document (id, created_by, updated_by, care_recipient_id, document_type, nik_enc, nik_bidx, nik_bidx_key_version, nik_last4, data_key_id, file_id, selfie_file_id) VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Bytea",
+        "Int2",
+        "Bpchar",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f3dfd5e96fe0eb936790c5fec2a4d01b98ff6bc27d7bceeea1a2b3dd033f5604"
+}

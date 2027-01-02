@@ -943,15 +943,39 @@ pub async fn locked_corporate_gate_service_day_reached(
 /// Pengajuan identitas sintetis berstatus `status` (`pending`, `approved`, `rejected`) sebagai permintaan efektif
 /// penerima layanan `recipient` milik akun `account_id` (jalur tulis yang sama dengan Verifikator; pengajuan dan
 /// keputusan sungguhan diuji di `profile_identity_*`). NIK dan foto tiruan, bukan data sungguhan. Dipakai test rilis
-/// hasil peserta korporat (temuan P-1: hasil hanya untuk akun yang identitas terverifikasinya cocok).
+/// hasil peserta korporat (temuan P-1: hasil hanya untuk akun yang identitas terverifikasinya cocok). Dokumen memuat
+/// swafoto memegang KTP (KEPUTUSAN-4007: syarat gerbang rilis korporat); tanpa swafoto lewat
+/// [`identity_request_without_selfie`].
 pub async fn identity_request(
     app: &PgPool,
     account_id: foundation::Uuid,
     recipient: foundation::Uuid,
     status: &str,
 ) -> foundation::Uuid {
+    identity_request_with(app, account_id, recipient, status, true).await
+}
+
+/// Seperti [`identity_request`], tetapi dokumen TANPA swafoto memegang KTP (pengajuan sebelum KEPUTUSAN-4007 atau
+/// akun yang tidak menyertakannya): gerbang rilis hasil korporat wajib menahan hasilnya.
+pub async fn identity_request_without_selfie(
+    app: &PgPool,
+    account_id: foundation::Uuid,
+    recipient: foundation::Uuid,
+    status: &str,
+) -> foundation::Uuid {
+    identity_request_with(app, account_id, recipient, status, false).await
+}
+
+async fn identity_request_with(
+    app: &PgPool,
+    account_id: foundation::Uuid,
+    recipient: foundation::Uuid,
+    status: &str,
+    selfie: bool,
+) -> foundation::Uuid {
     use foundation::new_id;
     let (key, doc, request, file) = (new_id(), new_id(), new_id(), new_id());
+    let selfie_file = selfie.then(new_id);
     sqlx::query(
         "INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref) \
          VALUES ($1, 'identity_document', $2, '\\x01', 'uji')",
@@ -970,14 +994,25 @@ pub async fn identity_request(
     .execute(app)
     .await
     .unwrap();
+    if let Some(selfie_file) = selfie_file {
+        sqlx::query(
+            "INSERT INTO app.stored_file (id, bucket, object_key, category, mime_type, size_bytes, sha256, validated_at) \
+             VALUES ($1, 'identity_document', $2, 'ktp_selfie', 'image/jpeg', 1024, '\\x00', now())",
+        )
+        .bind(selfie_file)
+        .bind(format!("uji/{}", selfie_file.simple()))
+        .execute(app)
+        .await
+        .unwrap();
+    }
     let mut bidx = [0u8; 32];
     crypto::fill_random(&mut bidx).unwrap();
     let mut nik_enc = vec![1u8];
     nik_enc.extend(std::iter::repeat_n(7u8, 40));
     sqlx::query(
         "INSERT INTO app.identity_document (id, care_recipient_id, document_type, nik_enc, nik_bidx, \
-                                            nik_bidx_key_version, nik_last4, data_key_id, file_id) \
-         VALUES ($1, $2, 'ktp', $3, $4, 1, '1234', $5, $6)",
+                                            nik_bidx_key_version, nik_last4, data_key_id, file_id, selfie_file_id) \
+         VALUES ($1, $2, 'ktp', $3, $4, 1, '1234', $5, $6, $7)",
     )
     .bind(doc)
     .bind(recipient)
@@ -985,6 +1020,7 @@ pub async fn identity_request(
     .bind(bidx.to_vec())
     .bind(key)
     .bind(file)
+    .bind(selfie_file)
     .execute(app)
     .await
     .unwrap();

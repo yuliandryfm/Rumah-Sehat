@@ -130,6 +130,19 @@ pub async fn order_owner_account_in_tx(
         .map_err(|_| OrderingError::Database)
 }
 
+/// Mengunci proyeksi status pesanan `order_id` (`FOR UPDATE`, semua jenis pesanan) di transaksi pemanggil dan
+/// mengembalikan rekanan pelaksananya; `None` bila pesanan tidak ada. Dipakai modul `payment` sebelum membuat refund
+/// atas dana yang tidak menjadi pembayaran pesanan (RF-12/RF-13/RF-14, US-806): kunci yang sama dengan penerima
+/// notifikasi pembayaran, sehingga pembuatan bersamaan berurutan. Tidak menulis.
+pub async fn lock_order_partner_in_tx(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+) -> Result<Option<Uuid>, OrderingError> {
+    repo::lock_order_partner(conn, order_id)
+        .await
+        .map_err(repo_err)
+}
+
 /// Pesanan sasaran klaim refund pasien (US-807): identitas, status kini (PRD §3.6), penerima layanan, rekanan, dan
 /// jadwal appointment. Jadwal hanya ada untuk pendaftaran klinik/lab; jenis lain `None` sampai modulnya menyediakan.
 #[derive(Debug, Clone, PartialEq, Eq)]

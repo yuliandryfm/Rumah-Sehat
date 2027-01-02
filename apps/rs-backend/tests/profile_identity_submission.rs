@@ -93,6 +93,7 @@ async fn submission_encrypts_nik_and_moves_status_to_pending() {
         p.owner_care_recipient_id,
         &nik,
         slot,
+        None,
     )
     .await
     .unwrap();
@@ -190,6 +191,7 @@ async fn nik_not_sixteen_digits_is_rejected_before_anything_is_stored() {
             p.owner_care_recipient_id,
             bad,
             slot,
+            None,
         )
         .await
         .unwrap_err();
@@ -219,15 +221,24 @@ async fn pending_submission_locks_photo_until_cancelled_and_cancel_restores_prev
     let cr = p.owner_care_recipient_id;
     let first_nik = synthetic_nik();
     let s1 = c.env.uploaded_slot(p.account_id).await;
-    let first = submit_identity_document(&c.services, &who, PATIENT_ROUTE, cr, &first_nik, s1)
-        .await
-        .unwrap();
+    let first =
+        submit_identity_document(&c.services, &who, PATIENT_ROUTE, cr, &first_nik, s1, None)
+            .await
+            .unwrap();
 
     // Menunggu: pengajuan kedua ditolak, berkasnya dibuang, status tidak berubah.
     let s2 = c.env.uploaded_slot(p.account_id).await;
-    let err = submit_identity_document(&c.services, &who, PATIENT_ROUTE, cr, &synthetic_nik(), s2)
-        .await
-        .unwrap_err();
+    let err = submit_identity_document(
+        &c.services,
+        &who,
+        PATIENT_ROUTE,
+        cr,
+        &synthetic_nik(),
+        s2,
+        None,
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(err, ProfileError::SubmissionLocked), "{err:?}");
     assert_eq!(request_count(&c.env.pool, cr).await, 1);
 
@@ -245,9 +256,10 @@ async fn pending_submission_locks_photo_until_cancelled_and_cancel_restores_prev
 
     // Disetujui, lalu pengajuan NIK baru dari "Disetujui" (AB-05a a), lalu batal → "Disetujui" NIK lama.
     let s3 = c.env.uploaded_slot(p.account_id).await;
-    let second = submit_identity_document(&c.services, &who, PATIENT_ROUTE, cr, &first_nik, s3)
-        .await
-        .unwrap();
+    let second =
+        submit_identity_document(&c.services, &who, PATIENT_ROUTE, cr, &first_nik, s3, None)
+            .await
+            .unwrap();
     assert_ne!(
         second.identity_verification_request_id,
         first.identity_verification_request_id
@@ -268,7 +280,7 @@ async fn pending_submission_locks_photo_until_cancelled_and_cancel_restores_prev
 
     let new_nik = synthetic_nik();
     let s4 = c.env.uploaded_slot(p.account_id).await;
-    submit_identity_document(&c.services, &who, PATIENT_ROUTE, cr, &new_nik, s4)
+    submit_identity_document(&c.services, &who, PATIENT_ROUTE, cr, &new_nik, s4, None)
         .await
         .unwrap();
     let pending = identity_status(&c.services, &who, PATIENT_ROUTE, cr)
@@ -318,7 +330,7 @@ async fn cancel_after_decision_is_rejected_and_status_kept() {
     let cr = p.owner_care_recipient_id;
     let nik = synthetic_nik();
     let slot = c.env.uploaded_slot(p.account_id).await;
-    let s = submit_identity_document(&c.services, &who, PATIENT_ROUTE, cr, &nik, slot)
+    let s = submit_identity_document(&c.services, &who, PATIENT_ROUTE, cr, &nik, slot, None)
         .await
         .unwrap();
     approve_in_db(&c.env, cr, s.identity_verification_request_id, &nik, false).await;
@@ -359,6 +371,7 @@ async fn owner_nik_already_approved_elsewhere_is_rejected_with_general_message()
         a.owner_care_recipient_id,
         &nik,
         slot,
+        None,
     )
     .await
     .unwrap();
@@ -381,6 +394,7 @@ async fn owner_nik_already_approved_elsewhere_is_rejected_with_general_message()
         b.owner_care_recipient_id,
         &nik,
         slot_b,
+        None,
     )
     .await
     .unwrap_err();
@@ -426,9 +440,17 @@ async fn owner_nik_already_approved_elsewhere_is_rejected_with_general_message()
     // NIK yang sama sebagai anggota keluarga di akun lain tetap boleh (UP-40).
     let family = new_family_member(&c.env.pool, b.account_id).await;
     let slot_f = c.env.uploaded_slot(b.account_id).await;
-    let f = submit_identity_document(&c.services, &who_b, PATIENT_ROUTE, family, &nik, slot_f)
-        .await
-        .unwrap();
+    let f = submit_identity_document(
+        &c.services,
+        &who_b,
+        PATIENT_ROUTE,
+        family,
+        &nik,
+        slot_f,
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(f.status, "pending");
 }
 
@@ -454,6 +476,7 @@ async fn three_rejections_hold_the_account_and_hold_skips_validation() {
             o.owner_care_recipient_id,
             &n,
             slot,
+            None,
         )
         .await
         .unwrap();
@@ -476,6 +499,7 @@ async fn three_rejections_hold_the_account_and_hold_skips_validation() {
             attacker.owner_care_recipient_id,
             n,
             slot,
+            None,
         )
         .await
         .unwrap_err();
@@ -490,6 +514,7 @@ async fn three_rejections_hold_the_account_and_hold_skips_validation() {
         attacker.owner_care_recipient_id,
         &synthetic_nik(),
         slot,
+        None,
     )
     .await
     .unwrap_err();
@@ -520,6 +545,7 @@ async fn same_nik_rejected_three_times_across_accounts_is_held_for_everyone() {
         holder.owner_care_recipient_id,
         &nik,
         slot,
+        None,
     )
     .await
     .unwrap();
@@ -542,6 +568,7 @@ async fn same_nik_rejected_three_times_across_accounts_is_held_for_everyone() {
             x.owner_care_recipient_id,
             &nik,
             slot,
+            None,
         )
         .await
         .unwrap_err();
@@ -558,6 +585,7 @@ async fn same_nik_rejected_three_times_across_accounts_is_held_for_everyone() {
         y.owner_care_recipient_id,
         &nik,
         slot,
+        None,
     )
     .await
     .unwrap_err();
@@ -581,6 +609,7 @@ async fn ten_rejections_from_one_ip_hold_that_ip() {
         holder.owner_care_recipient_id,
         &nik,
         slot,
+        None,
     )
     .await
     .unwrap();
@@ -611,6 +640,7 @@ async fn ten_rejections_from_one_ip_hold_that_ip() {
         fresh.owner_care_recipient_id,
         &synthetic_nik(),
         slot,
+        None,
     )
     .await
     .unwrap_err();
@@ -635,6 +665,7 @@ async fn foreign_or_unknown_care_recipient_is_not_found() {
             target,
             &synthetic_nik(),
             slot,
+            None,
         )
         .await
         .unwrap_err();
@@ -674,6 +705,7 @@ async fn missing_client_ip_fails_closed_without_side_effects() {
         p.owner_care_recipient_id,
         &synthetic_nik(),
         slot,
+        None,
     )
     .await
     .unwrap_err();
@@ -712,6 +744,7 @@ async fn valkey_unavailable_fails_closed() {
         p.owner_care_recipient_id,
         &synthetic_nik(),
         slot,
+        None,
     )
     .await
     .unwrap_err();
@@ -756,6 +789,7 @@ async fn counter_at_threshold_holds_even_without_hold_key() {
         a.owner_care_recipient_id,
         &synthetic_nik(),
         slot,
+        None,
     )
     .await
     .unwrap_err();
@@ -796,6 +830,7 @@ async fn counter_at_threshold_holds_even_without_hold_key() {
         b.owner_care_recipient_id,
         &nik,
         slot_b,
+        None,
     )
     .await
     .unwrap_err();
@@ -821,6 +856,7 @@ async fn counter_at_threshold_holds_even_without_hold_key() {
         d.owner_care_recipient_id,
         &synthetic_nik(),
         slot_d,
+        None,
     )
     .await
     .unwrap();
@@ -862,6 +898,7 @@ async fn more_than_twenty_rejections_an_hour_raise_one_security_alert() {
         holder.owner_care_recipient_id,
         &nik,
         slot,
+        None,
     )
     .await
     .unwrap();
@@ -899,6 +936,7 @@ async fn more_than_twenty_rejections_an_hour_raise_one_security_alert() {
             p.owner_care_recipient_id,
             &nik,
             slot,
+            None,
         )
         .await
         .unwrap_err();
@@ -926,4 +964,218 @@ async fn more_than_twenty_rejections_an_hour_raise_one_security_alert() {
         !log.contains(&nik),
         "NIK lengkap tidak boleh masuk security log"
     );
+}
+
+struct SelfieDocRow {
+    file_id: Uuid,
+    selfie_file_id: Option<Uuid>,
+}
+
+struct StoredFileRow {
+    category: String,
+    bucket: String,
+    container_type: Option<String>,
+    container_id: Option<Uuid>,
+}
+
+async fn stored_file(pool: &PgPool, id: Uuid) -> StoredFileRow {
+    sqlx::query_as!(
+        StoredFileRow,
+        "SELECT category, bucket, container_type, container_id FROM app.stored_file WHERE id = $1",
+        id
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+// trace: KEPUTUSAN-4007 (swafoto memegang KTP untuk akun yang terhubung ke perusahaan), US-106 AC1, ADR-018
+#[tokio::test]
+async fn owner_submission_with_selfie_stores_it_in_the_document_container() {
+    let _g = SERIAL.lock().await;
+    let c = ctx().await;
+    let p = new_patient(&c.env.pool).await;
+    let who = c.principals.patient(&p, true).await;
+    let cr = p.owner_care_recipient_id;
+    let nik = synthetic_nik();
+    let slot = c.env.uploaded_slot(p.account_id).await;
+    let selfie_slot = c.env.uploaded_slot(p.account_id).await;
+    let accepted = submit_identity_document(
+        &c.services,
+        &who,
+        PATIENT_ROUTE,
+        cr,
+        &nik,
+        slot,
+        Some(selfie_slot),
+    )
+    .await
+    .unwrap();
+    let doc = sqlx::query_as!(
+        SelfieDocRow,
+        "SELECT file_id, selfie_file_id FROM app.identity_document WHERE id = $1",
+        accepted.identity_document_id
+    )
+    .fetch_one(&c.env.pool)
+    .await
+    .unwrap();
+    let selfie_id = doc.selfie_file_id.expect("swafoto tercatat");
+    assert_ne!(selfie_id, doc.file_id);
+    let selfie = stored_file(&c.env.pool, selfie_id).await;
+    assert_eq!(selfie.category, "ktp_selfie");
+    assert_eq!(selfie.bucket, "identity_document");
+    assert_eq!(selfie.container_type.as_deref(), Some("identity_document"));
+    assert_eq!(selfie.container_id, Some(accepted.identity_document_id));
+    assert!(slot_consumed_or_gone(&c.env.pool, selfie_slot).await);
+
+    let status = identity_status(&c.services, &who, PATIENT_ROUTE, cr)
+        .await
+        .unwrap();
+    assert!(status.selfie_included);
+
+    let events = audit_events("e_10", cr).await;
+    let body = &events
+        .iter()
+        .find(|e| e.event.body.action_name == "identity_document_submitted")
+        .unwrap()
+        .event
+        .body;
+    let raw = serde_json::to_string(&body.after_values).unwrap();
+    assert!(raw.contains("selfie") && raw.contains("included"), "{raw}");
+    assert!(!raw.contains(&nik));
+
+    // Gerbang lintas modul: yang disetujui dengan swafoto terbaca `selfie_verified`.
+    approve_in_db(
+        &c.env,
+        cr,
+        accepted.identity_verification_request_id,
+        &nik,
+        false,
+    )
+    .await;
+    let mut conn = c.env.pool.acquire().await.unwrap();
+    let verified = rs_backend::modules::profile::api::verified_identities(&mut conn, &[cr])
+        .await
+        .unwrap();
+    assert!(verified.get(&cr).unwrap().selfie_verified);
+}
+
+// trace: KEPUTUSAN-4007 (akun yang tidak tertaut perusahaan tidak terdampak: swafoto opsional), US-106 AC1
+#[tokio::test]
+async fn submission_without_selfie_is_still_accepted_but_not_selfie_verified() {
+    let _g = SERIAL.lock().await;
+    let c = ctx().await;
+    let p = new_patient(&c.env.pool).await;
+    let who = c.principals.patient(&p, true).await;
+    let cr = p.owner_care_recipient_id;
+    let nik = synthetic_nik();
+    let slot = c.env.uploaded_slot(p.account_id).await;
+    let accepted = submit_identity_document(&c.services, &who, PATIENT_ROUTE, cr, &nik, slot, None)
+        .await
+        .unwrap();
+    assert_eq!(accepted.status, "pending");
+    assert!(
+        !identity_status(&c.services, &who, PATIENT_ROUTE, cr)
+            .await
+            .unwrap()
+            .selfie_included
+    );
+    approve_in_db(
+        &c.env,
+        cr,
+        accepted.identity_verification_request_id,
+        &nik,
+        false,
+    )
+    .await;
+    let mut conn = c.env.pool.acquire().await.unwrap();
+    let verified = rs_backend::modules::profile::api::verified_identities(&mut conn, &[cr])
+        .await
+        .unwrap();
+    let v = verified
+        .get(&cr)
+        .expect("tetap Disetujui untuk layanan lain");
+    assert!(
+        !v.selfie_verified,
+        "tanpa swafoto: gagal-tertutup di gerbang korporat"
+    );
+}
+
+// trace: KEPUTUSAN-4007 (NEG: swafoto hanya pemilik akun, berkas berbeda, berkas sah), gagal tanpa efek
+#[tokio::test]
+async fn invalid_selfie_is_rejected_without_side_effects() {
+    let _g = SERIAL.lock().await;
+    let c = ctx().await;
+    let p = new_patient(&c.env.pool).await;
+    let who = c.principals.patient(&p, true).await;
+    let cr = p.owner_care_recipient_id;
+
+    // Anggota keluarga: ditolak sebelum berkas apa pun disentuh.
+    let member = new_family_member(&c.env.pool, p.account_id).await;
+    let slot = c.env.uploaded_slot(p.account_id).await;
+    let selfie = c.env.uploaded_slot(p.account_id).await;
+    let err = submit_identity_document(
+        &c.services,
+        &who,
+        PATIENT_ROUTE,
+        member,
+        &synthetic_nik(),
+        slot,
+        Some(selfie),
+    )
+    .await
+    .unwrap_err();
+    match &err {
+        ProfileError::Validation(fields) => {
+            assert_eq!(fields.len(), 1);
+            assert_eq!(fields[0].field, "selfie_upload_slot_id");
+            assert_eq!(fields[0].code, "not_allowed");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!files::slot_consumed(&c.env.pool, slot).await);
+    assert!(!files::slot_consumed(&c.env.pool, selfie).await);
+    assert_eq!(request_count(&c.env.pool, member).await, 0);
+
+    // Slot yang sama untuk foto KTP dan swafoto.
+    let err = submit_identity_document(
+        &c.services,
+        &who,
+        PATIENT_ROUTE,
+        cr,
+        &synthetic_nik(),
+        slot,
+        Some(slot),
+    )
+    .await
+    .unwrap_err();
+    match &err {
+        ProfileError::Validation(fields) => assert_eq!(fields[0].code, "same_as_document"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!files::slot_consumed(&c.env.pool, slot).await);
+
+    // Swafoto belum diunggah: pengajuan gagal, foto KTP yang sudah tervalidasi ikut dibuang, status tidak berubah.
+    let empty = c.env.empty_slot(p.account_id).await;
+    let err = submit_identity_document(
+        &c.services,
+        &who,
+        PATIENT_ROUTE,
+        cr,
+        &synthetic_nik(),
+        slot,
+        Some(empty),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, ProfileError::File(_)), "{err:?}");
+    assert_eq!(request_count(&c.env.pool, cr).await, 0);
+    assert_eq!(
+        identity_status(&c.services, &who, PATIENT_ROUTE, cr)
+            .await
+            .unwrap()
+            .status,
+        "not_uploaded"
+    );
+    assert!(audit_events("e_10", cr).await.is_empty());
 }

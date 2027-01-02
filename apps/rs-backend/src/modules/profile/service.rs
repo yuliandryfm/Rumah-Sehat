@@ -68,6 +68,7 @@ pub(super) static IDENTITY_VERIFICATION_REQUEST_POLICY: ObjectPolicy = ObjectPol
         FieldRule::value("reason_code"),
         FieldRule::last4("nik"),
         FieldRule::value("document_type"),
+        FieldRule::value("selfie"),
     ],
 );
 
@@ -461,15 +462,66 @@ pub(super) async fn discard(s: &IdentityServices, upload: Arc<ValidatedUpload>) 
     }
 }
 
-/// US-106 AC1-AC5: pengajuan NIK + foto KTP untuk penerima layanan milik pemanggil.
+/// Membuang berkas tervalidasi pengajuan (foto dokumen dan swafoto bila ada) saat pengajuan gagal.
+async fn discard_files(
+    s: &IdentityServices,
+    upload: Arc<ValidatedUpload>,
+    selfie: Option<Arc<ValidatedUpload>>,
+) {
+    discard(s, upload).await;
+    if let Some(selfie) = selfie {
+        discard(s, selfie).await;
+    }
+}
+
+/// Slot unggah satu pengajuan identitas: foto dokumen (KTP/KK) dan swafoto memegang KTP (KEPUTUSAN-4007, opsional).
+pub(super) struct SubmissionFiles {
+    /// Slot foto dokumen (US-106 AC3).
+    pub(super) document_slot: Uuid,
+    /// Slot swafoto memegang KTP; hanya pemilik akun (dokumen KTP).
+    pub(super) selfie_slot: Option<Uuid>,
+}
+
+fn selfie_field_error(code: &'static str, message: &'static str) -> ProfileError {
+    ProfileError::Validation(vec![FieldError::new(
+        "selfie_upload_slot_id",
+        code,
+        message,
+    )])
+}
+
+/// Aturan swafoto sebelum berkas apa pun disentuh (KEPUTUSAN-4007): hanya untuk pemilik akun (penautan peserta
+/// korporat selalu merujuk penerima layanan pemilik akun, ADR-028 butir 2) dan bukan slot yang sama dengan foto KTP.
+fn check_selfie_slot(files: &SubmissionFiles, is_account_owner: bool) -> Result<(), ProfileError> {
+    let Some(selfie) = files.selfie_slot else {
+        return Ok(());
+    };
+    if !is_account_owner {
+        return Err(selfie_field_error(
+            "not_allowed",
+            "Swafoto dengan KTP hanya untuk pemilik akun",
+        ));
+    }
+    if selfie == files.document_slot {
+        return Err(selfie_field_error(
+            "same_as_document",
+            "Swafoto harus berkas yang berbeda dari foto KTP",
+        ));
+    }
+    Ok(())
+}
+
+/// US-106 AC1-AC5: pengajuan NIK + foto KTP (dan swafoto memegang KTP bila ada, KEPUTUSAN-4007) untuk penerima layanan
+/// milik pemanggil.
 pub(super) async fn submit(
     s: &IdentityServices,
     principal: &Principal,
     route: &str,
     care_recipient_id: Uuid,
     nik_input: &str,
-    upload_slot_id: Uuid,
+    files_in: SubmissionFiles,
 ) -> Result<SubmissionAccepted, ProfileError> {
+    let upload_slot_id = files_in.document_slot;
     let nik = Nik::parse(nik_input).map_err(|_| {
         ProfileError::Validation(vec![FieldError::new(
             "nik",
@@ -487,6 +539,8 @@ pub(super) async fn submit(
     )
     .await?;
     let account_id = principal.account_id();
+    // KEPUTUSAN-4007: sesudah kepemilikan (penerima layanan akun lain tetap 404), sebelum berkas apa pun disentuh.
+    check_selfie_slot(&files_in, owned.is_account_owner())?;
     require_profile_confirmed(&s.pool, account_id).await?;
     // TD-708: sesudah kepemilikan (penerima layanan akun lain tetap 404), sebelum berkas dan kunci data dipakai.
     require_processing_allowed(&s.pool, account_id).await?;
@@ -528,6 +582,27 @@ pub(super) async fn submit(
     .await
     .map_err(ProfileError::File)?;
     let upload = Arc::new(upload);
+    // KEPUTUSAN-4007: swafoto divalidasi dengan aturan foto yang sama (JPG/PNG ≤ 5 MiB, dikode ulang tanpa metadata);
+    // gagal = foto KTP yang sudah tervalidasi ikut dibuang.
+    let selfie = match files_in.selfie_slot {
+        None => None,
+        Some(slot) => match files::validate_upload(
+            &s.pool,
+            s.clock.as_ref(),
+            &s.files,
+            account_id,
+            slot,
+            UploadPurpose::KtpSelfie,
+        )
+        .await
+        {
+            Ok(v) => Some(Arc::new(v)),
+            Err(e) => {
+                discard(s, upload).await;
+                return Err(ProfileError::File(e));
+            }
+        },
+    };
 
     if owned.is_account_owner() {
         let holder = match s.pool.acquire().await {
@@ -537,12 +612,12 @@ pub(super) async fn submit(
         let holder = match holder {
             Ok(h) => h,
             Err(e) => {
-                discard(s, upload).await;
+                discard_files(s, upload, selfie).await;
                 return Err(repo_error(e));
             }
         };
         if owner_nik_conflict(true, care_recipient_id, holder) {
-            discard(s, upload).await;
+            discard_files(s, upload, selfie).await;
             record_rejection(s, account_id, &keys).await;
             return Err(ProfileError::NikUnavailable);
         }
@@ -557,7 +632,7 @@ pub(super) async fn submit(
     {
         Ok(v) => v,
         Err(e) => {
-            discard(s, upload).await;
+            discard_files(s, upload, selfie).await;
             return Err(crypto_error(e));
         }
     };
@@ -568,7 +643,7 @@ pub(super) async fn submit(
     ) {
         Ok(c) => c,
         Err(e) => {
-            discard(s, upload).await;
+            discard_files(s, upload, selfie).await;
             return Err(crypto_error(e));
         }
     };
@@ -578,6 +653,7 @@ pub(super) async fn submit(
     let event_actor = principal.clone();
     let clock = Arc::clone(&s.clock);
     let work_upload = Arc::clone(&upload);
+    let work_selfie = selfie.as_ref().map(Arc::clone);
     let bidx = current;
 
     let result = in_audited_tx(&s.pool, s.clock.as_ref(), move |conn| {
@@ -621,6 +697,24 @@ pub(super) async fn submit(
             )
             .await
             .map_err(ProfileError::File)?;
+            // KEPUTUSAN-4007: swafoto dicatat di wadah dokumen yang sama dengan foto KTP (retensi dan pemusnahan
+            // per wadah mencakup keduanya, ADR-018).
+            let selfie_file_id = match &work_selfie {
+                None => None,
+                Some(selfie) => Some(
+                    files::record_stored_file(
+                        conn,
+                        clock.as_ref(),
+                        selfie,
+                        Some(FileContainer {
+                            container_type: ContainerType::IdentityDocument,
+                            container_id: document_id,
+                        }),
+                    )
+                    .await
+                    .map_err(ProfileError::File)?,
+                ),
+            };
             insert_data_key(conn, &data_key_row)
                 .await
                 .map_err(crypto_error)?;
@@ -637,6 +731,7 @@ pub(super) async fn submit(
                     nik_last4: &last4,
                     data_key_id: data_key_row.id,
                     file_id,
+                    selfie_file_id,
                 },
             )
             .await?;
@@ -688,6 +783,16 @@ pub(super) async fn submit(
             .await?;
             let document_type = Value::code(document_type.as_str())
                 .map_err(|_| ProfileError::Internal("audit_value"))?;
+            let mut changes = vec![
+                status_change(step.from, step.to)?,
+                FieldChange::new("nik", None, Some(Value::digits(nik_digits))),
+                FieldChange::new("document_type", None, Some(document_type)),
+            ];
+            if selfie_file_id.is_some() {
+                let included =
+                    Value::code("included").map_err(|_| ProfileError::Internal("audit_value"))?;
+                changes.push(FieldChange::new("selfie", None, Some(included)));
+            }
             let event = request_event(
                 &event_actor,
                 RequestEvent {
@@ -695,11 +800,7 @@ pub(super) async fn submit(
                     action: "identity_document_submitted",
                     request_id,
                     subject: care_recipient_id,
-                    changes: vec![
-                        status_change(step.from, step.to)?,
-                        FieldChange::new("nik", None, Some(Value::digits(nik_digits))),
-                        FieldChange::new("document_type", None, Some(document_type)),
-                    ],
+                    changes,
                     outcome: Outcome::success(),
                     context: &context,
                 },
@@ -719,10 +820,11 @@ pub(super) async fn submit(
     match result {
         Ok(accepted) => {
             drop(upload);
+            drop(selfie);
             Ok(accepted)
         }
         Err(e) => {
-            discard(s, upload).await;
+            discard_files(s, upload, selfie).await;
             let e = audited_error(e);
             if matches!(e, ProfileError::ProjectionMismatch) {
                 security::status_projection_mismatch("identity_verification_request", request_id);
@@ -947,6 +1049,7 @@ async fn identity_status_unchecked(
         can_submit: shown.accepts_new_submission(),
         can_cancel: shown == IdentityStatus::Pending
             && trigger == Some(TriggerType::DocumentSubmitted),
+        selfie_included: row.selfie_included,
     })
 }
 

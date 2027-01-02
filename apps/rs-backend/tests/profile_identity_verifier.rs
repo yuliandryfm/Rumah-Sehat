@@ -183,6 +183,32 @@ impl Fixture {
             .unwrap()
     }
 
+    /// Seperti [`Self::submit`] untuk pemilik akun, dengan swafoto memegang KTP (KEPUTUSAN-4007).
+    async fn submit_with_selfie(&self, p: &Patient, nik: &str) -> Uuid {
+        let slot = self.env.uploaded_slot(p.account_id).await;
+        let selfie = self.env.uploaded_slot(p.account_id).await;
+        let r = self
+            .post(
+                &format!(
+                    "/patient/v1/care-recipients/{}/identity-submissions",
+                    p.owner_care_recipient_id
+                ),
+                &self.patient_token(p),
+                &json!({
+                    "nik": nik,
+                    "upload_slot_id": slot.hyphenated().to_string(),
+                    "selfie_upload_slot_id": selfie.hyphenated().to_string(),
+                }),
+            )
+            .await;
+        assert_eq!(r.status, 201, "{}", r.body);
+        r.json()["data"]["identity_verification_request_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+
     async fn patient_status(&self, p: &Patient, care_recipient_id: Uuid) -> Value {
         let r = self
             .get(
@@ -845,6 +871,11 @@ fn endpoints(id: Uuid) -> Vec<(&'static str, String, Option<Value>)> {
             format!("{BASE}/{id}/document-photo-url"),
             Some(json!({})),
         ),
+        (
+            "POST",
+            format!("{BASE}/{id}/selfie-photo-url"),
+            Some(json!({})),
+        ),
         ("POST", format!("{BASE}/{id}/approve"), Some(json!({}))),
         (
             "POST",
@@ -979,6 +1010,11 @@ async fn access_is_denied_to_everyone_but_active_verifiers() {
             (
                 "POST",
                 format!("{BASE}/{target}/document-photo-url"),
+                Some(json!({})),
+            ),
+            (
+                "POST",
+                format!("{BASE}/{target}/selfie-photo-url"),
                 Some(json!({})),
             ),
             ("POST", format!("{BASE}/{target}/approve"), Some(json!({}))),
@@ -1222,4 +1258,86 @@ async fn cancelling_a_pending_resubmission_never_verifies_profile_edits_made_mea
         ("Korban Sintetis".to_owned(), "1979-09-09".to_owned())
     );
     assert_eq!(verified_identity(&f, cr).await, Some((name, birth)));
+}
+
+// trace: KEPUTUSAN-4007 (Verifikator melihat swafoto memegang KTP bersama foto KTP; akses dan E-05 sama dengan foto
+// dokumen; pengajuan tanpa swafoto = 404 seragam), US-201 AC1, AC6, ADR-018 butir 3
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn verifier_sees_selfie_only_when_submitted() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let (_v, t) = f.verifier().await;
+
+    let with = new_patient(&f.env.pool).await;
+    let id = f.submit_with_selfie(&with, &synthetic_nik()).await;
+    let cr = with.owner_care_recipient_id;
+    let r = f.get(&format!("{BASE}/{id}"), &t).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["has_selfie"], true);
+    assert_eq!(f.patient_status(&with, cr).await["selfie_included"], true);
+
+    let before = outbox_count(&f, "e_05", "stored_file_opened", cr).await;
+    let r = f
+        .post(&format!("{BASE}/{id}/selfie-photo-url"), &t, &json!({}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    assert!(
+        r.json()["data"]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("http")
+    );
+    assert_eq!(r.json()["data"]["mime_type"], "image/jpeg");
+    assert_eq!(
+        outbox_count(&f, "e_05", "stored_file_opened", cr).await,
+        before + 1,
+        "E-05 tercatat sebelum URL swafoto terbit"
+    );
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/identity-verifications/{identity_verification_request_id}/selfie-photo-url",
+    );
+    // Foto dokumen tetap foto KTP, bukan swafoto (kategori berkas berbeda).
+    let doc = f
+        .post(&format!("{BASE}/{id}/document-photo-url"), &t, &json!({}))
+        .await;
+    assert_eq!(doc.status, 200, "{}", doc.body);
+    assert_ne!(doc.json()["data"]["url"], r.json()["data"]["url"]);
+
+    let without = new_patient(&f.env.pool).await;
+    let id = f
+        .submit(&without, without.owner_care_recipient_id, &synthetic_nik())
+        .await;
+    let r = f.get(&format!("{BASE}/{id}"), &t).await;
+    assert_eq!(r.json()["data"]["has_selfie"], false);
+    assert_eq!(
+        f.patient_status(&without, without.owner_care_recipient_id)
+            .await["selfie_included"],
+        false
+    );
+    let before = outbox_count(
+        &f,
+        "e_05",
+        "stored_file_opened",
+        without.owner_care_recipient_id,
+    )
+    .await;
+    let r = f
+        .post(&format!("{BASE}/{id}/selfie-photo-url"), &t, &json!({}))
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
+    assert_eq!(
+        outbox_count(
+            &f,
+            "e_05",
+            "stored_file_opened",
+            without.owner_care_recipient_id
+        )
+        .await,
+        before,
+        "tanpa swafoto: tidak ada berkas yang dibuka"
+    );
+    // Tetap dapat diputuskan: swafoto tidak menghalangi keputusan untuk akun yang tidak tertaut perusahaan.
+    assert_eq!(f.approve(&t, id).await.status, 200);
 }

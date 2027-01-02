@@ -270,6 +270,36 @@ describe("tambah admin", () => {
     expect(buat).not.toHaveBeenCalled();
   });
 
+  // trace: TD-2898 (galat sisi klien memindahkan fokus ke isian bergalat pertama, urut layar)
+  test("galat sisi klien: fokus ke isian bergalat pertama, termasuk kelompok kotak centang, tanpa panggilan API", async () => {
+    const buat = vi.fn(() => ok({ account_id: ID_DIPROSES, status: "pending_provisioning" }));
+    const d = await buka(klienUji({ buat }));
+    const kirim = () => {
+      fireEvent.click(within(d).getByRole("button", { name: "Kirim undangan" }));
+    };
+    const fokusDi = async (el: HTMLElement) => {
+      await waitFor(() => {
+        expect(document.activeElement).toBe(el);
+      });
+    };
+    kirim();
+    await fokusDi(within(d).getByLabelText("Email kerja"));
+    fireEvent.change(within(d).getByLabelText("Email kerja"), { target: { value: "v@ruangsehat.example" } });
+    kirim();
+    await fokusDi(within(d).getByLabelText("Nama lengkap"));
+    fireEvent.change(within(d).getByLabelText("Nama lengkap"), { target: { value: "Admin Sintetis" } });
+    kirim();
+    const subPeran = within(d).getByRole("group", { name: "Sub-peran" });
+    await fokusDi(within(subPeran).getAllByRole("checkbox")[0] ?? subPeran);
+    expect(document.getElementById(subPeran.getAttribute("aria-describedby") ?? "")?.textContent).toContain("Pilih minimal satu sub-peran.");
+    fireEvent.click(within(d).getByLabelText("Konten"));
+    kirim();
+    const aplikasi = within(d).getByRole("group", { name: "Aplikasi Back Office" });
+    await fokusDi(within(aplikasi).getAllByRole("checkbox")[0] ?? aplikasi);
+    expect(subPeran.getAttribute("aria-describedby")).toBeNull();
+    expect(buat).not.toHaveBeenCalled();
+  });
+
   test("Verifikator dengan NIK: NIK dikirim sekali dan tidak pernah tampil atau tercatat", async () => {
     const buat = vi.fn(() => gagal(422));
     const d = await buka(klienUji({ buat }));

@@ -899,6 +899,16 @@ tests = [
   "apps/rs-backend/tests/payment_refund_claim.rs::overdue_claims_are_escalated_once_and_decided_only_by_super_admin",
 ]
 
+# E-08 pasien melampirkan foto bukti ke klaim Diajukan (US-807 AC1, TD-2892): jumlah bukti sebelum/sesudah; tenant
+# rekanan, subjek penerima layanan; tanpa isi atau rujukan berkas. E-05 staf membuka foto bukti dicatat modul platform
+# (`issue_download_url`, FileAccess::Staff).
+[[emitter]]
+file = "apps/rs-backend/src/modules/payment/claim_evidence.rs"
+codes = ["E08"]
+tests = [
+  "apps/rs-backend/tests/payment_refund_claim.rs::patient_attaches_evidence_and_staff_open_it_with_e05",
+]
+
 [[emitter]]
 file = "apps/rs-backend/src/modules/payment/refund.rs"
 codes = ["E08"]
@@ -906,6 +916,11 @@ tests = [
   "apps/rs-backend/tests/payment_refund_cancellation.rs::patient_cancels_a_paid_registration_and_gets_a_refund_that_is_executed",
   "apps/rs-backend/tests/payment_refund_cancellation.rs::a_failed_refund_waits_for_finance_and_is_requeued_with_the_same_idempotency_key",
   "apps/rs-backend/tests/payment_refund_cancellation.rs::unconfirmed_refunds_become_needs_review_after_pb_19_and_are_never_sent_again",
+  # US-806 RF-12/RF-13 otomatis (penerima notifikasi), RF-14 oleh Keuangan dan otomatis sesudah PB-16 (TD-1605).
+  "apps/rs-backend/tests/payment_patient_registration.rs::unpaid_registrations_expire_after_the_slot_hold_and_late_funds_stay_unconfirmed",
+  "apps/rs-backend/tests/payment_patient_registration.rs::a_second_payment_for_a_paid_registration_is_refunded_automatically_once",
+  "apps/rs-backend/tests/payment_refund_queue.rs::finance_refunds_unconfirmed_funds_once_and_the_queue_shows_the_refund",
+  "apps/rs-backend/tests/payment_refund_queue.rs::rf_14_is_refunded_automatically_once_pb_16_elapses",
 ]
 
 [[emitter]]

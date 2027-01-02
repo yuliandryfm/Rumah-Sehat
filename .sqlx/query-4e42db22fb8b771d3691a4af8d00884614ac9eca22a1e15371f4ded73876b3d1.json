@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id FROM app.account a\n           WHERE a.account_type = 'rs_admin' AND a.status = 'active'\n             AND a.deleted_at IS NULL AND a.anonymized_at IS NULL\n             AND EXISTS (SELECT 1 FROM app.rs_admin_role r\n                         WHERE r.account_id = a.id AND r.deleted_at IS NULL\n                           AND r.sub_role = 'super_admin')\n           ORDER BY a.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4e42db22fb8b771d3691a4af8d00884614ac9eca22a1e15371f4ded73876b3d1"
+}

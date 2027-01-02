@@ -54,6 +54,8 @@ export interface KlienVerifikasi {
   detail(id: string): Promise<Hasil<Detail>>;
   /** URL unduh berumur pendek; E-05 tercatat sebelum URL terbit. */
   fotoUrl(id: string): Promise<Hasil<FotoDokumen>>;
+  /** URL unduh swafoto memegang KTP (KEPUTUSAN-4007); E-05 tercatat sebelum URL terbit. */
+  swafotoUrl(id: string): Promise<Hasil<FotoDokumen>>;
   setujui(id: string): Promise<Hasil<S["DecisionDto"]>>;
   tolak(id: string, kodeAlasan: string, keterangan: string): Promise<Hasil<S["DecisionDto"]>>;
 }
@@ -98,6 +100,8 @@ export function buatKlienVerifikasi(csrfToken: string, opsi: OpsiKlien = {}): Kl
     detail: (id) => kerjakan(c.GET("/backoffice/v1/identity-verifications/{identity_verification_request_id}", path(id)), (d) => d as Detail),
     fotoUrl: (id) =>
       kerjakan(c.POST("/backoffice/v1/identity-verifications/{identity_verification_request_id}/document-photo-url", path(id)), (d) => d as FotoDokumen),
+    swafotoUrl: (id) =>
+      kerjakan(c.POST("/backoffice/v1/identity-verifications/{identity_verification_request_id}/selfie-photo-url", path(id)), (d) => d as FotoDokumen),
     setujui: (id) =>
       kerjakan(c.POST("/backoffice/v1/identity-verifications/{identity_verification_request_id}/approve", path(id)), (d) => d as S["DecisionDto"]),
     tolak: (id, kodeAlasan, keterangan) =>

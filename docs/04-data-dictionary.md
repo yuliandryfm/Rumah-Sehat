@@ -636,6 +636,7 @@ Satu baris per pengajuan dokumen (NIK + foto KTP atau KK). Sumber: BR-003, BR-00
 | nik_last4 | char(4) | tidak | | PII | Anonimkan |
 | data_key_id | uuid | tidak | FK→data_key, UQ | — | Wadah `identity_document` |
 | file_id | uuid | tidak | FK→stored_file | Spesifik | Foto KTP/KK, bucket `identity_document` (ADR-018) |
+| selfie_file_id | uuid | ya | FK→stored_file | Spesifik | Swafoto pemilik akun memegang KTP (KEPUTUSAN-4007, migrasi `20270102200000`): berkas kedua pengajuan KTP, kategori `ktp_selfie`, bucket dan wadah `identity_document` yang sama dengan `file_id`. NULL = pengajuan tanpa swafoto. CHECK `ck_identity_document_selfie_ktp_only`: hanya `document_type = 'ktp'` dan bukan berkas `file_id`. Syarat gerbang rilis hasil lab peserta korporat (US-1915 AC4b, KEPUTUSAN-3993); layanan lain (US-107) tidak mewajibkan. Dokumen lama tidak di-backfill (gagal-tertutup di gerbang korporat) |
 
 Index: `ix (care_recipient_id, created_at DESC)`.
 
@@ -2115,6 +2116,8 @@ Foto bukti klaim (wajib minimal satu untuk RF-10, diperiksa aplikasi). Membuka f
 
 Index: `ix (claim_id)`.
 
+**Realisasi (migrasi `20270102100000_payment_refund_claim_evidence.sql`, US-807 AC1, TD-2892)**: kolom persis DD; `created_by` = akun pasien pengaju (CHECK `ck_claim_evidence_created_by`); `uq_claim_evidence_file_id`, `ix_claim_evidence_claim_id`. Hak `rs_app` S, I dengan trigger penolak UPDATE/DELETE dan TRUNCATE; `rs_privacy_worker` S (id, created_at, claim_id, file_id) untuk menemukan foto yang dimusnahkan bersama wadah `claim`. Penjaga `tg_claim_evidence_guard` (lapis kedua di samping aplikasi): berkas wajib bucket `claim_evidence` berwadah `claim` = klaim ini, milik akun pengaju (`stored_file.owner_account_id` = `claim.created_by` = `created_by`) (`ck_claim_evidence_file`), dan klaim masih `submitted` (`ck_claim_evidence_claim_submitted`). Berkas: `stored_file` kategori `claim_evidence_photo`, hanya JPG/PNG dikode ulang tanpa metadata; foto dilampirkan saat pengajuan atau sesudahnya selama klaim Diajukan, paling banyak 5 foto per klaim (angka teknis, nilai bisnis `[TIDAK DIKETAHUI]`). Foto wajib untuk RF-10 diperiksa aplikasi (RF-10 belum dapat diajukan). Pasien membuka fotonya sendiri tanpa E-05; Layanan Pelanggan/Super Admin lewat URL berumur pendek dengan E-05 di-commit lebih dulu (subjek penerima layanan). Menambah foto sesudah pengajuan dicatat E-08 `refund_claim_evidence_added` (jumlah bukti).
+
 #### A14.10 `claim_escalation` (T)
 
 Klaim yang melewati PB-05 tanpa keputusan, ditandai terlambat dan dieskalasi ke Super Admin (AB-33, US-807 AC5).
@@ -2124,7 +2127,9 @@ Klaim yang melewati PB-05 tanpa keputusan, ditandai terlambat dan dieskalasi ke 
 | *STD-T* | | | | | |
 | claim_id | uuid | tidak | FK→claim, UQ | — | |
 
-**Realisasi (migrasi `20261231410000`, US-807 AC5)**: `created_by` selalu NULL (CHECK `ck_claim_escalation_created_by`, ditulis job eskalasi di putaran pekerja refund, E-08 `refund_claim_escalated` aktor sistem). Trigger `tg_claim_escalation_guard` hanya menerima klaim yang proyeksinya masih `submitted` dan `decision_due_at < created_at` (`ck_claim_escalation_overdue_submitted`). Tanpa data pribadi: pekerja privasi tanpa hak. Klaim tidak pernah disetujui atau ditolak otomatis; wewenang keputusan ditentukan jam server (`now > decision_due_at` atau baris eskalasi ada), sehingga klaim yang lewat batas sebelum job berjalan pun hanya dapat diputuskan Super Admin.
+**Realisasi (migrasi `20261231410000`, US-807 AC5)**: `created_by` selalu NULL (CHECK `ck_claim_escalation_created_by`, ditulis job eskalasi di putaran pekerja refund, E-08 `refund_claim_escalated` aktor sistem). Trigger `tg_claim_escalation_guard` hanya menerima klaim yang proyeksinya masih `submitted` dan `decision_due_at < created_at` (`ck_claim_escalation_overdue_submitted`). Tanpa data pribadi: pekerja privasi tanpa hak. Klaim tidak pernah disetujui atau ditolak otomatis; wewenang keputusan ditentukan jam server (`now > decision_due_at` atau baris eskalasi ada), sehingga klaim yang lewat batas sebelum job berjalan pun hanya dapat diputuskan Super Admin. Sejak TD-2894 job eskalasi juga mengantre email kanal admin US-1003 (`notification_admin_email`, kejadian `admin_refund_claim_escalated`, subjek = ID klaim) ke setiap Super Admin aktif di transaksi yang sama (gagal antre = eskalasi batal, diulang putaran berikutnya); penerima diperiksa ulang saat kirim (masih Super Admin aktif), email tanpa rincian klaim, teks DRAF `[TIDAK DIKETAHUI]`. E-08 `refund_claim_escalated` mencatat `notification` = `queued`/`no_recipient`.
+
+**Retensi wadah `claim` (TD-2893, ADR-013 §3 dan §5, PT-24)**: keputusan klaim (Disetujui atau Ditolak, status akhir) menulis acuan retensi sekali-isi A19.10 `data_key_retention_anchor` kategori `claim` untuk DEK klaim di transaksi keputusan (acuan = waktu keputusan, `created_by` = admin pemutus). Lama retensi `[TIDAK DIKETAHUI]` (PT-24): tanpa nilai kebijakan retensi tidak ada yang dimusnahkan; pemusnahan DEK lalu foto bukti berwadah klaim hanya oleh pekerja privasi umum (EN-23, US-1606) yang belum dibangun.
 
 #### A14.11 `partner_obligation` (T)
 

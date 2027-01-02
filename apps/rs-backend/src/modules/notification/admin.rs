@@ -1,7 +1,15 @@
 //! Email pemberitahuan ke admin Ruang Sehat (US-1003 bagian admin; US-208 AC8, UP-76 d-2, KEPUTUSAN-220).
 //!
-//! Kejadian pertama dan satu-satunya saat ini: sub-peran sensitif (Super Admin, Auditor, Verifikator, Keuangan, Petugas
-//! PDP) diberikan ke sebuah akun admin. Modul `identity` memanggil [`enqueue_admin`] di transaksi beraudit yang sama
+//! Kejadian:
+//! - sub-peran sensitif (Super Admin, Auditor, Verifikator, Keuangan, Petugas PDP) diberikan ke sebuah akun admin
+//!   (US-208 AC8), penerima Super Admin dan Auditor aktif;
+//! - klaim refund melewati batas keputusan PB-05 dan dieskalasi ke Super Admin (US-807 AC5, AB-33; TD-2894): modul
+//!   `payment` memanggil [`enqueue_admin`] di transaksi eskalasi dengan penerima = semua Super Admin aktif
+//!   (`identity::api::active_super_admin_accounts`), subjek = ID klaim. Email tanpa rincian klaim; penerima diperiksa
+//!   ulang saat kirim (masih Super Admin aktif). Status klaim tidak diperiksa ulang: email memberitahukan eskalasi yang
+//!   sudah terjadi, antrean Back Office menampilkan status kini.
+//!
+//! Kejadian sub-peran sensitif: Modul `identity` memanggil [`enqueue_admin`] di transaksi beraudit yang sama
 //! dengan pemberian sub-peran, dengan penerima = semua Super Admin dan Auditor aktif menurut sensus admin di bawah kunci
 //! `rs_admin_role`. Satu job per penerima per baris pemberian (`rs_admin_role.id`), antrean `notification_admin_email`
 //! terpisah dari email pasien dan HR (tautan ke Back Office, `NOTICE_BACKOFFICE_APP_LINK`).
@@ -18,8 +26,8 @@ use super::service::MAX_ATTEMPTS;
 use crate::modules::identity::api::{SensitiveGrantFacts, sensitive_grant_facts};
 use authz::AdminSubRole;
 use email_template::{
-    Branding, GrantParty, Notification, Recipient, RoleGrantNotice, ScheduleTime, ScheduleZone,
-    SensitiveSubRole, TemplateError, catalog, render,
+    Branding, GrantParty, Notification, Recipient, RenderedEmail, RoleGrantNotice, ScheduleTime,
+    ScheduleZone, SensitiveSubRole, TemplateError, catalog, render,
 };
 use foundation::{Clock, Uuid};
 use platform_jobs::{
@@ -40,16 +48,19 @@ pub const JOB_ADMIN_EMAIL: &str = "notification_admin_email";
 pub enum AdminNotificationEvent {
     /// Sub-peran sensitif diberikan ke akun admin (US-208 AC8): subjek = baris pemberian `rs_admin_role`.
     SensitiveRoleGranted,
+    /// Klaim refund dieskalasi ke Super Admin (US-807 AC5, TD-2894): subjek = ID klaim; penerima hanya Super Admin.
+    RefundClaimEscalated,
 }
 
 impl AdminNotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 1] = [Self::SensitiveRoleGranted];
+    pub const ALL: [Self; 2] = [Self::SensitiveRoleGranted, Self::RefundClaimEscalated];
 
     /// Kode tetap di payload dan kunci deduplikasi.
     pub fn code(self) -> &'static str {
         match self {
             Self::SensitiveRoleGranted => "admin_sensitive_role_granted",
+            Self::RefundClaimEscalated => "admin_refund_claim_escalated",
         }
     }
 
@@ -190,7 +201,8 @@ impl AdminNotificationJobs {
         }
     }
 
-    /// Menjalankan satu job. Payload wajib persis kode kejadian, ID akun penerima, dan ID baris pemberian.
+    /// Menjalankan satu job. Payload wajib persis kode kejadian, ID akun penerima, dan ID subjek (baris pemberian atau
+    /// klaim).
     pub async fn handle(&self, job: &ClaimedJob) -> JobOutcome {
         let Ok(payload) = job.payload() else {
             return fail(ErrorCode::INVALID_PAYLOAD);
@@ -203,11 +215,49 @@ impl AdminNotificationJobs {
         ) else {
             return fail(ErrorCode::INVALID_PAYLOAD);
         };
-        let Some(AdminNotificationEvent::SensitiveRoleGranted) =
-            AdminNotificationEvent::parse(code)
-        else {
+        let Some(event) = AdminNotificationEvent::parse(code) else {
             return fail("unknown_event");
         };
+        match event {
+            AdminNotificationEvent::SensitiveRoleGranted => {
+                self.send_role_grant(account_id, grant_id).await
+            }
+            AdminNotificationEvent::RefundClaimEscalated => {
+                self.send_claim_escalated(account_id).await
+            }
+        }
+    }
+
+    /// Email eskalasi klaim refund (US-807 AC5): hanya ke akun yang SAAT INI Super Admin aktif; tanpa rincian klaim.
+    async fn send_claim_escalated(&self, account_id: Uuid) -> JobOutcome {
+        let to = match self.directory.super_admin_email(account_id).await {
+            Ok(Some(to)) => to,
+            // Bukan lagi Super Admin aktif: tidak dikirim, tidak diulang.
+            Ok(None) => return fail("recipient_unavailable"),
+            Err(DirectoryError) => return retry("recipient_lookup"),
+        };
+        let mail = render(
+            &catalog::admin_refund_claim_escalated(),
+            &Recipient::anonymous(),
+            &self.branding,
+        );
+        self.deliver(&to, &mail).await
+    }
+
+    async fn deliver(
+        &self,
+        to: &foundation::Sensitive<String>,
+        mail: &RenderedEmail,
+    ) -> JobOutcome {
+        match self.sender.send(to, mail).await {
+            Ok(()) => JobOutcome::Succeeded,
+            Err(MailError::Temporary) => retry("mail_temporary"),
+            Err(MailError::Permanent) => fail("mail_rejected"),
+        }
+    }
+
+    /// Email pemberian sub-peran sensitif (US-208 AC8).
+    async fn send_role_grant(&self, account_id: Uuid, grant_id: Uuid) -> JobOutcome {
         let to = match self.directory.email(account_id).await {
             Ok(Some(to)) => to,
             // Bukan lagi Super Admin/Auditor aktif (dinonaktifkan, dicabut, terhapus): tidak dikirim, tidak diulang.
@@ -224,11 +274,7 @@ impl AdminNotificationJobs {
         };
         let template: Notification = catalog::admin_sensitive_role_granted().with_role_grant(block);
         let mail = render(&template, &Recipient::anonymous(), &self.branding);
-        match self.sender.send(&to, &mail).await {
-            Ok(()) => JobOutcome::Succeeded,
-            Err(MailError::Temporary) => retry("mail_temporary"),
-            Err(MailError::Permanent) => fail("mail_rejected"),
-        }
+        self.deliver(&to, &mail).await
     }
 
     /// Satu putaran: sapu sewa habis, lalu ambil dan jalankan job jatuh tempo.

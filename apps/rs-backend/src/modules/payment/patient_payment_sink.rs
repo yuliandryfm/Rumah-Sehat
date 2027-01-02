@@ -21,7 +21,11 @@
 //!    AC1; `notification::api::notify_patient` di transaksi yang sama, sehingga notifikasi berulang untuk dana yang sama
 //!    tidak memberi tahu dua kali).
 //!
-//! Refund RF-12/RF-13/RF-14 dan jurnal belum dibangun (TD-749). Pendaftaran klinik/lab tidak melibatkan tenaga
+//! 6. `duplicate` (RF-12) dan `late_unavailable` (RF-13) → refund seluruh dana diterima dibuat otomatis oleh sistem di
+//!    transaksi yang sama (`refund_unconfirmed`, US-806 AC1, AB-36), E-08, dan pasien diberi tahu "refund dibuat";
+//!    `amount_mismatch` (RF-14) menunggu Keuangan dalam PB-16 atau pekerja refund sesudahnya.
+//!
+//! Jurnal belum dibangun (TD-131). Pendaftaran klinik/lab tidak melibatkan tenaga
 //! kesehatan Ruang Sehat, sehingga tidak ada notifikasi tenaga kesehatan di jalur ini.
 //!
 //! Cabang konsultasi (ADR-038 butir 3.4, dipilih menurut `order_kind` pesanan yang dikunci): pesanan dibatalkan pasien
@@ -45,6 +49,8 @@ use super::patient_payment_repo::{
     self as repo, AttemptStatusStore, CAPTURE_ORDER_UNIQUE, NewReceipt, RECEIPT_ATTEMPT_UNIQUE,
     RECEIPT_NOTIFICATION_UNIQUE,
 };
+use super::refund::RefundError;
+use super::refund_unconfirmed::{ReceiptRefund, refund_receipt_in_tx};
 use crate::modules::notification::api::{
     NotificationEvent, PractitionerNotificationEvent, PractitionerNotifyError, notify_patient,
     notify_practitioner,
@@ -120,6 +126,13 @@ impl LockedOrder {
         match self {
             Self::Registration(l) => l.awaiting_payment,
             Self::Consultation(l) => l.awaiting_payment,
+        }
+    }
+
+    fn partner_id(&self) -> Uuid {
+        match self {
+            Self::Registration(l) => l.partner_id,
+            Self::Consultation(l) => l.partner_id,
         }
     }
 }
@@ -298,6 +311,33 @@ impl PatientPaymentSink {
                                 .map_err(order_error)?;
                                 events.push(event);
                             }
+                        }
+                    }
+                    // US-806 AC1, US-802 AC5/AC6: RF-12 dan RF-13 dibuat otomatis di transaksi yang sama (notifikasi
+                    // berulang = AlreadyApplied di atas, tanpa refund kedua). RF-14 menunggu Keuangan dalam PB-16.
+                    if matches!(
+                        outcome,
+                        ReceiptOutcome::Duplicate | ReceiptOutcome::LateUnavailable
+                    ) {
+                        match refund_receipt_in_tx(
+                            &mut *conn,
+                            receipt_id,
+                            locked.partner_id(),
+                            None,
+                            Actor::system(),
+                            correlation_id,
+                            &context,
+                            now,
+                        )
+                        .await
+                        {
+                            Ok(ReceiptRefund::Created(created)) => events.extend(created.events),
+                            // Penerimaan baru di transaksi ini tidak mungkin sudah punya refund: data rusak.
+                            Ok(ReceiptRefund::Exists) => {
+                                return Err(Fail::Refused("refund_exists"));
+                            }
+                            Err(RefundError::Database) => return Err(Fail::Unavailable),
+                            Err(_) => return Err(Fail::Refused("refund_failed")),
                         }
                     }
                     return Ok((Applied { order_id, outcome }, events));

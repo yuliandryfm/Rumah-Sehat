@@ -19,7 +19,8 @@
 //! di-commit selama pembayaran menunggu kunci persetujuan menang; pasien membatalkan pesanan "Menunggu pembayaran"
 //! (KEPUTUSAN-2240): penahanan dilepas, kiriman ulang tanpa efek, status lain `3005`, pesanan pasien lain `404`,
 //! instruksi yang masih berlaku `3227`, instruksi lewat masa berlaku ditutup sistem, dana sesudahnya
-//! `late_unavailable`. Tanpa variabel database, test GAGAL (tidak dilewati).
+//! `late_unavailable`; refund otomatis RF-13 (dana terlambat) dan RF-12 (dana ganda untuk pesanan yang sudah dibayar)
+//! sekali saja walau notifikasi berulang (US-806 AC1/AC2). Tanpa variabel database, test GAGAL (tidak dilewati).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -711,6 +712,48 @@ impl World {
         )
         .bind(id)
         .fetch_all(&self.relay)
+        .await
+        .unwrap()
+    }
+
+    /// Refund pesanan `order` urut dibuat: (id, kasus, kelompok penanggung, nominal, pembuat, status kini, jumlah
+    /// kewajiban rekanan).
+    async fn refunds(
+        &self,
+        order: Uuid,
+    ) -> Vec<(Uuid, String, String, i64, Option<Uuid>, String, i64)> {
+        sqlx::query_as(
+            "SELECT r.id, r.refund_case, r.liability_group, r.amount_idr, r.created_by, s.status, \
+                    (SELECT count(*) FROM app.partner_obligation o WHERE o.refund_id = r.id) \
+               FROM app.refund r JOIN app.refund_state s ON s.refund_id = r.id \
+              WHERE r.patient_order_id = $1 ORDER BY r.created_at, r.id",
+        )
+        .bind(order)
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Notifikasi di dalam aplikasi "refund dibuat" pesanan `order` untuk akun `account` (US-806 AC1, matriks EP-10).
+    async fn refund_created_notices(&self, account: Uuid, order: Uuid) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM app.in_app_notification WHERE recipient_account_id = $1 \
+               AND event_type = 'refund_created' AND target_type = 'patient_order' AND target_id = $2",
+        )
+        .bind(account)
+        .bind(order)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Riwayat status refund: (versi, status tujuan, jenis pelaku).
+    async fn refund_history(&self, refund: Uuid) -> Vec<(i32, String, String)> {
+        sqlx::query_as(
+            "SELECT version, to_status, actor_type FROM app.refund_status_event WHERE refund_id = $1 ORDER BY version",
+        )
+        .bind(refund)
+        .fetch_all(&self.app)
         .await
         .unwrap()
     }
@@ -1530,6 +1573,152 @@ async fn unpaid_registrations_expire_after_the_slot_hold_and_late_funds_stay_unc
     assert_eq!(w.payment_notices(p.account_id, o.id).await, (0, 0));
     assert_eq!(w.outbox_rows(o.partner_id).await, 0);
     assert_eq!(w.outbox_rows(paid.partner_id).await, 0);
+
+    // US-806 AC1, PRD §3.5 RF-13: refund seluruh pembayaran dibuat otomatis oleh sistem di transaksi yang sama,
+    // kelompok penyebab platform, tanpa kewajiban rekanan (dana tidak pernah menjadi pembayaran pesanan); pasien diberi
+    // tahu "refund dibuat"; E-08 lengkap.
+    let refunds = w.refunds(o.id).await;
+    assert_eq!(refunds.len(), 1, "{refunds:?}");
+    let (refund_id, case, group, amount, created_by, status, obligations) = refunds[0].clone();
+    assert_eq!(
+        (
+            case.as_str(),
+            group.as_str(),
+            amount,
+            created_by,
+            status.as_str(),
+            obligations
+        ),
+        ("rf_13", "platform_cause", PRICE, None, "processing", 0)
+    );
+    assert_eq!(
+        w.refund_history(refund_id).await,
+        [(1, "processing".to_string(), "system".to_string())]
+    );
+    assert_eq!(w.refund_created_notices(p.account_id, o.id).await, 1);
+    let refund_events = w.events_of(&refund_id.hyphenated().to_string()).await;
+    let created = refund_events
+        .iter()
+        .find(|e| e["action_name"] == "refund_created")
+        .unwrap_or_else(|| panic!("E-08 refund dibuat tidak ada: {refund_events:?}"));
+    audit_support::assert_event_complete(created, "e_08");
+    // Notifikasi berulang untuk dana yang sama (idempoten): tanpa penerimaan, refund, atau pemberitahuan kedua.
+    match w.notify_and_process(&reference, PRICE).await {
+        ProcessOutcome::Delivered {
+            outcome: SinkOutcome::AlreadyApplied,
+            ..
+        } => {}
+        other => panic!("dana terlambat ulang: {other:?}"),
+    }
+    assert_eq!(w.counts(o.id).await, (1, 1, 0));
+    assert_eq!(w.refunds(o.id).await.len(), 1);
+    assert_eq!(w.refund_created_notices(p.account_id, o.id).await, 1);
+}
+
+// trace: US-806 AC1/AC2, US-802 AC6 (dana untuk percobaan lain atas pesanan yang sudah dibayar = RF-12, refund dibuat
+// langsung tanpa menunggu rekonsiliasi), PRD §3.5 RF-12 (seluruh pembayaran ganda, penyebab platform), AB-34 (rekanan
+// tidak menerima bagian dari dana ganda), AB-36 (RF-12 dikecualikan dari satu refund per pesanan), E-08
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_payment_for_a_paid_registration_is_refunded_automatically_once() {
+    let w = world(Payments::Simulation).await;
+    let p = w.patient().await;
+    let o = w.order(&p, Some("exempt")).await;
+    let opts = w.options(&p, o.id).await;
+    let (qris, va) = (
+        method(&opts, "QRIS").clone(),
+        method(&opts, &w.va_code).clone(),
+    );
+    // Instruksi VA lama digantikan QRIS; QRIS dibayar, lalu dana VA lama tetap masuk (tidak dapat dibatalkan di penyedia).
+    let r = w.pay(&p, o.id, new_id(), &pay_body(&va)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let old_ref = w
+        .attempt_ref(
+            r.json()["data"]["attempt"]["payment_attempt_id"]
+                .as_str()
+                .unwrap(),
+        )
+        .await;
+    let r = w.pay(&p, o.id, new_id(), &pay_body(&qris)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let new_ref = w
+        .attempt_ref(
+            r.json()["data"]["attempt"]["payment_attempt_id"]
+                .as_str()
+                .unwrap(),
+        )
+        .await;
+    match w.notify_and_process(&new_ref, PRICE).await {
+        ProcessOutcome::Delivered {
+            outcome: SinkOutcome::Applied,
+            ..
+        } => {}
+        other => panic!("bayar QRIS: {other:?}"),
+    }
+    assert_eq!(w.order_status(o.id).await.0, "confirmed");
+    assert!(
+        w.refunds(o.id).await.is_empty(),
+        "pembayaran pertama tidak di-refund"
+    );
+
+    match w.notify_and_process(&old_ref, PRICE + VA_FEE).await {
+        ProcessOutcome::Delivered {
+            outcome: SinkOutcome::Applied,
+            ..
+        } => {}
+        other => panic!("dana ganda: {other:?}"),
+    }
+    let outcome: String = sqlx::query_scalar(
+        "SELECT r.outcome FROM app.payment_receipt r JOIN app.payment_attempt a ON a.id = r.payment_attempt_id \
+          WHERE a.gateway_order_ref = $1",
+    )
+    .bind(&old_ref)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(outcome, "duplicate");
+    assert_eq!(w.order_status(o.id).await.0, "confirmed");
+    assert_eq!(w.counts(o.id).await, (2, 2, 1));
+    let refunds = w.refunds(o.id).await;
+    assert_eq!(refunds.len(), 1, "{refunds:?}");
+    let (refund_id, case, group, amount, created_by, status, obligations) = refunds[0].clone();
+    assert_eq!(
+        (
+            case.as_str(),
+            group.as_str(),
+            amount,
+            created_by,
+            status.as_str(),
+            obligations
+        ),
+        (
+            "rf_12",
+            "platform_cause",
+            PRICE + VA_FEE,
+            None,
+            "processing",
+            0
+        )
+    );
+    assert_eq!(w.refund_created_notices(p.account_id, o.id).await, 1);
+    let refund_events = w.events_of(&refund_id.hyphenated().to_string()).await;
+    let created = refund_events
+        .iter()
+        .find(|e| e["action_name"] == "refund_created")
+        .unwrap_or_else(|| panic!("E-08 refund dibuat tidak ada: {refund_events:?}"));
+    audit_support::assert_event_complete(created, "e_08");
+    assert!(created.to_string().contains("\"rf_12\""), "{created}");
+
+    // Notifikasi berulang untuk dana ganda yang sama: tanpa refund kedua.
+    match w.notify_and_process(&old_ref, PRICE + VA_FEE).await {
+        ProcessOutcome::Delivered {
+            outcome: SinkOutcome::AlreadyApplied,
+            ..
+        } => {}
+        other => panic!("dana ganda ulang: {other:?}"),
+    }
+    assert_eq!(w.refunds(o.id).await.len(), 1);
+    assert_eq!(w.counts(o.id).await, (2, 2, 1));
+    assert_eq!(w.refund_created_notices(p.account_id, o.id).await, 1);
 }
 
 // trace: US-804 AC1 (bukti di aplikasi: nomor transaksi, tanggal, rincian harga, metode, nama rekanan), AC2 sebagian

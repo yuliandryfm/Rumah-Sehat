@@ -223,9 +223,67 @@ describe("centang Identitas dicocokkan saat mencatat kehadiran (TD-2700)", () =>
     });
   });
 
+  // trace: TD-2896, KEPUTUSAN-4032
+  test("sebelum hari pelaksanaan: Hadir menjadi Tidak hadir dikonfirmasi dulu; batal tidak mengirim apa pun", async () => {
+    const catatKehadiran = vi.fn(() => ok<HasilCatatKehadiran>({ recorded_count: 2, unchanged_count: 0 }));
+    const { container } = render(
+      <KehadiranPesananKorporat klien={klien({ catatKehadiran, kehadiran: () => ok({ ...daftar(), recordable: false }) })} pesananId={ID} />,
+    );
+    await screen.findByText("Belum hari pelaksanaan");
+    pilihKehadiran("Andi Pratama", "Tidak hadir");
+    fireEvent.click(kotakCentang("Citra Ayu"));
+    fireEvent.click(tombolSimpan());
+    const panel = screen.getByRole("group", { name: "Simpan sebagai Tidak hadir?" });
+    expect(panel.textContent).toMatch(/1 peserta diubah dari Hadir menjadi Tidak hadir.*tidak dapat dibatalkan sampai hari itu/);
+    expect(within(panel).getByRole("list").textContent).toBe("Andi Pratama");
+    expect(within(panel).getByText("1 perubahan lain ikut disimpan.")).toBeTruthy();
+    expect(catatKehadiran).not.toHaveBeenCalled();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    fireEvent.click(within(panel).getByRole("button", { name: "Batal" }));
+    expect(screen.queryByRole("group", { name: "Simpan sebagai Tidak hadir?" })).toBeNull();
+    expect(catatKehadiran).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(tombolSimpan());
+    // Draf berubah saat panel terbuka: panel ditutup supaya yang dikonfirmasi selalu yang akan dikirim.
+    fireEvent.click(tombolSimpan());
+    fireEvent.click(kotakCentang("Citra Ayu"));
+    expect(screen.queryByRole("group", { name: "Simpan sebagai Tidak hadir?" })).toBeNull();
+    fireEvent.click(tombolSimpan());
+    fireEvent.click(within(screen.getByRole("group", { name: "Simpan sebagai Tidak hadir?" })).getByRole("button", { name: "Simpan kehadiran" }));
+    await waitFor(() => {
+      expect(catatKehadiran).toHaveBeenCalledWith(ID, [{ participant_ref: REF_ANDI, status: "absent", identity_confirmed: false }]);
+    });
+  });
+
+  test("negatif: mulai hari pelaksanaan Hadir menjadi Tidak hadir disimpan langsung tanpa konfirmasi", async () => {
+    const catatKehadiran = vi.fn(() => ok<HasilCatatKehadiran>({ recorded_count: 1, unchanged_count: 0 }));
+    render(<KehadiranPesananKorporat klien={klien({ catatKehadiran })} pesananId={ID} />);
+    await screen.findByRole("table", { name: "Kehadiran peserta" });
+    pilihKehadiran("Andi Pratama", "Tidak hadir");
+    fireEvent.click(tombolSimpan());
+    expect(screen.queryByRole("group", { name: "Simpan sebagai Tidak hadir?" })).toBeNull();
+    await waitFor(() => {
+      expect(catatKehadiran).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // trace: TD-2897 (peserta Hadir di halaman yang belum dimuat)
+  test("peserta Hadir hanya di halaman berikutnya: tidak menyatakan belum dapat dicatat, tombol simpan tetap ada", async () => {
+    const halamanSatu = daftar([peserta({ participant_ref: REF_BUNGA, full_name: "Bunga Lestari" })]);
+    render(
+      <KehadiranPesananKorporat
+        klien={klien({ kehadiran: () => ok({ ...halamanSatu, recordable: false, has_more: true, next_cursor: "k1" }) })}
+        pesananId={ID}
+      />,
+    );
+    await screen.findByText("Belum hari pelaksanaan");
+    expect(screen.getByText(/tetap dapat dikoreksi\. Pilih Tampilkan lebih banyak untuk menemukannya\./)).toBeTruthy();
+    expect(screen.queryByText("Kehadiran dapat dicatat mulai hari pelaksanaan pesanan.")).toBeNull();
+    expect(tombolSimpan().disabled).toBe(true);
+  });
+
   test("negatif: sebelum hari pelaksanaan tanpa peserta Hadir semua isian nonaktif dan tombol simpan tidak tampil", async () => {
     const belum = daftar([peserta({ participant_ref: REF_BUNGA, full_name: "Bunga Lestari" })]);
-    render(<KehadiranPesananKorporat klien={klien({ kehadiran: () => ok({ ...belum, recordable: false }) })} pesananId={ID} />);
+    render(<KehadiranPesananKorporat klien={klien({ kehadiran: () => ok({ ...belum, counts: { total: 1, attended: 0, absent: 0, not_recorded: 1 }, recordable: false }) })} pesananId={ID} />);
     await screen.findByText("Kehadiran dapat dicatat mulai hari pelaksanaan pesanan.");
     expect(screen.getByRole("combobox", { name: "Kehadiran Bunga Lestari" }).hasAttribute("disabled")).toBe(true);
     expect(screen.queryByRole("button", { name: /^Simpan kehadiran/ })).toBeNull();

@@ -22,6 +22,15 @@
 //!   "untuk QRIS hasilnya sama dengan harga rekanan penuh bila MDR tidak dikembalikan"); bila penyedia ternyata
 //!   mengembalikan sebagian biaya, kewajiban rekanan lebih kecil `[TIDAK DIKETAHUI]` (AB-34, TD-1605) dan Keuangan
 //!   mengoreksinya lewat pembalikan dan terbit ulang kewajiban (TD-2740).
+//! - Rencana refund dana yang tidak menjadi pembayaran pesanan RF-12/RF-13/RF-14 ([`plan_unconfirmed_receipt`], US-802
+//!   AC3/AC5/AC6, US-806 AC1; AB-36, KEPUTUSAN-67): pasien menerima **seluruh dana yang diterima** (PRD §3.5 "seluruh
+//!   pembayaran ganda", "seluruh pembayaran", "seluruh nominal yang diterima"), kelompok penyebab platform. Kewajiban
+//!   rekanan = bagian yang benar-benar diterimanya dari pembayaran itu (AB-34) = Rp0: dana ini tidak pernah menjadi
+//!   tangkapan pesanan (`payment_capture`), dan kanal pasien tidak membagi dana di penyedia (`CreatePayment.settlement`
+//!   kosong, KEPUTUSAN-1801), sehingga tidak ada bagian yang sampai ke rekanan. Seluruh nominal menjadi kewajiban Ruang
+//!   Sehat; rincian biaya payment gateway yang tidak kembali di dalamnya `[TIDAK DIKETAHUI]` (AB-34) tidak mengubah
+//!   nominal ke pasien maupun kewajiban rekanan. Bila pembagian dana di penyedia (US-803) kelak dibangun, rumus ini
+//!   wajib ditinjau ulang.
 
 use status_flow::TransitionRules;
 use time::{Duration, OffsetDateTime};
@@ -88,6 +97,14 @@ pub enum RefundCase {
     HealthWorkerNoShow,
     /// RF-07: layanan gagal karena gangguan platform Ruang Sehat, klaim disetujui (US-807 AC3).
     PlatformFailureClaim,
+    /// RF-12: pembayaran ganda (dana `duplicate`), otomatis saat notifikasi berhasil kedua diterima (US-802 AC6).
+    DuplicatePayment,
+    /// RF-13: dana berhasil sesudah pesanan kedaluwarsa dan slot/stok tidak tersedia (dana `late_unavailable`),
+    /// otomatis (US-802 AC5).
+    LateUnavailable,
+    /// RF-14: nominal notifikasi tidak sama dengan nominal pesanan (dana `amount_mismatch`); dibuat Keuangan dalam PB-16
+    /// atau otomatis sesudah PB-16 habis (US-802 AC3).
+    AmountMismatch,
 }
 
 impl RefundCase {
@@ -97,6 +114,20 @@ impl RefundCase {
             Self::PatientCancellation => "rf_01",
             Self::HealthWorkerNoShow => "rf_04",
             Self::PlatformFailureClaim => "rf_07",
+            Self::DuplicatePayment => "rf_12",
+            Self::LateUnavailable => "rf_13",
+            Self::AmountMismatch => "rf_14",
+        }
+    }
+
+    /// Kasus refund untuk hasil penilaian dana (`payment_receipt.outcome`) yang tidak menjadi pembayaran pesanan;
+    /// `captured` dan kode lain = `None` (DB: `ck_refund_receipt_outcome`).
+    pub fn for_unconfirmed_outcome(outcome: &str) -> Option<Self> {
+        match outcome {
+            "duplicate" => Some(Self::DuplicatePayment),
+            "late_unavailable" => Some(Self::LateUnavailable),
+            "amount_mismatch" => Some(Self::AmountMismatch),
+            _ => None,
         }
     }
 
@@ -106,7 +137,10 @@ impl RefundCase {
         match self {
             Self::PatientCancellation => "patient_cancellation",
             Self::HealthWorkerNoShow => "partner_cause",
-            Self::PlatformFailureClaim => "platform_cause",
+            Self::PlatformFailureClaim
+            | Self::DuplicatePayment
+            | Self::LateUnavailable
+            | Self::AmountMismatch => "platform_cause",
         }
     }
 }
@@ -240,6 +274,23 @@ pub fn plan_platform_cause(f: PlatformCauseFacts) -> Result<Option<RefundPlan>, 
         amount_idr: f.total_idr,
         partner_obligation_idr: f.expected_partner_share_idr,
         platform_obligation_idr: f.total_idr - f.expected_partner_share_idr,
+    }))
+}
+
+/// Rencana refund RF-12/RF-13/RF-14 atas dana `amount_received_idr` yang tidak menjadi pembayaran pesanan (lihat
+/// dokumentasi modul): nominal = seluruh dana diterima, kewajiban rekanan Rp0, kewajiban Ruang Sehat = seluruhnya.
+/// Negatif = [`PlanError::InconsistentLock`] (data rusak); Rp0 = `Ok(None)` (refund bernominal 0 tidak dibuat).
+pub fn plan_unconfirmed_receipt(amount_received_idr: i64) -> Result<Option<RefundPlan>, PlanError> {
+    if amount_received_idr < 0 {
+        return Err(PlanError::InconsistentLock);
+    }
+    if amount_received_idr == 0 {
+        return Ok(None);
+    }
+    Ok(Some(RefundPlan {
+        amount_idr: amount_received_idr,
+        partner_obligation_idr: 0,
+        platform_obligation_idr: amount_received_idr,
     }))
 }
 
@@ -520,6 +571,33 @@ mod tests {
             total_idr: 0,
         };
         assert_eq!(plan_platform_cause(free), Ok(None));
+    }
+
+    // trace: PRD §3.5 RF-12/RF-13/RF-14 (seluruh dana diterima, penyebab platform), AB-34 (rekanan tidak menerima bagian
+    // dari dana yang tidak menjadi pembayaran pesanan), AB-36; CHECK amount_idr > 0
+    #[test]
+    fn unconfirmed_receipts_refund_everything_received_and_the_partner_owes_nothing() {
+        let plan = plan_unconfirmed_receipt(114_001).unwrap().unwrap();
+        assert_eq!(plan.amount_idr, 114_001);
+        assert_eq!(plan.partner_obligation_idr, 0);
+        assert_eq!(plan.platform_obligation_idr, 114_001);
+        assert_eq!(plan_unconfirmed_receipt(0), Ok(None));
+        assert_eq!(
+            plan_unconfirmed_receipt(-1),
+            Err(PlanError::InconsistentLock)
+        );
+        for (outcome, case, code) in [
+            ("duplicate", RefundCase::DuplicatePayment, "rf_12"),
+            ("late_unavailable", RefundCase::LateUnavailable, "rf_13"),
+            ("amount_mismatch", RefundCase::AmountMismatch, "rf_14"),
+        ] {
+            assert_eq!(RefundCase::for_unconfirmed_outcome(outcome), Some(case));
+            assert_eq!(case.as_str(), code);
+            assert_eq!(case.liability_group(), "platform_cause");
+        }
+        for other in ["captured", "", "DUPLICATE", "refunded"] {
+            assert_eq!(RefundCase::for_unconfirmed_outcome(other), None, "{other}");
+        }
     }
 
     // trace: PRD §3.5 RF-01/RF-02 ("paling lambat PB-01 sebelum jadwal"), US-805 AC1, AC3

@@ -22,6 +22,8 @@
 -- Migrasi 20261231410000 (US-807 bagian 2): refund.claim_id (FK komposit ke klaim pesanan dan kasus yang sama, CHECK
 -- kasus klaim = claim_id terisi, RF-07 penyebab platform, UQp satu refund per klaim, penjaga klaim Disetujui). Perilaku
 -- claim_id diuji di tests/payment_refund_claim.rs (butuh klaim dan DEK wadah klaim).
+-- Migrasi 20270102420000 (US-806, TD-1605): RF-12/RF-13/RF-14 kelompok penanggung `platform_cause` (CHECK) dan nominal
+-- seluruh dana diterima (cabang baru `fn_refund_guard`); satu refund per pesanan tidak berlaku untuk ketiganya (AB-36).
 
 -- 1. Struktur.
 SELECT pg_temp.uji_nol('A14 komentar kelas: refund dan kewajiban T, riwayat R, proyeksi P, catatan eksekusi T, modul pembayaran',
@@ -90,6 +92,7 @@ SELECT pg_temp.uji_nol('A14 CHECK kunci (DD A14.1, A14.2, A14.4, A14.11, A14.12)
       ('app.refund', 'ck_refund_rf_01_patient_cancellation', 'CHECK (((refund_case = ''rf_01''::text) = (liability_group = ''patient_cancellation''::text)))'),
       ('app.refund', 'ck_refund_claim_id', 'CHECK (((refund_case = ANY (ARRAY[''rf_06''::text, ''rf_07''::text, ''rf_10''::text, ''rf_16''::text, ''rf_17''::text])) = (claim_id IS NOT NULL)))'),
       ('app.refund', 'ck_refund_rf_07_platform_cause', 'CHECK (((refund_case <> ''rf_07''::text) OR (liability_group = ''platform_cause''::text)))'),
+      ('app.refund', 'ck_refund_unconfirmed_receipt_platform_cause', 'CHECK (((refund_case <> ALL (ARRAY[''rf_12''::text, ''rf_13''::text, ''rf_14''::text])) OR (liability_group = ''platform_cause''::text)))'),
       ('app.refund', 'fk_refund_claim_id_patient_order_id_refund_case', 'FOREIGN KEY (claim_id, patient_order_id, refund_case) REFERENCES app.claim(id, patient_order_id, claim_case)'),
       ('app.refund_status_event', 'ck_refund_status_event_version_initial', 'CHECK (((version <> 1) OR (to_status = ''processing''::text)))'),
       ('app.refund_execution_attempt', 'ck_refund_execution_attempt_dispatch_blank', 'CHECK (((phase = ''result''::text) OR ((outcome = ''unknown''::text) AND (gateway_refund_ref IS NULL) AND (error_code IS NULL))))'),
@@ -323,6 +326,35 @@ SELECT pg_temp.uji_boleh('A14 RF-04 seluruh pembayaran 114.000 partner_cause dan
        VALUES ('00000000-0000-7000-8000-0000000a14b5', '00000000-0000-7000-8000-0000000a1485', '00000000-0000-7000-8000-0000000a14b3', '00000000-0000-7000-8000-0000000a148f', 'rf_04', 'partner_cause', 114000);
      INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr)
        VALUES ('00000000-0000-7000-8000-0000000a14b8', '00000000-0000-7000-8000-0000000a14b5', '00000000-0000-7000-8000-0000000a1403', 'partner_cause', 104000)$q$);
+
+-- RF-12 (migrasi 20270102420000, US-806 AC1/AC2): pembayaran ganda 115.000 atas pesanan B yang sudah tertangkap,
+-- lewat percobaan lain. Fixture dipasang superuser dalam mode replica (pola fixture C) supaya penilaian dana tidak perlu
+-- diulang; aturan yang diuji berjalan normal dengan role aplikasi.
+SET LOCAL session_replication_role = replica;
+INSERT INTO app.order_price_lock (id, created_by, patient_order_id, partner_service_price_id, margin_rule_id, margin_type, margin_percent_bp,
+    service_partner_total_idr, service_margin_total_idr, service_price_total_idr, shipping_fee_idr, payment_method_fee_id, payment_method_code,
+    transaction_fee_idr, expected_partner_share_idr, total_idr) VALUES
+  ('00000000-0000-7000-8000-0000000a14a5', '00000000-0000-7000-8000-0000000a1401', '00000000-0000-7000-8000-0000000a1421', '00000000-0000-7000-8000-0000000a1406', '00000000-0000-7000-8000-0000000a1407', 'percent', 1000, 100000, 10000, 110000, 0, '00000000-0000-7000-8000-0000000a1408', 'VIRTUAL_ACCOUNT_A14', 4000, 100000, 114000);
+INSERT INTO app.payment_attempt (id, created_by, patient_order_id, order_price_lock_id, idempotency_key, gateway_provider, gateway_order_ref, payment_method_code, amount_idr, due_minutes, expires_at) VALUES
+  ('00000000-0000-7000-8000-0000000a14a1', '00000000-0000-7000-8000-0000000a1401', '00000000-0000-7000-8000-0000000a1421', '00000000-0000-7000-8000-0000000a14a5', '00000000-0000-7000-8000-0000000a14a2', 'doku_simulation', 'PP-' || to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYMMDD') || '-A14DPX', 'VIRTUAL_ACCOUNT_A14', 114000, 1, now() + interval '1 second');
+INSERT INTO app.payment_receipt (id, payment_attempt_id, patient_order_id, amount_received_idr, received_at, outcome) VALUES
+  ('00000000-0000-7000-8000-0000000a14a3', '00000000-0000-7000-8000-0000000a14a1', '00000000-0000-7000-8000-0000000a1421', 115000, now(), 'duplicate');
+SET LOCAL session_replication_role = origin;
+SELECT pg_temp.uji_tolak('A14 NEG RF-12 sebagian (114.000 dari 115.000 diterima) ditolak', 'rs_api',
+  $q$INSERT INTO app.refund (id, patient_order_id, payment_receipt_id, payment_attempt_id, refund_case, liability_group, amount_idr)
+       VALUES ('00000000-0000-7000-8000-0000000a14a4', '00000000-0000-7000-8000-0000000a1421', '00000000-0000-7000-8000-0000000a14a3', '00000000-0000-7000-8000-0000000a14a1', 'rf_12', 'platform_cause', 114000)$q$,
+  '23514', '^ck_refund_unconfirmed_receipt_full_amount:');
+SELECT pg_temp.uji_tolak('A14 NEG RF-12 dengan kelompok penanggung selain platform_cause ditolak', 'rs_api',
+  $q$INSERT INTO app.refund (id, patient_order_id, payment_receipt_id, payment_attempt_id, refund_case, liability_group, amount_idr)
+       VALUES ('00000000-0000-7000-8000-0000000a14a4', '00000000-0000-7000-8000-0000000a1421', '00000000-0000-7000-8000-0000000a14a3', '00000000-0000-7000-8000-0000000a14a1', 'rf_12', 'partner_cause', 115000)$q$,
+  '23514', 'ck_refund_unconfirmed_receipt_platform_cause');
+SELECT pg_temp.uji_tolak('A14 NEG RF-14 atas penerimaan duplicate ditolak (kasus mengikuti hasil penilaian dana)', 'rs_api',
+  $q$INSERT INTO app.refund (id, patient_order_id, payment_receipt_id, payment_attempt_id, refund_case, liability_group, amount_idr)
+       VALUES ('00000000-0000-7000-8000-0000000a14a4', '00000000-0000-7000-8000-0000000a1421', '00000000-0000-7000-8000-0000000a14a3', '00000000-0000-7000-8000-0000000a14a1', 'rf_14', 'platform_cause', 115000)$q$,
+  '23514', '^ck_refund_receipt_outcome:');
+SELECT pg_temp.uji_boleh('A14 RF-12 seluruh 115.000 platform_cause boleh', 'rs_api',
+  $q$INSERT INTO app.refund (id, patient_order_id, payment_receipt_id, payment_attempt_id, refund_case, liability_group, amount_idr)
+       VALUES ('00000000-0000-7000-8000-0000000a14a4', '00000000-0000-7000-8000-0000000a1421', '00000000-0000-7000-8000-0000000a14a3', '00000000-0000-7000-8000-0000000a14a1', 'rf_12', 'platform_cause', 115000)$q$);
 
 SELECT pg_temp.uji_boleh('A14 refund RF-01 110.000 Diproses (riwayat v1 oleh sistem, proyeksi v1) dan kewajiban rekanan 100.000 Terbuka', 'rs_api',
   $q$INSERT INTO app.refund (id, patient_order_id, payment_receipt_id, payment_attempt_id, refund_case, liability_group, amount_idr)

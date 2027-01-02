@@ -183,6 +183,7 @@ pub async fn lock_consultation_payment_in_tx(
         awaiting_payment: status == ConsultationStatus::AwaitingPayment,
         expired: status == ConsultationStatus::Expired,
         hold_expires_at: r.hold_expires_at,
+        partner_id: r.partner_id,
     }))
 }
 

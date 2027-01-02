@@ -172,6 +172,9 @@ SELECT pg_temp.uji_nol('A2 FK khusus: sirkular care_recipient -> request terkini
       ('app.identity_verification_request_state', 'fk_ivr_state_request_id_version_status', 'FOREIGN KEY (identity_verification_request_id, version, status) REFERENCES app.identity_verification_request_status_event(identity_verification_request_id, version, to_status)'),
       ('app.identity_document', 'fk_identity_document_data_key_id', 'FOREIGN KEY (data_key_id) REFERENCES app.data_key(id)'),
       ('app.identity_document', 'fk_identity_document_file_id', 'FOREIGN KEY (file_id) REFERENCES app.stored_file(id)'),
+      -- KEPUTUSAN-4007: swafoto memegang KTP, berkas kedua dokumen KTP; hanya KTP dan bukan berkas foto KTP yang sama.
+      ('app.identity_document', 'fk_identity_document_selfie_file_id', 'FOREIGN KEY (selfie_file_id) REFERENCES app.stored_file(id)'),
+      ('app.identity_document', 'ck_identity_document_selfie_ktp_only', 'CHECK (((selfie_file_id IS NULL) OR ((document_type = ''ktp''::text) AND (selfie_file_id <> file_id))))'),
       ('app.identity_verification_request_status_event', 'fk_ivr_status_event_note_data_key_id', 'FOREIGN KEY (note_data_key_id) REFERENCES app.data_key(id)'),
       ('app.account_owner_nik_registry', 'fk_owner_nik_registry_identity_verification_request_id', 'FOREIGN KEY (identity_verification_request_id) REFERENCES app.identity_verification_request(id)'),
       -- TD-08 (F1-T59): FK komposit (id, care_recipient_id) mencegah kaitan lintas penerima layanan.
@@ -240,7 +243,7 @@ INSERT INTO app.stored_file (id, bucket, object_key, category, owner_account_id,
   SELECT ('00000000-0000-7000-8000-0000000a230' || n)::uuid, 'identity_document', 'obj-a2-' || n, 'ktp_photo',
          '00000000-0000-7000-8000-0000000a2001', 'identity_document', ('00000000-0000-7000-8000-0000000a250' || n)::uuid,
          'image/jpeg', 1024, '\x00', now()
-    FROM generate_series(1, 4) n;
+    FROM generate_series(1, 6) n;
 RESET ROLE;
 
 -- reason_code (M, A6.7).
@@ -368,6 +371,20 @@ SELECT pg_temp.uji_tolak('A2.4 NEG berkas foto yang tidak ada', 'rs_api',
   '23503', 'fk_identity_document_file_id');
 SELECT pg_temp.uji_tolak('A2.4 NEG rs_api menimpa nik_enc dengan teks terbuka', 'rs_api',
   'UPDATE app.identity_document SET nik_enc = convert_to(''3200000000000001'', ''UTF8'') WHERE id = ''00000000-0000-7000-8000-0000000a2501''', '23514', 'ck_identity_document_nik_enc_format');
+-- KEPUTUSAN-4007: swafoto memegang KTP (berkas kedua dokumen KTP pemilik akun).
+SELECT pg_temp.uji_tolak('A2.4 NEG swafoto pada dokumen KK', 'rs_api',
+  'INSERT INTO app.identity_document (id, care_recipient_id, document_type, nik_enc, nik_bidx, nik_bidx_key_version, nik_last4, data_key_id, file_id, selfie_file_id) VALUES (''00000000-0000-7000-8000-0000000a2503'', ''00000000-0000-7000-8000-0000000a2207'', ''kk'', decode(''01'' || repeat(''ab'', 28), ''hex''), decode(repeat(''22'', 32), ''hex''), 1, ''0001'', ''00000000-0000-7000-8000-0000000a2403'', ''00000000-0000-7000-8000-0000000a2303'', ''00000000-0000-7000-8000-0000000a2305'')',
+  '23514', 'ck_identity_document_selfie_ktp_only');
+SELECT pg_temp.uji_tolak('A2.4 NEG swafoto = berkas foto KTP yang sama', 'rs_api',
+  'UPDATE app.identity_document SET selfie_file_id = file_id WHERE id = ''00000000-0000-7000-8000-0000000a2501''',
+  '23514', 'ck_identity_document_selfie_ktp_only');
+SELECT pg_temp.uji_tolak('A2.4 NEG swafoto berkas yang tidak ada', 'rs_api',
+  'UPDATE app.identity_document SET selfie_file_id = ''00000000-0000-7000-8000-00000000ffff'' WHERE id = ''00000000-0000-7000-8000-0000000a2501''',
+  '23503', 'fk_identity_document_selfie_file_id');
+SELECT pg_temp.uji_boleh('A2.4 swafoto berkas lain pada dokumen KTP diterima', 'rs_api',
+  'UPDATE app.identity_document SET selfie_file_id = ''00000000-0000-7000-8000-0000000a2306'' WHERE id = ''00000000-0000-7000-8000-0000000a2501''', 1);
+SELECT pg_temp.uji_tolak('A2.4 NEG pekerja privasi mengubah selfie_file_id (berkas musnah bersama wadah, bukan UPDATE)', 'rs_privacy_worker_login',
+  'UPDATE app.identity_document SET selfie_file_id = NULL', '42501', 'permission denied for table identity_document');
 SELECT pg_temp.uji_tolak('A2.4 NEG rs_api DELETE identity_document (Master)', 'rs_api', 'DELETE FROM app.identity_document', '42501', 'permission denied for table identity_document');
 -- NIK terenkripsi di luar hak: hanya rs_app dan pekerja privasi (tanpa Transit decrypt, §3.3) yang punya SELECT.
 SELECT pg_temp.uji_tolak('A2.4 NEG relay audit membaca nik_enc', 'rs_audit_relay_login', 'SELECT nik_enc FROM app.identity_document', '42501', 'permission denied for table identity_document');

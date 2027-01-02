@@ -887,3 +887,40 @@ test("PL-12: peserta yang datanya dihapus tampil 'Peserta tidak lagi terdaftar' 
     expect(b.teks).not.toContain(NAMA[0]);
   }
 });
+
+test("PL-13: jadwal diundur sesudah peserta hadir; mengubah Hadir menjadi Tidak hadir meminta konfirmasi, batal tidak menulis apa pun (TD-2896, KEPUTUSAN-4032)", async () => {
+  const diundur = await bff(cs, "POST", `/backoffice/v1/corporate-orders/${idPesanan}/schedule-changes`, {
+    starts_at: mulaiDalam(10 * 24 * 60),
+    reason_code: "company_request",
+    expected_revision: 1,
+  });
+  expect(diundur.status, diundur.teks).toBe(200);
+  const jumlahCatatan = (): string =>
+    sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.corporate_order_attendance WHERE corporate_order_id = :'id'::uuid", { id: idPesanan });
+  const sebelum = jumlahCatatan();
+
+  await cs.setViewportSize({ width: 1440, height: 900 });
+  await cs.goto(`${E2E.backoffice()}/pesanan-korporat/${idPesanan}`);
+  const panel = cs.getByRole("region", { name: "Kehadiran peserta" });
+  await expect(panel.getByText("Belum hari pelaksanaan")).toBeVisible();
+  const pilih = panel.getByRole("combobox", { name: /^Kehadiran /, disabled: false }).first();
+  const label = (await pilih.getAttribute("aria-label")) ?? "";
+  await pilih.click();
+  await cs.getByRole("option", { name: "Tidak hadir", exact: true }).click();
+  const simpan = panel.getByRole("button", { name: "Simpan kehadiran (1)" });
+  await simpan.click();
+  const konfirmasi = panel.getByRole("group", { name: "Simpan sebagai Tidak hadir?" });
+  await expect(konfirmasi).toContainText("tidak dapat dibatalkan sampai hari itu");
+  await cuplik(cs, "pl-13-kehadiran-konfirmasi-tidak-hadir");
+  // Negatif: batal menutup panel tanpa menulis dan mengembalikan fokus ke tombol simpan.
+  await konfirmasi.getByRole("button", { name: "Batal" }).click();
+  await expect(konfirmasi).toHaveCount(0);
+  await expect(simpan).toBeFocused();
+  expect(jumlahCatatan()).toBe(sebelum);
+
+  await simpan.click();
+  await konfirmasi.getByRole("button", { name: "Simpan kehadiran" }).click();
+  await expect(panel.getByText(/Kehadiran 1 peserta tersimpan\./)).toBeVisible();
+  expect(Number(jumlahCatatan())).toBe(Number(sebelum) + 1);
+  await expect(panel.getByRole("combobox", { name: label })).toBeDisabled();
+});

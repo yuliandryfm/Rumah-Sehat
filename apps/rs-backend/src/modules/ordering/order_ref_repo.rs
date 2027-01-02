@@ -18,6 +18,21 @@ pub(super) async fn order_patient(
     .map_err(map_db)
 }
 
+/// Mengunci proyeksi status pesanan `order_id` (`FOR UPDATE OF s`) dan mengembalikan rekanannya; `None` bila tidak ada.
+pub(super) async fn lock_order_partner(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+) -> Result<Option<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT o.partner_id FROM app.order_state s JOIN app.patient_order o ON o.id = s.patient_order_id \
+          WHERE s.patient_order_id = $1 FOR UPDATE OF s",
+        order_id,
+    )
+    .fetch_optional(conn)
+    .await
+    .map_err(map_db)
+}
+
 /// Rujukan pesanan pasien (tanpa harga, jadwal, atau data penerima layanan).
 pub(super) struct OrderRefRow {
     pub(super) id: Uuid,

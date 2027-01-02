@@ -498,6 +498,8 @@ pub(super) async fn add(
                     nik_last4: &last4,
                     data_key_id: data_key_row.id,
                     file_id,
+                    // KEPUTUSAN-4007: swafoto hanya untuk pemilik akun.
+                    selfie_file_id: None,
                 },
             )
             .await?;

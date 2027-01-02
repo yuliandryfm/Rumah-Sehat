@@ -361,6 +361,8 @@ pub struct LockedRegistration {
     pub expired: bool,
     /// Batas penahanan slot PB-07.
     pub hold_expires_at: Option<OffsetDateTime>,
+    /// Rekanan pelaksana (tenant event refund RF-12/RF-13/RF-14, US-806).
+    pub partner_id: Uuid,
 }
 
 /// Mengunci proyeksi status pesanan `order_id` (`FOR UPDATE`). `None` = bukan pesanan pendaftaran.
@@ -379,6 +381,7 @@ pub async fn lock_registration_in_tx(
         awaiting_payment: status == OrderStatus::AwaitingPayment,
         expired: status == OrderStatus::Expired,
         hold_expires_at: r.hold_expires_at,
+        partner_id: r.partner_id,
     }))
 }
 

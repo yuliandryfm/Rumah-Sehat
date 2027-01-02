@@ -29,6 +29,8 @@ const DETAIL_ROUTE: &str =
     "/backoffice/v1/identity-verifications/{identity_verification_request_id}";
 const PHOTO_ROUTE: &str =
     "/backoffice/v1/identity-verifications/{identity_verification_request_id}/document-photo-url";
+const SELFIE_ROUTE: &str =
+    "/backoffice/v1/identity-verifications/{identity_verification_request_id}/selfie-photo-url";
 const APPROVE_ROUTE: &str =
     "/backoffice/v1/identity-verifications/{identity_verification_request_id}/approve";
 const REJECT_ROUTE: &str =
@@ -39,6 +41,7 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(policy::verifier(), routes!(queue))
         .routes(policy::verifier(), routes!(detail))
         .routes(policy::verifier(), routes!(document_photo_url))
+        .routes(policy::verifier(), routes!(selfie_photo_url))
         .routes(policy::verifier(), routes!(approve))
         .routes(policy::verifier(), routes!(reject))
         .routes(policy::verifier(), routes!(rejection_reasons))
@@ -226,6 +229,42 @@ async fn document_photo_url(
         identity::verification_document_photo_url(state.identity(), &principal, PHOTO_ROUTE, id)
             .await
             .and_then(|t| DocumentPhotoDto::from_ticket(t).map_err(dto_error));
+    match r {
+        Ok(d) => ok(cid, d),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// URL unduh swafoto pemilik akun memegang KTP berumur pendek (KEPUTUSAN-4007; US-201 AC1, AC6; ADR-018 butir 3).
+/// E-05 tercatat sebelum URL terbit; gagal mencatat = tidak ada URL.
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/identity-verifications/{identity_verification_request_id}/selfie-photo-url",
+    tag = "identity-verification",
+    operation_id = "identity_verification_selfie_photo_url",
+    security(("bearer" = [])),
+    params(("identity_verification_request_id" = String, Path, description = "ID permintaan verifikasi (UUID).")),
+    responses(
+        (status = 200, description = "URL unduh berumur pendek.", body = DocumentPhotoEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Pengajuan tidak ada, tanpa swafoto, atau berkas tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn selfie_photo_url(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+) -> Response {
+    let id = match request_id(&raw) {
+        Ok(id) => id,
+        Err(e) => return fail(&state, cid, e),
+    };
+    let r = identity::verification_selfie_photo_url(state.identity(), &principal, SELFIE_ROUTE, id)
+        .await
+        .and_then(|t| DocumentPhotoDto::from_ticket(t).map_err(dto_error));
     match r {
         Ok(d) => ok(cid, d),
         Err(e) => fail(&state, cid, e),

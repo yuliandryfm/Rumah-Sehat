@@ -2181,6 +2181,47 @@ async fn results_are_released_only_to_a_verified_identity_matching_the_participa
     assert_eq!(w.release_marks(k_result).await, 0);
 }
 
+// trace: KEPUTUSAN-4007 `[USER]` (akun pasien yang terhubung ke perusahaan wajib verifikasi identitas dengan swafoto
+// memegang KTP), TD-2849, KEPUTUSAN-3993, ADR-028 butir 3, US-1915 AC4. NEGATIF: identitas "Disetujui", nama dan
+// tanggal lahir cocok, kehadiran Hadir + dikonfirmasi, tetapi pengajuan yang disetujui TANPA swafoto: daftar, detail,
+// dan unduh 404 seragam, tanpa pemberitahuan dan penanda rilis; pengajuan ulang dengan swafoto yang disetujui membuka
+// hasil pada pembacaan berikutnya (gerbang dihitung ulang).
+#[tokio::test]
+async fn results_are_withheld_from_an_approved_identity_without_a_ktp_selfie() {
+    let w = world().await;
+    let (c, b, cs, clinic) = w.ready().await;
+    let marker = random_hex(3);
+    let m = w.member(&c, b.order, "Intan Tanpa Swafoto", None).await;
+    let p = w.patient_as("Intan Tanpa Swafoto", "1990-04-12").await;
+    common::identity_request_without_selfie(&w.app, p.account, p.care_recipient, "approved").await;
+    w.accepted(&c, b.order, m, &p).await;
+    let slot = w.uploaded(&clinic, &pdf("MCU-SWA")).await;
+    let r = w
+        .send(
+            &clinic,
+            &result_body(m, "MCU-SWA", Some(values(&marker)), Some(&slot)),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let (result, v1, _) = w.versions_of(b.order, m).await[0];
+    let r = w.attend_id(&cs, b.order, &[(m, "attended", true)]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    assert!(items(&w.patient_get(&p, LIST).await).is_empty());
+    let r = w.patient_get(&p, &detail_path(v1)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    assert!(!r.body.contains(&marker));
+    let r = w.patient_download(&p, v1).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    assert!(w.notices(result).await.is_empty());
+    assert_eq!(w.release_marks(result).await, 0);
+
+    common::identity_request(&w.app, p.account, p.care_recipient, "approved").await;
+    assert_eq!(items(&w.patient_get(&p, LIST).await).len(), 1);
+    let r = w.patient_get(&p, &detail_path(v1)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+}
+
 /// Nama dan tanggal lahir (`YYYY-MM-DD`) baris snapshot peserta `m`.
 async fn snapshot_identity(w: &World, m: Member) -> (String, String) {
     sqlx::query_as(

@@ -578,6 +578,43 @@ pub async fn notice_recipient_email(
     Ok(row.map(|r| r.email))
 }
 
+/// Alamat email akun `account_id` bila akun itu SAAT INI Super Admin aktif (belum dihapus, tidak dianonimkan); selain itu
+/// `None`. Untuk email pemberitahuan yang hanya untuk Super Admin (eskalasi klaim refund, US-807 AC5, TD-2894).
+pub async fn super_admin_notice_email(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    let row = sqlx::query!(
+        r#"SELECT a.email FROM app.account a
+           WHERE a.id = $1 AND a.account_type = 'rs_admin' AND a.status = 'active'
+             AND a.deleted_at IS NULL AND a.anonymized_at IS NULL
+             AND EXISTS (SELECT 1 FROM app.rs_admin_role r
+                         WHERE r.account_id = a.id AND r.deleted_at IS NULL
+                           AND r.sub_role = 'super_admin')"#,
+        account_id,
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| r.email))
+}
+
+/// Semua akun Super Admin aktif (syarat sama dengan [`super_admin_notice_email`]), urut ID, di transaksi pemanggil.
+pub async fn active_super_admin_ids(
+    conn: &mut sqlx::PgConnection,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT a.id FROM app.account a
+           WHERE a.account_type = 'rs_admin' AND a.status = 'active'
+             AND a.deleted_at IS NULL AND a.anonymized_at IS NULL
+             AND EXISTS (SELECT 1 FROM app.rs_admin_role r
+                         WHERE r.account_id = a.id AND r.deleted_at IS NULL
+                           AND r.sub_role = 'super_admin')
+           ORDER BY a.id"#,
+    )
+    .fetch_all(conn)
+    .await
+}
+
 /// Satu baris pemberian sub-peran (`rs_admin_role`) beserta nama dan email penerima dan pemberinya, untuk email
 /// pemberitahuan pemberian sub-peran sensitif (US-208 AC8). Baris dibaca walaupun sub-perannya sudah dicabut atau
 /// akunnya sudah dihapus lunak: pemberitahuan menyangkut pemberian yang sudah terjadi.

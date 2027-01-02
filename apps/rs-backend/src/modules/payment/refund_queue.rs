@@ -1,30 +1,37 @@
-//! Antrean Keuangan dana pasien yang perlu dikembalikan secara manual (TD-1205; TD-749(c) bagian manual; T1 ADR-015).
+//! Antrean Keuangan dana pasien yang masuk tetapi tidak menjadi pembayaran pesanan (TD-1205; US-806, US-802 AC3/AC5/AC6;
+//! T1 ADR-015). Menampilkan setiap penerimaan dana `payment_receipt` selain `captured` menurut penilaian KEPUTUSAN-695:
 //!
-//! Sampai mesin refund (US-806/US-808, DD A14) dibangun, dana pasien yang masuk tetapi tidak menjadi pembayaran
-//! pesanan diselesaikan manual oleh Keuangan (`[USER] KEPUTUSAN-2029`). Antrean ini menampilkan setiap penerimaan dana
-//! `payment_receipt` selain `captured` menurut penilaian KEPUTUSAN-695:
+//! - `duplicate` = RF-12 (pembayaran ganda, US-802 AC6): refund dibuat otomatis saat dana dicatat;
+//! - `late_unavailable` = RF-13 (dana sesudah pesanan kedaluwarsa tanpa slot/stok, US-802 AC5): refund otomatis;
+//! - `amount_mismatch` = RF-14 (nominal berbeda, US-802 AC3): Keuangan memeriksa dan membuat refund dalam PB-16
+//!   ([`create_refund`]); bila PB-16 habis tanpa tindakan, pekerja refund membuatnya otomatis
+//!   (`refund_unconfirmed::refund_overdue_amount_mismatch`).
 //!
-//! - `duplicate` = RF-12 (pembayaran ganda, US-802 AC6);
-//! - `late_unavailable` = RF-13 (dana sesudah pesanan kedaluwarsa tanpa slot/stok, US-802 AC5);
-//! - `amount_mismatch` = RF-14 (nominal berbeda, US-802 AC3; pemeriksaan Keuangan PB-16).
-//!
-//! Nominal yang dikembalikan untuk ketiga kasus = seluruh dana yang diterima (PRD §3.5 matriks refund, kelompok penyebab
-//! platform). Hanya membaca: tidak ada penandaan "sudah dikembalikan" di sistem (pencatatan refund menunggu DD A14 dan
-//! keputusan pemilik), sehingga bukan aksi sensitif dan tanpa event audit. Isi tanpa data pasien atau penerima layanan:
-//! referensi pembayaran untuk dasbor payment gateway, nomor pesanan, rekanan, nominal, metode, dan waktu.
+//! Nominal yang dikembalikan untuk ketiga kasus = seluruh dana yang diterima (PRD §3.5, kelompok penyebab platform).
+//! Setiap baris menyebut refund-nya bila sudah ada. [`create_refund`] juga melayani RF-12/RF-13 atas dana yang
+//! tercatat sebelum pembuatan otomatis ada; kasus diturunkan dari hasil penilaian dana, bukan dari klien. Membuat refund
+//! adalah aksi sensitif (E-08 di transaksinya); membaca antrean tidak diaudit. Isi tanpa data pasien atau penerima
+//! layanan: referensi pembayaran untuk dasbor payment gateway, nomor pesanan, rekanan, nominal, metode, dan waktu.
 
 use super::error::RefundQueueError as E;
+use super::refund::RefundError;
+use super::refund_domain::RefundStatus;
 use super::refund_queue_repo::{self as repo, QueueRow};
+use super::refund_unconfirmed::{self as unconfirmed, ReceiptRefund};
 use crate::modules::ordering::api::{self as ordering, FinanceOrderRef, OrderingError};
+use audit::{Actor, AuditContext, AuditedTxError, Code, Source, SourceComponent, in_audited_tx};
 use authz::{AdminSubRole, Principal};
 use envelope::FieldError;
-use foundation::Uuid;
+use foundation::{Clock, Uuid};
 use observability::security::{self, AccessDenial};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 
 /// Pola rute untuk security log.
 pub(super) const ROUTE: &str = "/backoffice/v1/patient-refund-queue";
+/// Pola rute pembuatan refund untuk security log (bukan URL berisi ID).
+pub(super) const ROUTE_REFUND: &str =
+    "/backoffice/v1/patient-refund-queue/{payment_receipt_id}/refund";
 /// Ukuran halaman bawaan.
 pub(super) const DEFAULT_PAGE: i64 = 20;
 /// Ukuran halaman terbesar.
@@ -90,6 +97,8 @@ pub(super) struct QueueItem {
     pub(super) gateway_transaction_ref: Option<String>,
     pub(super) payment_method_code: String,
     pub(super) order: FinanceOrderRef,
+    /// Refund atas dana ini bila sudah dibuat: ID dan status kini.
+    pub(super) refund: Option<(Uuid, RefundStatus)>,
 }
 
 /// Satu halaman antrean.
@@ -138,13 +147,13 @@ pub(super) fn case_filter(raw: Option<&str>) -> Result<Option<RefundCase>, E> {
     }
 }
 
-fn gate(principal: &Principal) -> Result<(), E> {
+fn gate(principal: &Principal, route: &'static str) -> Result<(), E> {
     if principal.has_sub_role(AdminSubRole::Finance) {
         Ok(())
     } else {
         security::access_denied(
             Some(principal.account_id()),
-            ROUTE,
+            route,
             AccessDenial::RoleNotAllowed,
         );
         Err(E::Forbidden)
@@ -170,6 +179,15 @@ fn assemble(rows: Vec<QueueRow>, orders: &[FinanceOrderRef]) -> Result<Vec<Queue
                 .find(|o| o.order_id == r.patient_order_id)
                 .cloned()
                 .ok_or(E::Internal("order_missing"))?;
+            let refund = match (r.refund_id, r.refund_status.as_deref()) {
+                (None, None) => None,
+                (Some(id), Some(status)) => Some((
+                    id,
+                    RefundStatus::parse(status).ok_or(E::Internal("refund_status"))?,
+                )),
+                // Refund tanpa proyeksi status = data tidak konsisten.
+                _ => return Err(E::Internal("refund_state_missing")),
+            };
             Ok(QueueItem {
                 payment_receipt_id: r.id,
                 refund_case,
@@ -182,6 +200,7 @@ fn assemble(rows: Vec<QueueRow>, orders: &[FinanceOrderRef]) -> Result<Vec<Queue
                 gateway_transaction_ref: r.gateway_transaction_ref,
                 payment_method_code: r.payment_method_code,
                 order,
+                refund,
             })
         })
         .collect()
@@ -195,7 +214,7 @@ pub(super) async fn queue(
     after: Option<Position>,
     limit: i64,
 ) -> Result<QueuePage, E> {
-    gate(principal)?;
+    gate(principal, ROUTE)?;
     let mut conn = pool.acquire().await?;
     let mut rows = repo::page(&mut conn, case.map(RefundCase::outcome), after, limit + 1).await?;
     drop(conn);
@@ -217,6 +236,132 @@ pub(super) async fn queue(
     Ok(QueuePage {
         items: assemble(rows, &orders)?,
         next,
+    })
+}
+
+/// Refund atas satu penerimaan dana (hasil [`create_refund`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ReceiptRefundOutcome {
+    pub(super) refund_id: Uuid,
+    pub(super) refund_case: RefundCase,
+    pub(super) status: RefundStatus,
+    pub(super) amount_idr: i64,
+    pub(super) status_changed_at: OffsetDateTime,
+    /// `true` = refund sudah ada sebelum permintaan ini (dibuat otomatis, oleh Keuangan lain, atau kiriman ulang);
+    /// tanpa efek.
+    pub(super) replayed: bool,
+}
+
+fn actor(principal: &Principal) -> Result<Actor, E> {
+    let code = |v: &str| Code::new(v).map_err(|_| E::Internal("actor"));
+    let roles = principal
+        .sub_roles()
+        .iter()
+        .map(|r| code(r.as_str()))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Actor::account(
+        principal.account_id(),
+        code(principal.account_type().as_str())?,
+        roles,
+    ))
+}
+
+fn context(principal: &Principal) -> Result<AuditContext, E> {
+    let ip = principal.client_ip().ok_or_else(|| {
+        tracing::error!("client_ip_missing");
+        E::Internal("client_ip_missing")
+    })?;
+    Ok(AuditContext::new(
+        principal.correlation_id(),
+        Source::component(SourceComponent::Backoffice).ip(ip),
+    ))
+}
+
+fn refund_err(e: RefundError) -> E {
+    match e {
+        RefundError::Database => E::Database,
+        RefundError::AlreadyRefunded | RefundError::NoCapturedFunds => {
+            E::Internal("receipt_refund")
+        }
+        RefundError::Internal(what) => E::Internal(what),
+    }
+}
+
+/// Keuangan membuat refund seluruh dana atas penerimaan `receipt_id` (RF-14 dalam PB-16, US-802 AC3; juga RF-12/RF-13
+/// yang belum punya refund). Refund lahir "Diproses" oleh Keuangan, E-08, pasien diberi tahu "refund dibuat", dan
+/// pekerja refund mengeksekusinya seperti refund lain. Penerimaan tidak ada atau `captured` = `404`. Penerimaan yang
+/// sudah punya refund = jawaban refund itu dengan `replayed` tanpa efek (idempoten; permintaan bersamaan menghasilkan
+/// satu refund karena pesanan dikunci lebih dulu).
+pub(super) async fn create_refund(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+    receipt_id: Uuid,
+) -> Result<ReceiptRefundOutcome, E> {
+    gate(principal, ROUTE_REFUND)?;
+    let ctx = context(principal)?;
+    let tx_actor = actor(principal)?;
+    let finance = principal.account_id();
+    let correlation_id = principal.correlation_id();
+    let before = unconfirmed::unconfirmed_receipt(pool, receipt_id)
+        .await
+        .map_err(refund_err)?
+        .ok_or(E::NotFound)?;
+    let mut created = false;
+    if before.refund_id.is_none() {
+        let order_id = before.patient_order_id;
+        let now = clock.now();
+        let result = in_audited_tx(pool, clock, move |conn| {
+            Box::pin(async move {
+                let partner_id = unconfirmed::lock_order_partner(&mut *conn, order_id)
+                    .await?
+                    .ok_or(RefundError::Internal("order_missing"))?;
+                match unconfirmed::refund_receipt_in_tx(
+                    &mut *conn,
+                    receipt_id,
+                    partner_id,
+                    Some(finance),
+                    tx_actor,
+                    correlation_id,
+                    &ctx,
+                    now,
+                )
+                .await?
+                {
+                    ReceiptRefund::Created(c) => Ok(((), c.events)),
+                    ReceiptRefund::Exists => Err(RefundError::AlreadyRefunded),
+                }
+            })
+        })
+        .await;
+        match result {
+            Ok(()) => created = true,
+            Err(AuditedTxError::Work(RefundError::AlreadyRefunded)) => {}
+            Err(AuditedTxError::Work(e)) => return Err(refund_err(e)),
+            Err(AuditedTxError::Audit(_)) => return Err(E::Internal("audit")),
+            Err(AuditedTxError::Database { .. }) => return Err(E::Database),
+        }
+    }
+    let after = unconfirmed::unconfirmed_receipt(pool, receipt_id)
+        .await
+        .map_err(refund_err)?
+        .ok_or(E::Internal("receipt_missing"))?;
+    let refund_case =
+        RefundCase::from_outcome(&after.outcome).ok_or(E::Internal("receipt_outcome"))?;
+    let (Some(refund_id), Some(status), Some(status_changed_at)) = (
+        after.refund_id,
+        after.refund_status.as_deref(),
+        after.refund_updated_at,
+    ) else {
+        return Err(E::Internal("refund_missing"));
+    };
+    Ok(ReceiptRefundOutcome {
+        refund_id,
+        refund_case,
+        status: RefundStatus::parse(status).ok_or(E::Internal("refund_status"))?,
+        amount_idr: after.amount_received_idr,
+        status_changed_at,
+        replayed: !created,
     })
 }
 
@@ -316,6 +461,8 @@ mod tests {
             gateway_order_ref: "PP-270301-ABCDEF".into(),
             payment_method_code: "QRIS".into(),
             attempt_amount_idr: 2,
+            refund_id: None,
+            refund_status: None,
         }
     }
 
@@ -345,5 +492,26 @@ mod tests {
             assemble(vec![row("duplicate", order)], &[order_ref(new_id())]),
             Err(E::Internal("order_missing"))
         ));
+        // Refund yang sudah ada tampil bersama statusnya; refund tanpa proyeksi atau status asing = 500.
+        let refund = new_id();
+        let done = QueueRow {
+            refund_id: Some(refund),
+            refund_status: Some("processing".into()),
+            ..row("duplicate", order)
+        };
+        let ok = assemble(vec![done.clone()], &[order_ref(order)]).unwrap();
+        assert_eq!(ok[0].refund, Some((refund, RefundStatus::Processing)));
+        for (id, status) in [
+            (Some(refund), None),
+            (None, Some("processing")),
+            (Some(refund), Some("refunded")),
+        ] {
+            let bad = QueueRow {
+                refund_id: id,
+                refund_status: status.map(str::to_owned),
+                ..done.clone()
+            };
+            assert!(assemble(vec![bad], &[order_ref(order)]).is_err());
+        }
     }
 }

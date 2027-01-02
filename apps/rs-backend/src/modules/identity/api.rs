@@ -221,6 +221,31 @@ pub async fn admin_notification_email(
         .map(Sensitive::new))
 }
 
+/// Alamat email akun `account_id` untuk email admin yang hanya ditujukan ke Super Admin (eskalasi klaim refund, US-807
+/// AC5, TD-2894); hanya baca, dibaca saat kirim. `Some` hanya bila akun itu SAAT INI Super Admin aktif (belum dihapus,
+/// tidak dianonimkan) dan alamatnya berbentuk email admin ternormalisasi; selain itu `None` (gagal-tertutup).
+pub async fn super_admin_notification_email(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<Option<Sensitive<String>>, RecipientLookupFailed> {
+    let email = super::admin_repo::super_admin_notice_email(pool, account_id)
+        .await
+        .map_err(|_| RecipientLookupFailed)?;
+    Ok(email
+        .filter(|e| super::admin_domain::normalize_email(e).as_deref() == Some(e.as_str()))
+        .map(Sensitive::new))
+}
+
+/// Semua akun Super Admin aktif, urut ID, di transaksi pemanggil (penerima email eskalasi klaim refund, US-807 AC5,
+/// TD-2894). Pekerja email memeriksa ulang setiap penerima saat kirim ([`super_admin_notification_email`]).
+pub async fn active_super_admin_accounts(
+    conn: &mut sqlx::PgConnection,
+) -> Result<Vec<Uuid>, RecipientLookupFailed> {
+    super::admin_repo::active_super_admin_ids(conn)
+        .await
+        .map_err(|_| RecipientLookupFailed)
+}
+
 /// Nama dan email satu pihak pemberian sub-peran (akun admin Ruang Sehat). Hanya di [`Sensitive`]; tidak ke log.
 #[derive(Debug, Clone)]
 pub struct GrantPartyFacts {

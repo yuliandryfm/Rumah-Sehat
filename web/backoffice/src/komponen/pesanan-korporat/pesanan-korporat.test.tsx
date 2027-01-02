@@ -116,6 +116,7 @@ const daftarKehadiran = (o: Partial<DaftarKehadiran> = {}): DaftarKehadiran => (
   has_more: false,
   ...o,
 });
+const tanpaHadir = { total: 2, attended: 0, absent: 0, not_recorded: 2 };
 const klien = (o: Partial<KlienPesananKorporat>): KlienPesananKorporat => ({
   daftar: tidakDipakai,
   detail: tidakDipakai,
@@ -683,7 +684,7 @@ describe("kehadiran peserta (US-1912, KEPUTUSAN-1788)", () => {
       <DetailPesananKorporat
         csrfToken="c"
         pesananId={ID}
-        klien={klien({ detail: () => ok(terjadwal()), kehadiran: () => ok(daftarKehadiran({ recordable: false, items: belumHadir })) })}
+        klien={klien({ detail: () => ok(terjadwal()), kehadiran: () => ok(daftarKehadiran({ recordable: false, items: belumHadir, counts: tanpaHadir })) })}
       />,
     );
     expect(await screen.findByText("Belum hari pelaksanaan")).toBeTruthy();
@@ -820,7 +821,7 @@ describe("ringkasan hasil peserta (US-1914, KEPUTUSAN-2600)", () => {
       <DetailPesananKorporat
         csrfToken="c"
         pesananId={ID}
-        klien={klien({ detail: () => ok(terjadwal()), kehadiran: () => ok(daftarKehadiran({ recordable: false, items: belumHadir })) })}
+        klien={klien({ detail: () => ok(terjadwal()), kehadiran: () => ok(daftarKehadiran({ recordable: false, items: belumHadir, counts: tanpaHadir })) })}
       />,
     );
     expect(await screen.findByText("Ringkasan hasil dapat dicatat mulai hari pelaksanaan pesanan.")).toBeTruthy();
@@ -1009,9 +1010,68 @@ describe("ringkasan hasil peserta (US-1914, KEPUTUSAN-2600)", () => {
     galatKonsol.mockRestore();
   });
 
+  // trace: TD-2897 (penilaian "ada peserta Hadir" dari hitungan server, bukan halaman yang sudah dimuat)
+  test("peserta Hadir hanya di halaman berikutnya: bukan 'belum dapat dicatat'; petunjuk muat lagi lalu dapat dipilih", async () => {
+    const [andi, bunga] = daftarKehadiran().items;
+    if (andi === undefined || bunga === undefined) throw new Error("data uji");
+    const kehadiran = (_: string, kursor?: string) =>
+      ok(
+        kursor === undefined
+          ? daftarKehadiran({ recordable: false, items: [bunga], next_cursor: "k1", has_more: true })
+          : daftarKehadiran({ recordable: false, items: [andi] }),
+      );
+    render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(terjadwal()), kehadiran })} />);
+    const tabel = await screen.findByRole("table", { name: "Ringkasan hasil peserta" });
+    const panel = within(tabel.closest("section") ?? document.body);
+    expect(panel.queryByText("Ringkasan belum dapat dicatat")).toBeNull();
+    expect(panel.getByText("Peserta Hadir ada di halaman berikutnya")).toBeTruthy();
+    expect(panel.getByRole<HTMLButtonElement>("button", { name: "Tinjau ringkasan" }).disabled).toBe(true);
+    fireEvent.click(panel.getByRole("button", { name: "Tampilkan lebih banyak" }));
+    await waitFor(() => {
+      expect(panel.getByRole("combobox", { name: "Kesimpulan Andi Pratama" })).toBeTruthy();
+    });
+    expect(panel.queryByText("Peserta Hadir ada di halaman berikutnya")).toBeNull();
+  });
+
+  test("hitungan Hadir diperbarui saat memuat halaman berikutnya (Hadir dicatat di tempat lain sesudah halaman pertama)", async () => {
+    const [andi, bunga] = daftarKehadiran().items;
+    if (andi === undefined || bunga === undefined) throw new Error("data uji");
+    const belumBunga = { ...bunga, attendance_status: "not_recorded" as const, recorded_by: null, recorded_at: null };
+    const kehadiran = (_: string, kursor?: string) =>
+      ok(
+        kursor === undefined
+          ? { ...daftarKehadiran({ items: [belumBunga], next_cursor: "k1", has_more: true }), counts: tanpaHadir }
+          : daftarKehadiran({ items: [andi] }),
+      );
+    render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(terjadwal()), kehadiran })} />);
+    const tabel = await screen.findByRole("table", { name: "Ringkasan hasil peserta" });
+    const panel = within(tabel.closest("section") ?? document.body);
+    expect(panel.getByText("Belum ada peserta yang tercatat Hadir")).toBeTruthy();
+    fireEvent.click(panel.getByRole("button", { name: "Tampilkan lebih banyak" }));
+    await waitFor(() => {
+      expect(panel.getByRole("combobox", { name: "Kesimpulan Andi Pratama" })).toBeTruthy();
+    });
+    expect(panel.queryByText("Belum ada peserta yang tercatat Hadir")).toBeNull();
+    expect(panel.getByRole("button", { name: /Tinjau ringkasan/ })).toBeTruthy();
+  });
+
+  test("negatif: tanpa peserta Hadir di seluruh pesanan, petunjuk mencatat kehadiran tampil meski daftar masih berhalaman", async () => {
+    const d = daftarKehadiran();
+    const belum = d.items.filter((p) => p.attendance_status !== "attended");
+    render(
+      <DetailPesananKorporat
+        csrfToken="c"
+        pesananId={ID}
+        klien={klien({ detail: () => ok(terjadwal()), kehadiran: () => ok({ ...d, counts: tanpaHadir, items: belum, next_cursor: "k1", has_more: true }) })}
+      />,
+    );
+    expect(await screen.findByText("Belum ada peserta yang tercatat Hadir")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Tinjau ringkasan/ })).toBeNull();
+  });
+
   test("negatif: tanpa peserta Hadir tampil petunjuk mencatat kehadiran, tanpa tombol tinjau", async () => {
     const d = daftarKehadiran();
-    const belum = { ...d, items: d.items.map((p) => ({ ...p, attendance_status: "not_recorded" as const, recorded_by: null, recorded_at: null })) };
+    const belum = { ...d, counts: tanpaHadir, items: d.items.map((p) => ({ ...p, attendance_status: "not_recorded" as const, recorded_by: null, recorded_at: null })) };
     render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(terjadwal()), kehadiran: () => ok(belum) })} />);
     expect(await screen.findByText("Belum ada peserta yang tercatat Hadir")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Tinjau ringkasan/ })).toBeNull();

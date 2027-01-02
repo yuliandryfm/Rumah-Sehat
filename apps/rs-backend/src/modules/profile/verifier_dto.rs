@@ -173,6 +173,10 @@ pub(super) struct VerificationDetailDto {
     /// Verifikator memastikan pemilik akun ini tercantum sebagai orang tua/wali (US-201 AC4).
     #[schema(required)]
     pub(super) account_owner: Option<AccountOwnerDto>,
+    /// Pengajuan memuat swafoto pemilik akun memegang KTP (KEPUTUSAN-4007); fotonya dibuka lewat
+    /// `POST .../selfie-photo-url`. Verifikator memastikan wajah di swafoto sama dengan foto KTP dan KTP yang dipegang
+    /// adalah KTP yang diajukan. Wajib bagi akun yang terhubung ke perusahaan; `false` tidak menghalangi keputusan.
+    pub(super) has_selfie: bool,
 }
 
 /// Pemilik akun pada pengajuan anggota keluarga (US-201 AC4). Tanpa NIK pemilik akun (minimisasi, KEPUTUSAN-1960).
@@ -252,6 +256,7 @@ impl VerificationDetailDto {
                 .account_owner
                 .map(AccountOwnerDto::from_view)
                 .transpose()?,
+            has_selfie: v.has_selfie,
         })
     }
 }
@@ -411,6 +416,7 @@ mod tests {
                 birth_date: "1988-07-09".to_string(),
                 identity_status: Some(RequestStatusDto::Approved),
             }),
+            has_selfie: false,
         };
         let d = format!("{detail:?}");
         for secret in [

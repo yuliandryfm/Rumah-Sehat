@@ -3,7 +3,7 @@
 use crate::modules::corporate::api::CorporateDirectory;
 use crate::modules::identity::api::{
     admin_notification_email, corporate_hr_notification_email, health_worker_notification_email,
-    patient_notification_email,
+    patient_notification_email, super_admin_notification_email,
 };
 use authz::CorporateClientStatus;
 use foundation::{Sensitive, Uuid};
@@ -102,6 +102,9 @@ pub trait AdminRecipientDirectory: Send + Sync {
     /// Alamat akun `account_id` bila akun itu saat ini Super Admin atau Auditor aktif; `None` bila tidak (dinonaktifkan,
     /// sub-peran dicabut, terhapus, dianonimkan, bukan admin Ruang Sehat, alamat tidak sah).
     fn email(&self, account_id: Uuid) -> RecipientFuture<'_>;
+    /// Alamat akun `account_id` bila akun itu saat ini Super Admin aktif (email yang hanya untuk Super Admin, misalnya
+    /// eskalasi klaim refund US-807 AC5); `None` bila tidak (termasuk Auditor).
+    fn super_admin_email(&self, account_id: Uuid) -> RecipientFuture<'_>;
 }
 
 /// Alamat admin Ruang Sehat dari api modul `identity` (dibaca segar saat kirim, tanpa cache).
@@ -120,6 +123,14 @@ impl AdminRecipientDirectory for AdminIdentityRecipientDirectory {
     fn email(&self, account_id: Uuid) -> RecipientFuture<'_> {
         Box::pin(async move {
             admin_notification_email(&self.pool, account_id)
+                .await
+                .map_err(|_| DirectoryError)
+        })
+    }
+
+    fn super_admin_email(&self, account_id: Uuid) -> RecipientFuture<'_> {
+        Box::pin(async move {
+            super_admin_notification_email(&self.pool, account_id)
                 .await
                 .map_err(|_| DirectoryError)
         })

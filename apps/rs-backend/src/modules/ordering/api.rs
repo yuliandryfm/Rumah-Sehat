@@ -42,8 +42,9 @@ pub use super::lab_link::{
 };
 pub use super::order_ref::{
     ClaimTarget, FinanceOrderRef, OwnedOrderLabel, PatientOrderRef, claim_target_of_patient,
-    finance_order_refs, lock_claim_target_in_tx, order_care_recipient_for_denial,
-    order_owner_account_in_tx, owned_order_kinds, owned_order_labels, patient_order_ref,
+    finance_order_refs, lock_claim_target_in_tx, lock_order_partner_in_tx,
+    order_care_recipient_for_denial, order_owner_account_in_tx, owned_order_kinds,
+    owned_order_labels, patient_order_ref,
 };
 pub use super::partner_message::{
     PatientOrderComposer, PatientRegistrationPaidData, PatientRegistrationSchedule,

@@ -153,6 +153,11 @@ pub enum UploadPurpose {
     /// (`identity_document`, JPG/PNG ≤ 5 MiB, ADR-018); kategori `kk_photo`. Slot unggah memakai endpoint foto
     /// identitas yang sama (bucket sama); tujuan ini dipakai saat pengajuan divalidasi.
     KkPhoto,
+    /// Swafoto pemilik akun memegang KTP-nya (KEPUTUSAN-4007: wajib untuk akun yang terhubung ke perusahaan; gerbang
+    /// rilis hasil lab peserta korporat, TD-2849). Bucket dan batas sama dengan foto KTP (`identity_document`, JPG/PNG
+    /// ≤ 5 MiB, ADR-018), dikode ulang tanpa metadata; kategori `ktp_selfie`. Slot unggah memakai endpoint foto
+    /// identitas yang sama (bucket sama); tujuan ini dipakai saat pengajuan divalidasi.
+    KtpSelfie,
     /// Gambar konten CMS (US-1802, F1-T93): bucket `public_content` yang tetap privat; disajikan endpoint
     /// gambar publik backend hanya untuk konten yang sedang tayang (ADR-027 butir 5).
     ContentImage,
@@ -185,6 +190,11 @@ pub enum UploadPurpose {
     /// `claim_evidence` (DD A16.5: "sensitivitas setara" bukti klaim), kategori `complaint_photo`, wadah retensi
     /// `complaint_ticket`. Hanya foto JPG/PNG (PRD US-1103 AC1 "lampiran foto"), dikode ulang tanpa metadata.
     ComplaintPhoto,
+    /// Foto bukti klaim refund yang diunggah pasien saat atau sesudah pengajuan (US-807 AC1 "alasan dan bukti", DD A14.9
+    /// `claim_evidence`; TD-2892). Bucket `claim_evidence` (ADR-018 butir 1 "foto bukti klaim"), kategori
+    /// `claim_evidence_photo`, wadah retensi `claim` (foto ikut dimusnahkan bersama wadah, DD §0.7). Hanya foto JPG/PNG
+    /// (PRD US-807 AC1 "foto"), dikode ulang tanpa metadata.
+    ClaimEvidencePhoto,
     /// Salinan data pribadi buatan sistem (US-1604 AC1, DD A17.5 `data_export_package`): bucket `export`, kategori
     /// `data_export`. Tidak pernah diunggah klien (slot unggah ditolak, [`Self::allows`] selalu `false`); berkas ditulis
     /// lewat `api::upload_generated_file` dan dibuka pemiliknya lewat `api::issue_download_url`.
@@ -217,14 +227,14 @@ impl UploadPurpose {
     /// Bucket logis.
     pub const fn bucket(self) -> LogicalBucket {
         match self {
-            Self::KtpPhoto | Self::KkPhoto => LogicalBucket::IdentityDocument,
+            Self::KtpPhoto | Self::KkPhoto | Self::KtpSelfie => LogicalBucket::IdentityDocument,
             Self::ContentImage => LogicalBucket::PublicContent,
             Self::CorporateDocument => LogicalBucket::LicenseDocument,
             Self::BankTransferProof => LogicalBucket::ClaimEvidence,
             Self::PartnerBankDocument => LogicalBucket::LicenseDocument,
             Self::PartnerLicenseDocument => LogicalBucket::LicenseDocument,
             Self::HealthWorkerLicenseDocument => LogicalBucket::LicenseDocument,
-            Self::ComplaintPhoto => LogicalBucket::ClaimEvidence,
+            Self::ComplaintPhoto | Self::ClaimEvidencePhoto => LogicalBucket::ClaimEvidence,
             Self::DataExport | Self::DataSubjectRequestEvidence => LogicalBucket::Export,
             Self::LabResultPdf => LogicalBucket::Clinical,
             Self::ServiceTypeImage => LogicalBucket::PublicCatalog,
@@ -236,6 +246,7 @@ impl UploadPurpose {
         match self {
             Self::KtpPhoto => "ktp_photo",
             Self::KkPhoto => "kk_photo",
+            Self::KtpSelfie => "ktp_selfie",
             Self::ContentImage => "cms_image",
             Self::CorporateDocument => "corporate_document",
             Self::BankTransferProof => "bank_transfer_proof",
@@ -243,6 +254,7 @@ impl UploadPurpose {
             Self::PartnerLicenseDocument => "partner_license_document",
             Self::HealthWorkerLicenseDocument => "health_worker_license_document",
             Self::ComplaintPhoto => "complaint_photo",
+            Self::ClaimEvidencePhoto => "claim_evidence_photo",
             Self::DataExport => "data_export",
             Self::DataSubjectRequestEvidence => "data_subject_request_evidence",
             Self::LabResultPdf => "lab_result_pdf",
@@ -261,8 +273,10 @@ impl UploadPurpose {
         match self {
             Self::KtpPhoto
             | Self::KkPhoto
+            | Self::KtpSelfie
             | Self::ContentImage
             | Self::ComplaintPhoto
+            | Self::ClaimEvidencePhoto
             | Self::ServiceTypeImage => {
                 matches!(format, FileFormat::Jpeg | FileFormat::Png)
             }
@@ -597,6 +611,15 @@ mod tests {
         assert_eq!(UploadPurpose::KkPhoto.category(), "kk_photo");
         assert!(UploadPurpose::KkPhoto.allows(FileFormat::Jpeg));
         assert!(!UploadPurpose::KkPhoto.allows(FileFormat::Pdf));
+        // trace: KEPUTUSAN-4007 (swafoto memegang KTP): bucket identitas yang sama, kategori sendiri, hanya foto.
+        assert_eq!(
+            UploadPurpose::KtpSelfie.bucket(),
+            UploadPurpose::KtpPhoto.bucket()
+        );
+        assert_eq!(UploadPurpose::KtpSelfie.category(), "ktp_selfie");
+        assert!(UploadPurpose::KtpSelfie.allows(FileFormat::Png));
+        assert!(!UploadPurpose::KtpSelfie.allows(FileFormat::Pdf));
+        assert!(!UploadPurpose::KtpSelfie.partner_upload());
         assert_eq!(
             UploadPurpose::ContentImage.bucket(),
             LogicalBucket::PublicContent
@@ -664,6 +687,19 @@ mod tests {
         assert!(UploadPurpose::ComplaintPhoto.allows(FileFormat::Jpeg));
         assert!(UploadPurpose::ComplaintPhoto.allows(FileFormat::Png));
         assert!(!UploadPurpose::ComplaintPhoto.allows(FileFormat::Pdf));
+        // trace: US-807 AC1, DD A14.9 (foto bukti klaim: bucket claim_evidence, hanya JPG/PNG)
+        assert_eq!(
+            UploadPurpose::ClaimEvidencePhoto.bucket(),
+            LogicalBucket::ClaimEvidence
+        );
+        assert_eq!(
+            UploadPurpose::ClaimEvidencePhoto.category(),
+            "claim_evidence_photo"
+        );
+        assert!(UploadPurpose::ClaimEvidencePhoto.allows(FileFormat::Jpeg));
+        assert!(UploadPurpose::ClaimEvidencePhoto.allows(FileFormat::Png));
+        assert!(!UploadPurpose::ClaimEvidencePhoto.allows(FileFormat::Pdf));
+        assert!(!UploadPurpose::ClaimEvidencePhoto.partner_upload());
         // trace: US-1603 AC7 (bukti pengerjaan hak subjek data: bucket export DD A17.4, kategori sendiri, foto atau PDF;
         // berbeda kategori dengan salinan data US-1604 sehingga endpoint unduh salinan tidak dapat membukanya).
         assert_eq!(

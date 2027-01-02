@@ -30,6 +30,12 @@
 //! keamanan B-2). Baris snapshot yang dihapus tetap dicocokkan dengan nilainya; baris yang DIANONIMKAN mengikuti aturan
 //! penanda rilis di bawah.
 //!
+//! **Swafoto memegang KTP (KEPUTUSAN-4007, `[USER]`):** akun pasien yang terhubung ke perusahaan wajib verifikasi
+//! identitas dengan swafoto memegang KTP. "Disetujui" untuk gerbang di modul ini berarti pengajuan yang disetujui juga
+//! memuat swafoto yang dilihat Verifikator (`VerifiedIdentity::selfie_verified`); tanpa swafoto = `NotVerified`
+//! (hasil ditahan, persetujuan berbagi gagal `identity_not_verified`), termasuk identitas yang disetujui sebelum
+//! swafoto diwajibkan (gagal-tertutup; akun mengajukan ulang dengan swafoto). Layanan lain (US-107) tidak terdampak.
+//!
 //! **Peserta dihapus atau dianonimkan dari pesanan (KEPUTUSAN-3106; KEPUTUSAN-3963, TD-2704):**
 //! hasil yang sudah dirilis TETAP tampil di akun pasien tertaut; yang dicabut hanya kaitan perusahaan dan akses HR
 //! (ringkasan HR menutup peserta itu di `result_summary.rs`; HR tidak pernah punya jalur baca hasil lengkap). Tidak ada
@@ -124,9 +130,10 @@ pub struct ParticipantResultAccess {
 /// Hasil pencocokan identitas akun tertaut dengan baris snapshot peserta (temuan P-1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::modules::corporate) enum IdentityMatch {
-    /// Identitas "Disetujui" dan nama + tanggal lahir sama dengan snapshot.
+    /// Identitas "Disetujui" dengan swafoto memegang KTP (KEPUTUSAN-4007) dan nama + tanggal lahir sama dengan snapshot.
     Matched,
-    /// Identitas belum "Disetujui" (belum diunggah, menunggu, ditolak) atau penerima layanan tidak aktif.
+    /// Identitas belum "Disetujui" (belum diunggah, menunggu, ditolak), penerima layanan tidak aktif, atau identitas
+    /// "Disetujui" dengan nama + tanggal lahir cocok tetapi pengajuannya tanpa swafoto memegang KTP (KEPUTUSAN-4007).
     NotVerified,
     /// Identitas "Disetujui" tetapi nama atau tanggal lahir berbeda dari snapshot.
     Mismatch,
@@ -150,7 +157,10 @@ pub(in crate::modules::corporate) fn names_match(a: &str, b: &str) -> bool {
 }
 
 /// Keputusan murni: identitas terverifikasi (bila ada) dibanding nama dan tanggal lahir snapshot (bila ada). Snapshot
-/// tidak ditemukan = tidak ada yang dapat dicocokkan = `NotVerified` (gagal-tertutup).
+/// tidak ditemukan = tidak ada yang dapat dicocokkan = `NotVerified` (gagal-tertutup). Cocok tetapi pengajuan yang
+/// disetujui tanpa swafoto memegang KTP = `NotVerified` (KEPUTUSAN-4007, gagal-tertutup; termasuk identitas yang
+/// disetujui sebelum swafoto diwajibkan). Tidak cocok tetap `Mismatch` walau tanpa swafoto, supaya penolakan awal
+/// penerimaan undangan (`invitation/patient.rs`) tidak melemah.
 fn decide_identity(
     verified: Option<&VerifiedIdentity>,
     snapshot: Option<(&str, Date)>,
@@ -160,7 +170,11 @@ fn decide_identity(
         (Some(v), Some((name, birth_date)))
             if v.birth_date == birth_date && names_match(&v.full_name, name) =>
         {
-            IdentityMatch::Matched
+            if v.selfie_verified {
+                IdentityMatch::Matched
+            } else {
+                IdentityMatch::NotVerified
+            }
         }
         (Some(_), Some(_)) => IdentityMatch::Mismatch,
     }
@@ -739,6 +753,7 @@ mod tests {
         VerifiedIdentity {
             full_name: name.to_owned(),
             birth_date: birth,
+            selfie_verified: true,
         }
     }
 
@@ -818,5 +833,27 @@ mod tests {
             IdentityMatch::Mismatch
         );
         assert_eq!(decide_identity(Some(&ok), None), IdentityMatch::NotVerified);
+    }
+
+    // trace: KEPUTUSAN-4007 (akun tertaut perusahaan wajib swafoto memegang KTP), TD-2849, ADR-028 butir 3
+    #[test]
+    fn approved_identity_without_selfie_is_not_verified_but_mismatch_stays_mismatch() {
+        let birth = date(1990, 4, 12);
+        let no_selfie = VerifiedIdentity {
+            selfie_verified: false,
+            ..verified("Dewi Lestari", birth)
+        };
+        assert_eq!(
+            decide_identity(Some(&no_selfie), Some(("Dewi Lestari", birth))),
+            IdentityMatch::NotVerified
+        );
+        assert_eq!(
+            decide_identity(Some(&no_selfie), Some(("Rina Personalia", birth))),
+            IdentityMatch::Mismatch
+        );
+        assert_eq!(
+            decide_identity(Some(&no_selfie), None),
+            IdentityMatch::NotVerified
+        );
     }
 }

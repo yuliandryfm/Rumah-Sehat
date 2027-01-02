@@ -2,8 +2,10 @@
 //! US-807). Field JSON snake_case bahasa Inggris (coding-standards §2.5); waktu ISO 8601 dengan offset (ADR-017 butir 1);
 //! permintaan menolak field yang tidak dikenal. DTO yang memuat alasan klaim memakai `Debug` manual tanpa isi (ADR-005).
 
-use super::claim::{ClaimSummary, ClaimView, Eligibility};
+use super::claim::{ClaimSummary, ClaimView, Eligibility, SubmittedClaim};
 use super::claim_domain::{ClaimCase, ClaimStatus};
+use super::claim_evidence::EvidenceRef;
+use crate::modules::platform::api::{DownloadTicket, UploadInstruction, UploadTicket};
 use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -69,6 +71,11 @@ pub(super) struct SubmitClaimRequest {
     /// Alasan klaim (1-2000 karakter setelah dipangkas).
     #[schema(min_length = 1, max_length = 2000)]
     pub(super) description: String,
+    /// ID slot foto bukti yang sudah diunggah lewat `POST /patient/v1/refund-claim-evidence-upload-slots` (opsional,
+    /// paling banyak 5, tanpa duplikat; wajib minimal satu untuk `rf_10`).
+    #[serde(default)]
+    #[schema(max_items = 5)]
+    pub(super) evidence_upload_slot_ids: Vec<String>,
 }
 
 impl fmt::Debug for SubmitClaimRequest {
@@ -76,7 +83,179 @@ impl fmt::Debug for SubmitClaimRequest {
         f.debug_struct("SubmitClaimRequest")
             .field("patient_order_id", &self.patient_order_id)
             .field("claim_case", &self.claim_case)
+            .field("evidence_upload_slot_ids", &self.evidence_upload_slot_ids)
             .finish_non_exhaustive()
+    }
+}
+
+/// Melampirkan foto bukti ke klaim yang masih Diajukan (US-807 AC1).
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AddClaimEvidenceRequest {
+    /// ID slot foto bukti yang sudah diunggah (1-5; total foto per klaim paling banyak 5, tanpa duplikat).
+    #[schema(min_items = 1, max_items = 5)]
+    pub(super) evidence_upload_slot_ids: Vec<String>,
+}
+
+/// Permintaan slot unggah foto bukti klaim.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ClaimEvidenceSlotRequest {
+    /// Jenis yang dinyatakan: `image/jpeg` atau `image/png` (isi tetap diperiksa setelah unggah).
+    #[schema(example = "image/jpeg")]
+    pub(super) content_type: String,
+    /// Ukuran berkas (byte), maksimal 5.242.880 (KEPUTUSAN-08).
+    #[schema(example = 204800, minimum = 1, maximum = 5242880)]
+    pub(super) size_bytes: u64,
+}
+
+/// Pasangan nama-nilai (field formulir POST atau header PUT); bagian dari tanda tangan URL unggah (rahasia berumur
+/// pendek, tanpa `Debug`).
+#[derive(Serialize, ToSchema)]
+pub(super) struct ClaimEvidenceNameValueDto {
+    pub(super) name: String,
+    pub(super) value: String,
+}
+
+/// Cara unggah langsung ke object storage.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ClaimEvidenceUploadMethodDto {
+    /// `multipart/form-data` POST ke `url` dengan semua `fields`, berkas sebagai field `file` terakhir.
+    Post,
+    /// `PUT` ke `url` dengan `headers` persis.
+    Put,
+}
+
+/// Slot unggah foto bukti yang diterbitkan. `url`, `fields`, dan `headers` rahasia berumur pendek: `Debug` manual
+/// menyamarkannya.
+#[derive(Serialize, ToSchema)]
+pub(super) struct ClaimEvidenceSlotDto {
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")]
+    pub(super) upload_slot_id: String,
+    #[schema(format = DateTime)]
+    pub(super) expires_at: String,
+    pub(super) method: ClaimEvidenceUploadMethodDto,
+    pub(super) url: String,
+    /// Field formulir (POST); kosong untuk PUT.
+    pub(super) fields: Vec<ClaimEvidenceNameValueDto>,
+    /// Header wajib (PUT); kosong untuk POST.
+    pub(super) headers: Vec<ClaimEvidenceNameValueDto>,
+}
+
+impl fmt::Debug for ClaimEvidenceSlotDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClaimEvidenceSlotDto")
+            .field("upload_slot_id", &self.upload_slot_id)
+            .field("expires_at", &self.expires_at)
+            .field("url", &"[REDACTED]")
+            .finish_non_exhaustive()
+    }
+}
+
+fn pairs(v: Vec<(String, String)>) -> Vec<ClaimEvidenceNameValueDto> {
+    v.into_iter()
+        .map(|(name, value)| ClaimEvidenceNameValueDto { name, value })
+        .collect()
+}
+
+impl ClaimEvidenceSlotDto {
+    pub(super) fn from_ticket(t: UploadTicket) -> Result<Self, DtoError> {
+        let (method, url, fields, headers) = match t.instruction {
+            UploadInstruction::Post { url, fields } => (
+                ClaimEvidenceUploadMethodDto::Post,
+                url,
+                pairs(fields),
+                Vec::new(),
+            ),
+            UploadInstruction::Put { url, headers } => (
+                ClaimEvidenceUploadMethodDto::Put,
+                url,
+                Vec::new(),
+                pairs(headers),
+            ),
+        };
+        Ok(Self {
+            upload_slot_id: t.upload_slot_id.hyphenated().to_string(),
+            expires_at: ts(t.expires_at)?,
+            method,
+            url,
+            fields,
+            headers,
+        })
+    }
+}
+
+/// URL unduh foto bukti berumur pendek (ADR-018 butir 3). URL rahasia: `Debug` menyamarkannya.
+#[derive(Serialize, ToSchema)]
+pub(super) struct ClaimEvidenceUrlDto {
+    pub(super) url: String,
+    #[schema(format = DateTime)]
+    pub(super) expires_at: String,
+    #[schema(example = "image/jpeg")]
+    pub(super) mime_type: String,
+    #[schema(example = 204_800)]
+    pub(super) size_bytes: i32,
+}
+
+impl fmt::Debug for ClaimEvidenceUrlDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClaimEvidenceUrlDto")
+            .field("url", &"[REDACTED]")
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ClaimEvidenceUrlDto {
+    pub(super) fn from_ticket(t: DownloadTicket) -> Result<Self, DtoError> {
+        Ok(Self {
+            url: t.url,
+            expires_at: ts(t.expires_at)?,
+            mime_type: t.mime_type,
+            size_bytes: t.size_bytes,
+        })
+    }
+}
+
+/// Satu foto bukti klaim (URL unduh diminta terpisah per foto).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct ClaimEvidenceDto {
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d")]
+    pub(super) id: String,
+    /// Waktu foto dilampirkan.
+    #[schema(format = DateTime)]
+    pub(super) created_at: String,
+}
+
+impl ClaimEvidenceDto {
+    pub(super) fn from_ref(e: EvidenceRef) -> Result<Self, DtoError> {
+        Ok(Self {
+            id: e.id.hyphenated().to_string(),
+            created_at: ts(e.created_at)?,
+        })
+    }
+
+    pub(super) fn list(v: Vec<EvidenceRef>) -> Result<Vec<Self>, DtoError> {
+        v.into_iter().map(Self::from_ref).collect()
+    }
+}
+
+/// Klaim yang baru diajukan beserta foto buktinya.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct ClaimCreatedDto {
+    #[serde(flatten)]
+    pub(super) summary: ClaimSummaryDto,
+    /// Foto bukti yang dilampirkan saat pengajuan (boleh kosong).
+    pub(super) evidence: Vec<ClaimEvidenceDto>,
+}
+
+impl ClaimCreatedDto {
+    pub(super) fn from_view(v: SubmittedClaim) -> Result<Self, DtoError> {
+        Ok(Self {
+            summary: ClaimSummaryDto::from_view(v.summary)?,
+            evidence: ClaimEvidenceDto::list(v.evidence)?,
+        })
     }
 }
 
@@ -158,6 +337,8 @@ pub(super) struct ClaimDetailDto {
     /// Keputusan Layanan Pelanggan/Super Admin; `null` selama klaim Diajukan.
     #[schema(required)]
     pub(super) decision: Option<ClaimDecisionDto>,
+    /// Foto bukti klaim, urut waktu dilampirkan.
+    pub(super) evidence: Vec<ClaimEvidenceDto>,
 }
 
 impl fmt::Debug for ClaimDetailDto {
@@ -188,6 +369,7 @@ impl ClaimDetailDto {
                     })
                 })
                 .transpose()?,
+            evidence: ClaimEvidenceDto::list(v.evidence)?,
         })
     }
 }
@@ -225,8 +407,28 @@ impl ClaimEligibilityDto {
 envelope_schema!(
     /// Bentuk dokumentasi respons pengajuan klaim.
     ClaimCreatedEnvelope {
-        data: ClaimSummaryDto,
+        data: ClaimCreatedDto,
         created
+    }
+);
+envelope_schema!(
+    /// Bentuk dokumentasi respons slot unggah foto bukti klaim.
+    ClaimEvidenceSlotEnvelope {
+        data: ClaimEvidenceSlotDto,
+        created
+    }
+);
+envelope_schema!(
+    /// Bentuk dokumentasi respons URL unduh foto bukti klaim.
+    ClaimEvidenceUrlEnvelope {
+        data: ClaimEvidenceUrlDto
+    }
+);
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar foto bukti klaim sesudah dilampirkan.
+    ClaimEvidenceListEnvelope {
+        items: ClaimEvidenceDto,
+        ClaimEvidenceList
     }
 );
 envelope_schema!(

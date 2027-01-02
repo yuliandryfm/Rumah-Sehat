@@ -12921,6 +12921,83 @@
         ]
       }
     },
+    "/backoffice/v1/identity-verifications/{identity_verification_request_id}/selfie-photo-url": {
+      "post": {
+        "tags": [
+          "identity-verification"
+        ],
+        "summary": "URL unduh swafoto pemilik akun memegang KTP berumur pendek (KEPUTUSAN-4007; US-201 AC1, AC6; ADR-018 butir 3).\nE-05 tercatat sebelum URL terbit; gagal mencatat = tidak ada URL.",
+        "operationId": "identity_verification_selfie_photo_url",
+        "parameters": [
+          {
+            "name": "identity_verification_request_id",
+            "in": "path",
+            "description": "ID permintaan verifikasi (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "URL unduh berumur pendek.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentPhotoEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pengajuan tidak ada, tanpa swafoto, atau berkas tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/manual-settlement-cases": {
       "get": {
         "tags": [
@@ -18533,7 +18610,7 @@
         "tags": [
           "payment-refund"
         ],
-        "summary": "Dana pasien yang masuk tetapi tidak menjadi pembayaran pesanan (RF-12, RF-13, RF-14), terbaru dulu, berpaginasi\ncursor (TD-1205). Sampai mesin refund ada, Keuangan mengembalikan dana ini secara manual lewat payment gateway\n(KEPUTUSAN-2029); antrean tidak mencatat penyelesaian.",
+        "summary": "Dana pasien yang masuk tetapi tidak menjadi pembayaran pesanan (RF-12, RF-13, RF-14), terbaru dulu, berpaginasi\ncursor (TD-1205), masing-masing dengan refund-nya bila sudah dibuat (US-806). RF-12/RF-13 di-refund otomatis; RF-14\nmenunggu Keuangan dalam PB-16 (`POST .../{payment_receipt_id}/refund`) atau dibuat otomatis sesudahnya.",
         "operationId": "patient_refund_queue_list",
         "parameters": [
           {
@@ -18603,6 +18680,83 @@
           },
           "422": {
             "description": "1001: parameter tidak valid (kasus, cursor, atau jumlah item).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/patient-refund-queue/{payment_receipt_id}/refund": {
+      "post": {
+        "tags": [
+          "payment-refund"
+        ],
+        "summary": "Keuangan membuat refund seluruh dana atas satu dana pasien di antrean (RF-14 nominal berbeda dalam PB-16, US-802 AC3;\njuga RF-12/RF-13 yang belum punya refund). Kasus diturunkan dari penilaian dana. Refund lahir \"Diproses\" (E-08),\npasien diberi tahu, dan pekerja refund mengeksekusinya. Dana yang sudah punya refund = refund itu dengan\n`replayed: true` tanpa efek. Tanpa badan permintaan.",
+        "operationId": "patient_refund_queue_refund_create",
+        "parameters": [
+          {
+            "name": "payment_receipt_id",
+            "in": "path",
+            "description": "ID penerimaan dana (UUID) dari antrean.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Refund dibuat (atau sudah ada sebelumnya, `replayed`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptRefundEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: dana tidak ada di antrean (tidak dikenal atau sudah menjadi pembayaran pesanan).",
             "content": {
               "application/json": {
                 "schema": {
@@ -19761,6 +19915,92 @@
           },
           "422": {
             "description": "Keputusan tidak dikenal; penolakan tanpa kode alasan aktif atau keterangan; persetujuan dengan kode alasan atau keterangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/refund-claims/{claim_id}/evidence/{evidence_id}/download-url": {
+      "post": {
+        "tags": [
+          "refund-claim-admin"
+        ],
+        "summary": "URL unduh berumur pendek untuk satu foto bukti klaim (US-807 \"Audit: E-05 (membuka bukti)\", ADR-018 butir 3). Akses\ndicatat E-05 dengan subjek penerima layanan pesanan dan di-commit sebelum URL diterbitkan.",
+        "operationId": "backoffice_refund_claim_evidence_download_url",
+        "parameters": [
+          {
+            "name": "claim_id",
+            "in": "path",
+            "description": "ID klaim (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "evidence_id",
+            "in": "path",
+            "description": "ID foto bukti (UUID) dari `evidence` detail klaim.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "URL unduh diterbitkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimEvidenceUrlEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Layanan Pelanggan atau Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Klaim atau foto tidak ada, atau foto bukan milik klaim itu.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22180,7 +22420,8 @@
               "description",
               "refund_preview",
               "order_refunded",
-              "decision"
+              "decision",
+              "evidence"
             ],
             "properties": {
               "decision": {
@@ -22200,6 +22441,13 @@
                   "null"
                 ],
                 "description": "Alasan klaim dari pasien; `null` bila kunci datanya sudah dimusnahkan."
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ClaimEvidenceDto"
+                },
+                "description": "Foto bukti dari pasien (URL unduh diminta per foto; membuka foto dicatat E-05)."
               },
               "order_refunded": {
                 "type": "boolean",
@@ -24564,6 +24812,69 @@
           "rf_16",
           "rf_17"
         ]
+      },
+      "ClaimEvidenceDto": {
+        "type": "object",
+        "description": "Satu foto bukti klaim (URL unduh diminta terpisah per foto).",
+        "required": [
+          "id",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu foto dilampirkan."
+          },
+          "id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d"
+          }
+        }
+      },
+      "ClaimEvidenceUrlDto": {
+        "type": "object",
+        "description": "URL unduh foto bukti berumur pendek (ADR-018 butir 3). URL rahasia: `Debug` menyamarkannya.",
+        "required": [
+          "url",
+          "expires_at",
+          "mime_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "mime_type": {
+            "type": "string",
+            "example": "image/jpeg"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int32",
+            "example": 204800
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "ClaimEvidenceUrlEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons URL unduh foto bukti klaim.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ClaimEvidenceUrlDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
       },
       "ClaimRejectionReasonDto": {
         "type": "object",
@@ -33395,6 +33706,60 @@
           }
         }
       },
+      "ReceiptRefundDto": {
+        "type": "object",
+        "description": "Refund yang dibuat (atau sudah ada) atas satu dana.",
+        "required": [
+          "refund_id",
+          "refund_case",
+          "status",
+          "amount_idr",
+          "status_changed_at",
+          "replayed"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nominal refund (Rupiah) = seluruh dana yang diterima."
+          },
+          "refund_case": {
+            "$ref": "#/components/schemas/RefundCaseDto"
+          },
+          "refund_id": {
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "`true` bila refund sudah ada sebelum permintaan ini (dibuat otomatis atau kiriman ulang); tanpa efek."
+          },
+          "status": {
+            "type": "string",
+            "description": "Status refund kini (lihat `RefundQueueRefundDto.status`).",
+            "example": "processing"
+          },
+          "status_changed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ReceiptRefundEnvelope": {
+        "type": "object",
+        "description": "Respons refund atas satu dana pasien.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ReceiptRefundDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "ReconciliationAttemptStatusDto": {
         "type": "string",
         "description": "Status percobaan saat diperiksa (sebelum rekonsiliasi mencatat dana).",
@@ -34467,6 +34832,17 @@
             "format": "date-time",
             "description": "Waktu dana dicatat Ruang Sehat (urutan antrean)."
           },
+          "refund": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RefundQueueRefundDto",
+                "description": "Refund atas dana ini bila sudah dibuat (otomatis untuk `rf_12`/`rf_13`, oleh Keuangan atau otomatis sesudah PB-16\nuntuk `rf_14`); `null` = belum ada refund."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "refund_case": {
             "$ref": "#/components/schemas/RefundCaseDto"
           }
@@ -34504,6 +34880,24 @@
             "type": "string",
             "description": "Status pesanan kini (kode PRD §3.6).",
             "example": "expired"
+          }
+        }
+      },
+      "RefundQueueRefundDto": {
+        "type": "object",
+        "description": "Refund atas satu dana di antrean.",
+        "required": [
+          "refund_id",
+          "status"
+        ],
+        "properties": {
+          "refund_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "Status refund: `processing` (Diproses), `succeeded` (Berhasil), `failed` (Gagal), `needs_review` (Perlu dicek).",
+            "example": "processing"
           }
         }
       },
@@ -36691,7 +37085,8 @@
           "can_decide",
           "requested_by_you",
           "relationship",
-          "account_owner"
+          "account_owner",
+          "has_selfie"
         ],
         "properties": {
           "account_owner": {
@@ -36733,6 +37128,10 @@
           "full_name": {
             "type": "string",
             "example": "Pasien Sintetis"
+          },
+          "has_selfie": {
+            "type": "boolean",
+            "description": "Pengajuan memuat swafoto pemilik akun memegang KTP (KEPUTUSAN-4007); fotonya dibuka lewat\n`POST .../selfie-photo-url`. Verifikator memastikan wajah di swafoto sama dengan foto KTP dan KTP yang dipegang\nadalah KTP yang diajukan. Wajib bagi akun yang terhubung ke perusahaan; `false` tidak menghalangi keputusan."
           },
           "identity_verification_request_id": {
             "type": "string",

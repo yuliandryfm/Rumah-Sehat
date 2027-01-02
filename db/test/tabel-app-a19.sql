@@ -179,6 +179,7 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('refund', 'tg_refund_claim_guard'),  -- US-807 AC3, refund atas klaim hanya untuk klaim Disetujui (DD A14.1)
                                              ('claim_status_event', 'tg_claim_status_event_chain'),  -- US-807 AC3-AC4, rantai versi dan transisi riwayat klaim (AB-36, DD A14.7)
                                              ('claim_escalation', 'tg_claim_escalation_guard'),  -- US-807 AC5, eskalasi hanya klaim Diajukan lewat PB-05 (AB-33, DD A14.10)
+                                             ('claim_evidence', 'tg_claim_evidence_guard'),  -- US-807 AC1 TD-2892, foto bukti berwadah klaim milik pengaju selama Diajukan (ADR-018, DD A14.9)
                                              ('partner_obligation_status_event', 'tg_partner_obligation_status_event_chain'),  -- US-808 AC5, rantai versi Terbuka -> Selesai
                                              ('partner_obligation_state', 'tg_partner_obligation_state_forward_only'),  -- US-808, proyeksi kewajiban maju saja
                                              ('partner_obligation_reversal_request', 'tg_po_rev_req_guard'),  -- TD-2740, pengajuan pembalikan Selesai di kunci proyeksi, satu menunggu, pengaju Keuangan

@@ -67,6 +67,12 @@ impl ClaimCase {
     pub(super) fn parse(v: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|c| c.as_str() == v)
     }
+
+    /// Foto bukti wajib minimal satu saat pengajuan: hanya RF-10 barang rusak, tidak sesuai, atau kurang (US-807 AC1,
+    /// US-705 AC2, DD A14.9). Kasus lain boleh tanpa foto.
+    pub(super) const fn requires_photo(self) -> bool {
+        matches!(self, Self::Rf10)
+    }
 }
 
 /// Status klaim (DD §3.6 "Klaim": Diajukan, Disetujui, Ditolak).
@@ -339,6 +345,14 @@ mod tests {
         WorkdayEntry {
             date: d,
             is_workday,
+        }
+    }
+
+    // trace: US-807 AC1 (foto wajib untuk RF-10), DD A14.9
+    #[test]
+    fn only_rf10_requires_a_photo() {
+        for c in ClaimCase::ALL {
+            assert_eq!(c.requires_photo(), c == ClaimCase::Rf10, "{c:?}");
         }
     }
 

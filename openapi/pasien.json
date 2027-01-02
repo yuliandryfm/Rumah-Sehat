@@ -440,7 +440,7 @@
         "tags": [
           "identity"
         ],
-        "summary": "Pengajuan NIK dan foto KTP (US-106 AC1, AC2, AC4, AC5). Status menjadi \"Menunggu verifikasi\";\nverifikasi dilakukan manual oleh admin.",
+        "summary": "Pengajuan NIK dan foto KTP (US-106 AC1, AC2, AC4, AC5). Status menjadi \"Menunggu verifikasi\";\nverifikasi dilakukan manual oleh admin. Pemilik akun dapat menyertakan swafoto memegang KTP\n(`selfie_upload_slot_id`); wajib bagi akun yang terhubung ke perusahaan agar hasil lab lengkap program perusahaan\ndapat dirilis (KEPUTUSAN-4007).",
         "operationId": "identity_submission_create",
         "parameters": [
           {
@@ -557,7 +557,7 @@
             }
           },
           "422": {
-            "description": "NIK bukan 16 digit angka (1001), slot tidak valid, atau berkas belum diunggah.",
+            "description": "NIK bukan 16 digit angka (1001), slot tidak valid, atau berkas belum diunggah. `selfie_upload_slot_id` (1001): `not_allowed` bila penerima layanan bukan pemilik akun, `same_as_document` bila sama dengan `upload_slot_id` (KEPUTUSAN-4007).",
             "content": {
               "application/json": {
                 "schema": {
@@ -6486,7 +6486,7 @@
         "tags": [
           "identity"
         ],
-        "summary": "Slot unggah foto KTP untuk akun pemanggil (US-106 AC3). Berkas diunggah langsung ke object storage,\nlalu dikirim bersama NIK lewat `identity-submissions`.",
+        "summary": "Slot unggah foto KTP untuk akun pemanggil (US-106 AC3). Berkas diunggah langsung ke object storage,\nlalu dikirim bersama NIK lewat `identity-submissions`. Swafoto memegang KTP (KEPUTUSAN-4007) memakai slot kedua\ndari endpoint yang sama, dengan jenis dan batas ukuran yang sama.",
         "operationId": "identity_ktp_upload_slot_create",
         "requestBody": {
           "content": {
@@ -7923,6 +7923,122 @@
         ]
       }
     },
+    "/patient/v1/refund-claim-evidence-upload-slots": {
+      "post": {
+        "tags": [
+          "refund-claim"
+        ],
+        "summary": "Slot unggah foto bukti klaim (US-807 AC1; ADR-018): URL bertanda tangan berumur pendek ke object storage. Foto baru\nterlampir setelah ID slot disebut di pengajuan klaim atau di `POST /patient/v1/refund-claims/{claim_id}/evidence` (isi\ndiperiksa: JPG/PNG, metadata dibuang).",
+        "operationId": "refund_claim_evidence_upload_slot",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimEvidenceSlotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Slot unggah diterbitkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimEvidenceSlotEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun belum memiliki data pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Ukuran melebihi 5 MiB, atau badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Jenis bukan image/jpeg atau image/png, atau badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Batas slot unggah foto bukti per jam tercapai (1006).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/refund-claims": {
       "get": {
         "tags": [
@@ -8060,7 +8176,7 @@
             }
           },
           "404": {
-            "description": "Akun belum memiliki data pasien, atau pesanan tidak ada atau milik akun lain (KU-03).",
+            "description": "Akun belum memiliki data pasien, pesanan tidak ada atau milik akun lain (KU-03), atau slot foto bukti tidak dikenal, milik akun lain, kedaluwarsa, atau sudah dipakai.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8080,7 +8196,7 @@
             }
           },
           "413": {
-            "description": "Badan permintaan terlalu besar.",
+            "description": "Badan permintaan terlalu besar, atau foto bukti melebihi 5 MiB.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8090,7 +8206,7 @@
             }
           },
           "415": {
-            "description": "Badan bukan JSON.",
+            "description": "Badan bukan JSON, atau isi foto bukti bukan JPG/PNG.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8100,7 +8216,7 @@
             }
           },
           "422": {
-            "description": "ID pesanan bukan UUID, kasus klaim tidak dikenal, atau alasan tidak valid (1-2000 karakter).",
+            "description": "ID pesanan bukan UUID, kasus klaim tidak dikenal, alasan tidak valid (1-2000 karakter), atau ID slot foto bukti tidak valid (lebih dari 5, berulang, bukan UUID; wajib untuk `rf_10`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -8168,6 +8284,209 @@
           },
           "404": {
             "description": "Klaim tidak ada atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/refund-claims/{claim_id}/evidence": {
+      "post": {
+        "tags": [
+          "refund-claim"
+        ],
+        "summary": "Melampirkan foto bukti ke klaim milik pemanggil yang masih Diajukan (US-807 AC1). Jawaban = seluruh foto bukti klaim.",
+        "operationId": "refund_claim_evidence_add",
+        "parameters": [
+          {
+            "name": "claim_id",
+            "in": "path",
+            "description": "ID klaim (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddClaimEvidenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Foto terlampir; seluruh foto bukti klaim.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimEvidenceListEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Klaim tidak ada atau bukan milik akun ini (KU-03), atau slot foto tidak dikenal, milik akun lain, kedaluwarsa, atau sudah dipakai.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3204: klaim sudah diputuskan; foto bukti tidak dapat ditambah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Foto melebihi 5 MiB, atau badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Isi foto bukan JPG/PNG, atau badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "ID slot kosong, bukan UUID, berulang, atau total foto klaim melebihi 5.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/refund-claims/{claim_id}/evidence/{evidence_id}/download-url": {
+      "post": {
+        "tags": [
+          "refund-claim"
+        ],
+        "summary": "URL unduh berumur pendek untuk satu foto bukti di klaim milik pemanggil (ADR-018 butir 3). Klaim pasien lain atau foto\nyang bukan milik klaim itu dijawab 404 yang sama (KU-03).",
+        "operationId": "refund_claim_evidence_download_url",
+        "parameters": [
+          {
+            "name": "claim_id",
+            "in": "path",
+            "description": "ID klaim (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "evidence_id",
+            "in": "path",
+            "description": "ID foto bukti (UUID) dari `evidence` detail klaim.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "URL unduh diterbitkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimEvidenceUrlEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Klaim atau foto tidak ada atau bukan milik akun ini (KU-03).",
             "content": {
               "application/json": {
                 "schema": {
@@ -8864,6 +9183,25 @@
   },
   "components": {
     "schemas": {
+      "AddClaimEvidenceRequest": {
+        "type": "object",
+        "description": "Melampirkan foto bukti ke klaim yang masih Diajukan (US-807 AC1).",
+        "required": [
+          "evidence_upload_slot_ids"
+        ],
+        "properties": {
+          "evidence_upload_slot_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ID slot foto bukti yang sudah diunggah (1-5; total foto per klaim paling banyak 5, tanpa duplikat).",
+            "maxItems": 5,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "AddFamilyMemberRequest": {
         "type": "object",
         "description": "Tambah anggota keluarga (US-108 AC1, AC2). `Debug` manual tanpa nilai (NIK dan data pribadi).",
@@ -9273,6 +9611,29 @@
           "rf_17"
         ]
       },
+      "ClaimCreatedDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ClaimSummaryDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "evidence"
+            ],
+            "properties": {
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ClaimEvidenceDto"
+                },
+                "description": "Foto bukti yang dilampirkan saat pengajuan (boleh kosong)."
+              }
+            }
+          }
+        ],
+        "description": "Klaim yang baru diajukan beserta foto buktinya."
+      },
       "ClaimCreatedEnvelope": {
         "type": "object",
         "description": "Bentuk dokumentasi respons pengajuan klaim.",
@@ -9282,7 +9643,7 @@
         ],
         "properties": {
           "data": {
-            "$ref": "#/components/schemas/ClaimSummaryDto"
+            "$ref": "#/components/schemas/ClaimCreatedDto"
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
@@ -9335,7 +9696,8 @@
             "type": "object",
             "required": [
               "description",
-              "decision"
+              "decision",
+              "evidence"
             ],
             "properties": {
               "decision": {
@@ -9355,6 +9717,13 @@
                   "null"
                 ],
                 "description": "Alasan klaim; `null` bila kunci datanya sudah dimusnahkan sesuai retensi."
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ClaimEvidenceDto"
+                },
+                "description": "Foto bukti klaim, urut waktu dilampirkan."
               }
             }
           }
@@ -9433,6 +9802,206 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/ClaimEligibilityDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ClaimEvidenceDto": {
+        "type": "object",
+        "description": "Satu foto bukti klaim (URL unduh diminta terpisah per foto).",
+        "required": [
+          "id",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu foto dilampirkan."
+          },
+          "id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d"
+          }
+        }
+      },
+      "ClaimEvidenceList": {
+        "type": "object",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClaimEvidenceDto"
+            }
+          }
+        }
+      },
+      "ClaimEvidenceListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar foto bukti klaim sesudah dilampirkan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ClaimEvidenceList"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ClaimEvidenceNameValueDto": {
+        "type": "object",
+        "description": "Pasangan nama-nilai (field formulir POST atau header PUT); bagian dari tanda tangan URL unggah (rahasia berumur\npendek, tanpa `Debug`).",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "ClaimEvidenceSlotDto": {
+        "type": "object",
+        "description": "Slot unggah foto bukti yang diterbitkan. `url`, `fields`, dan `headers` rahasia berumur pendek: `Debug` manual\nmenyamarkannya.",
+        "required": [
+          "upload_slot_id",
+          "expires_at",
+          "method",
+          "url",
+          "fields",
+          "headers"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClaimEvidenceNameValueDto"
+            },
+            "description": "Field formulir (POST); kosong untuk PUT."
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClaimEvidenceNameValueDto"
+            },
+            "description": "Header wajib (PUT); kosong untuk POST."
+          },
+          "method": {
+            "$ref": "#/components/schemas/ClaimEvidenceUploadMethodDto"
+          },
+          "upload_slot_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "ClaimEvidenceSlotEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons slot unggah foto bukti klaim.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ClaimEvidenceSlotDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ClaimEvidenceSlotRequest": {
+        "type": "object",
+        "description": "Permintaan slot unggah foto bukti klaim.",
+        "required": [
+          "content_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "description": "Jenis yang dinyatakan: `image/jpeg` atau `image/png` (isi tetap diperiksa setelah unggah).",
+            "example": "image/jpeg"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ukuran berkas (byte), maksimal 5.242.880 (KEPUTUSAN-08).",
+            "example": 204800,
+            "maximum": 5242880,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "ClaimEvidenceUploadMethodDto": {
+        "type": "string",
+        "description": "Cara unggah langsung ke object storage.",
+        "enum": [
+          "post",
+          "put"
+        ]
+      },
+      "ClaimEvidenceUrlDto": {
+        "type": "object",
+        "description": "URL unduh foto bukti berumur pendek (ADR-018 butir 3). URL rahasia: `Debug` menyamarkannya.",
+        "required": [
+          "url",
+          "expires_at",
+          "mime_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "mime_type": {
+            "type": "string",
+            "example": "image/jpeg"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int32",
+            "example": 204800
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "ClaimEvidenceUrlEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons URL unduh foto bukti klaim.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ClaimEvidenceUrlDto"
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
@@ -12267,7 +12836,8 @@
         "required": [
           "status",
           "can_submit",
-          "can_cancel"
+          "can_cancel",
+          "selfie_included"
         ],
         "properties": {
           "can_cancel": {
@@ -12309,6 +12879,10 @@
             ],
             "description": "Kode alasan penolakan (hanya bila `rejected`, US-201 AC3).",
             "example": "photo_unreadable"
+          },
+          "selfie_included": {
+            "type": "boolean",
+            "description": "Pengajuan efektif memuat swafoto memegang KTP (KEPUTUSAN-4007). Bila akun terhubung ke perusahaan dan nilainya\n`false`, aplikasi meminta pengajuan ulang NIK + foto KTP + swafoto: hasil lab lengkap program perusahaan\nditahan sampai pengajuan dengan swafoto disetujui."
           },
           "status": {
             "$ref": "#/components/schemas/IdentityStatusDto"
@@ -12364,6 +12938,14 @@
             "maxLength": 16,
             "minLength": 16,
             "pattern": "^[0-9]{16}$"
+          },
+          "selfie_upload_slot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Swafoto pemilik akun memegang KTP-nya (KEPUTUSAN-4007): ID slot kedua dari endpoint slot foto KTP yang sama,\nberbeda dari `upload_slot_id`. Hanya untuk pemilik akun (anggota keluarga = `422`). Wajib bagi akun yang\nterhubung ke perusahaan: tanpa swafoto, hasil lab lengkap program perusahaan tidak dirilis ke akun ini walau\nidentitas disetujui. Boleh dikosongkan oleh akun lain.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d"
           },
           "upload_slot_id": {
             "type": "string",
@@ -15325,6 +15907,14 @@
             "description": "Alasan klaim (1-2000 karakter setelah dipangkas).",
             "maxLength": 2000,
             "minLength": 1
+          },
+          "evidence_upload_slot_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ID slot foto bukti yang sudah diunggah lewat `POST /patient/v1/refund-claim-evidence-upload-slots` (opsional,\npaling banyak 5, tanpa duplikat; wajib minimal satu untuk `rf_10`).",
+            "maxItems": 5
           },
           "patient_order_id": {
             "type": "string",

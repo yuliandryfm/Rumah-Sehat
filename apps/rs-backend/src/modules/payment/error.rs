@@ -102,6 +102,8 @@ impl ApiError for FeeSettingError {
 pub enum RefundQueueError {
     /// Bukan Keuangan walau lolos middleware (403 `2003`; pertahanan berlapis).
     Forbidden,
+    /// Penerimaan dana tidak ada atau sudah menjadi pembayaran pesanan (404 `3001`).
+    NotFound,
     /// Parameter kueri tidak valid (422 `1001`).
     Validation(Vec<FieldError>),
     /// PostgreSQL tidak tersedia (503 `9003`).
@@ -114,6 +116,7 @@ impl fmt::Display for RefundQueueError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Forbidden => f.write_str("tidak diizinkan"),
+            Self::NotFound => f.write_str("tidak ditemukan"),
             Self::Validation(_) => f.write_str("data tidak valid"),
             Self::Database => f.write_str("database tidak tersedia"),
             Self::Internal(what) => write!(f, "galat internal: {what}"),
@@ -127,6 +130,7 @@ impl ApiError for RefundQueueError {
     fn response_code(&self) -> ResponseCode {
         match self {
             Self::Forbidden => codes::FORBIDDEN,
+            Self::NotFound => codes::NOT_FOUND,
             Self::Validation(_) => codes::INVALID,
             Self::Database => codes::UNAVAILABLE,
             Self::Internal(_) => codes::INTERNAL,
@@ -516,6 +520,8 @@ pub enum ClaimError {
     OrderRefunded,
     /// Pemutus di luar wewenangnya: klaim tereskalasi hanya Super Admin, selainnya Layanan Pelanggan (409 `3242`, AB-33).
     DeciderNotPermitted,
+    /// Kuota slot unggah foto bukti per akun per jam tercapai (429 `1006`, TD-2892).
+    RateLimited,
     /// Database, keyring, PB-15/PB-05 tanpa nilai berlaku, atau dependensi belum terpasang (503 `9003`).
     Unavailable,
     /// Galat tak terduga (500 `9001`); sumbernya hanya untuk log.
@@ -535,6 +541,7 @@ impl fmt::Display for ClaimError {
             Self::AlreadyDecided => f.write_str("klaim sudah diputuskan"),
             Self::OrderRefunded => f.write_str("pesanan sudah punya refund lain"),
             Self::DeciderNotPermitted => f.write_str("klaim di luar wewenang pemutus"),
+            Self::RateLimited => f.write_str("batas laju"),
             Self::Unavailable => f.write_str("layanan tidak tersedia"),
             Self::Internal(what) => write!(f, "galat internal: {what}"),
         }
@@ -556,6 +563,7 @@ impl ApiError for ClaimError {
             Self::AlreadyDecided => codes::ALREADY_DECIDED,
             Self::OrderRefunded => codes::REFUND_CLAIM_ORDER_REFUNDED,
             Self::DeciderNotPermitted => codes::REFUND_CLAIM_DECIDER_NOT_PERMITTED,
+            Self::RateLimited => codes::RATE_LIMITED,
             Self::Unavailable => codes::UNAVAILABLE,
             Self::Internal(_) => codes::INTERNAL,
         }

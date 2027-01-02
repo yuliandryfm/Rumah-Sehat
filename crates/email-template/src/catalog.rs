@@ -327,6 +327,20 @@ pub fn admin_sensitive_role_granted() -> Notification {
     )
 }
 
+/// Klaim refund pasien melewati batas keputusan PB-05 tanpa keputusan dan dieskalasi ke Super Admin (US-807 AC5, AB-33;
+/// kejadian `admin_refund_claim_escalated`, kanal email admin US-1003; TD-2894). Dikirim ke semua Super Admin aktif.
+/// Tanpa nomor pesanan, nama pasien, alasan klaim, nominal, atau nama rekanan: rinciannya dibaca di antrean klaim Back
+/// Office (E-05 saat membuka detail). Teks DRAF netral `[TIDAK DIKETAHUI]`; wajib diganti teks yang disetujui user
+/// sebelum production.
+pub fn admin_refund_claim_escalated() -> Notification {
+    Notification::with_button(
+        "Klaim refund terlambat diputuskan dan dieskalasi ke Super Admin",
+        "Klaim refund dieskalasi",
+        "Sebuah klaim refund pasien melewati batas waktu keputusan tanpa keputusan Layanan Pelanggan dan kini hanya dapat diputuskan oleh Super Admin. Buka antrean klaim refund di Back Office dan saring klaim tereskalasi untuk memeriksanya.",
+        ADMIN_BUTTON_LABEL,
+    )
+}
+
 /// Label tombol email tenaga kesehatan (US-1003, TD-1003); tujuannya `Branding::app_link` pekerja email tenaga
 /// kesehatan (`NOTICE_PRACTITIONER_APP_LINK`, aplikasi tenaga kesehatan), bukan aplikasi pasien.
 pub const PRACTITIONER_BUTTON_LABEL: &str = "Buka aplikasi tenaga kesehatan";
@@ -403,6 +417,7 @@ pub fn all() -> Vec<Notification> {
         lab_result_available(false),
         lab_result_available(true),
         admin_sensitive_role_granted(),
+        admin_refund_claim_escalated(),
         practitioner_verification_decision(true),
         practitioner_verification_decision(false),
         practitioner_consultation_booked(false),

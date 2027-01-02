@@ -95,6 +95,8 @@ test("KA-1: Super Admin mengundang admin Konten; akun tampil Undangan diproses l
   const dialog = superAdmin.getByRole("dialog", { name: "Tambah admin" });
   await dialog.getByRole("button", { name: "Kirim undangan" }).click();
   await expect(dialog.getByText("Masukkan alamat email kerja yang valid.")).toBeVisible();
+  // TD-2898: galat sisi klien memindahkan fokus ke isian bergalat pertama.
+  await expect(dialog.getByLabel("Email kerja")).toBeFocused();
   await foto(superAdmin, "20-tambah-admin-galat");
   await dialog.getByLabel("Email kerja").fill(akunUndangan.email);
   await dialog.getByLabel("Nama lengkap").fill(NAMA);

@@ -49,7 +49,9 @@ function tidakHadirDari(galat: Gagal, kirim: readonly string[]): readonly string
  * Sebelum disimpan, pilihan ditinjau di panel konfirmasi karena ringkasan menyangkut data kesehatan. Aturan status, hari
  * pelaksanaan (`3292`, `3293`), dan syarat Hadir (`422` `not_attended`) tetap di server. Sebelum hari pelaksanaan jadwal
  * berlaku (jadwal diundur sesudah sebagian peserta hadir), peserta yang sudah tercatat Hadir tetap dapat diberi
- * kesimpulan (KEPUTUSAN-4032); panel hanya menyatakan "belum dapat dicatat" bila belum ada peserta Hadir.
+ * kesimpulan (KEPUTUSAN-4032); panel hanya menyatakan "belum dapat dicatat" bila belum ada peserta Hadir. Ada tidaknya
+ * peserta Hadir dinilai dari hitungan server untuk seluruh pesanan (`counts.attended`), bukan dari halaman yang sudah
+ * dimuat (TD-2897).
  */
 export function RingkasanHasilPesananKorporat({ klien, pesananId, versiKehadiran = 0 }: RingkasanHasilPesananKorporatProps) {
   const [daftar, setDaftar] = useState<DaftarKehadiran | null>(null);
@@ -94,6 +96,8 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId, versiKehadiran
       return;
     }
     // Peserta yang dihapus di tengah penelusuran muncul lagi tanpa nama; yang lama dibuang (TD-2321).
+    // Hitungan seluruh pesanan ikut diperbarui dari halaman terbaru (TD-2897, review bo37).
+    setDaftar(h.data);
     setButir((b) => gabungHalaman(b, h.data.items, (p) => p.participant_ref));
     setLanjut(h.data.has_more ? h.data.next_cursor : null);
   };
@@ -168,7 +172,10 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId, versiKehadiran
     label: p.label,
     n: perubahan.filter((x) => x.kesimpulan === p.value).length,
   })).filter((x) => x.n > 0);
-  const tanpaHadir = butir.length > 0 && lanjut === null && !butir.some(hadir);
+  // Seluruh pesanan, bukan hanya halaman yang sudah dimuat (TD-2897).
+  const adaHadir = (daftar?.counts.attended ?? 0) > 0 || butir.some(hadir);
+  const tanpaHadir = butir.length > 0 && !adaHadir;
+  const hadirBelumDimuat = adaHadir && lanjut !== null && !butir.some(hadir);
 
   return (
     <section className="bo-panel" aria-labelledby="judul-ringkasan-hasil-bo">
@@ -187,7 +194,12 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId, versiKehadiran
           <p className="bo-sub">
             Kesimpulan yang sudah tercatat tidak ditampilkan di sini. Memilih lagi untuk peserta yang sama menggantikan kesimpulan yang berlaku.
           </p>
-          {daftar.recordable || butir.some(hadir) ? null : (
+          {hadirBelumDimuat ? (
+            <Alert variant="info" title="Peserta Hadir ada di halaman berikutnya">
+              Pilih Tampilkan lebih banyak untuk menemukan peserta yang tercatat Hadir.
+            </Alert>
+          ) : null}
+          {daftar.recordable || adaHadir ? null : (
             <Alert variant="info" title="Ringkasan belum dapat dicatat">
               Ringkasan hasil dapat dicatat mulai hari pelaksanaan pesanan.
             </Alert>
@@ -284,7 +296,7 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId, versiKehadiran
                 Tampilkan lebih banyak
               </Button>
             )}
-            {(daftar.recordable && !tanpaHadir) || (!daftar.recordable && butir.some(hadir)) ? (
+            {(daftar.recordable && !tanpaHadir) || (!daftar.recordable && adaHadir) ? (
               <Button
                 disabled={perubahan.length === 0 || sibuk}
                 onClick={(e) => {

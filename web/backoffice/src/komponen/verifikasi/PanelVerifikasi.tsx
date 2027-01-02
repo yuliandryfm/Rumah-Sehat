@@ -48,7 +48,7 @@ function dokumen(t: string): string {
  * diminta eksplisit (E-05 tercatat sebelum URL terbit). URL hanya di memori komponen: tidak ditulis ke
  * storage, tidak dicatat, `referrerPolicy="no-referrer"`, dan dilepas saat kedaluwarsa atau panel ditutup.
  */
-function FotoDokumenView({ foto, jenis, onKedaluwarsa }: { foto: FotoDokumen; jenis: string; onKedaluwarsa: () => void }) {
+function FotoDokumenView({ foto, alt, onKedaluwarsa }: { foto: FotoDokumen; alt: string; onKedaluwarsa: () => void }) {
   const [gagalMuat, setGagalMuat] = useState(false);
   const kedaluwarsa = useRef(onKedaluwarsa);
   kedaluwarsa.current = onKedaluwarsa;
@@ -72,7 +72,7 @@ function FotoDokumenView({ foto, jenis, onKedaluwarsa }: { foto: FotoDokumen; je
     <img
       className="bo-foto"
       src={foto.url}
-      alt={`Foto ${dokumen(jenis)} pengajuan`}
+      alt={alt}
       referrerPolicy="no-referrer"
       onError={() => { setGagalMuat(true); }}
     />
@@ -121,6 +121,8 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [galatPanel, setGalatPanel] = useState<Gagal | null>(null);
   const [foto, setFoto] = useState<FotoDokumen | null>(null);
+  /** Swafoto memegang KTP (KEPUTUSAN-4007), dibuka bersama foto dokumen bila pengajuan memuatnya. */
+  const [swafoto, setSwafoto] = useState<FotoDokumen | null>(null);
   const [sibuk, setSibuk] = useState(false);
   const [kodeAlasan, setKodeAlasan] = useState("");
   const [keterangan, setKeterangan] = useState("");
@@ -135,6 +137,7 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
     setBukaId(null);
     setDetail(null);
     setFoto(null);
+    setSwafoto(null);
     setGalatPanel(null);
     setKodeAlasan("");
     setKeterangan("");
@@ -182,17 +185,26 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
     setDetail(h.data);
   };
 
+  /** Foto dokumen, dan swafoto bila ada, dibuka berdampingan supaya wajah dapat dicocokkan (setiap pembukaan E-05). */
   const tampilkanFoto = async () => {
     if (bukaId === null) return;
     setSibuk(true);
     const h = await api.fotoUrl(bukaId);
+    const s = detail?.has_selfie === true ? await api.swafotoUrl(bukaId) : null;
     setSibuk(false);
     if (!h.ok) {
       setGalatPanel(h);
       return;
     }
+    // Swafoto wajib tampil bila disertakan: gagal memuatnya tidak boleh terlihat seperti pengajuan tanpa swafoto,
+    // jadi foto KTP juga tidak ditampilkan dan tombol "Tampilkan" tetap ada untuk diulang.
+    if (s?.ok === false) {
+      setGalatPanel(s);
+      return;
+    }
     setGalatPanel(null);
     setFoto(h.data);
+    setSwafoto(s?.ok === true ? s.data : null);
   };
 
   /** Galat keputusan: kode 409 punya perilaku khusus; sisanya tampil sebagai pesan di panel. */
@@ -330,17 +342,44 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
         <div className="bo-verif bo-verif--keputusan">
           <section className="bo-kartu bo-penampil" aria-label="Foto dokumen">
             <div className="bo-penampil__kepala">
-              <h2>{detail === null ? "Foto dokumen" : `Foto ${LABEL_DOKUMEN_PANJANG[detail.document_type] ?? dokumen(detail.document_type)}`}</h2>
+              <h2>
+                {detail === null
+                  ? "Foto dokumen"
+                  : `Foto ${LABEL_DOKUMEN_PANJANG[detail.document_type] ?? dokumen(detail.document_type)}${detail.has_selfie ? " dan swafoto" : ""}`}
+              </h2>
             </div>
             <div className="bo-penampil__kanvas">
               {detail === null ? (
                 galatPanel === null ? <Card loading aria-label="Memuat detail" /> : null
               ) : foto === null ? (
                 <Button variant="secondary" loading={sibuk} onClick={() => void tampilkanFoto()}>
-                  Tampilkan foto dokumen
+                  {detail.has_selfie ? "Tampilkan foto KTP dan swafoto" : "Tampilkan foto dokumen"}
                 </Button>
+              ) : swafoto === null ? (
+                <FotoDokumenView
+                  foto={foto}
+                  alt={`Foto ${dokumen(detail.document_type)} pengajuan`}
+                  onKedaluwarsa={() => { setFoto(null); setSwafoto(null); }}
+                />
               ) : (
-                <FotoDokumenView foto={foto} jenis={detail.document_type} onKedaluwarsa={() => { setFoto(null); }} />
+                <div className="bo-foto-pasangan">
+                  <figure>
+                    <FotoDokumenView
+                      foto={foto}
+                      alt={`Foto ${dokumen(detail.document_type)} pengajuan`}
+                      onKedaluwarsa={() => { setFoto(null); setSwafoto(null); }}
+                    />
+                    <figcaption>Foto KTP</figcaption>
+                  </figure>
+                  <figure>
+                    <FotoDokumenView
+                      foto={swafoto}
+                      alt="Swafoto pasien memegang KTP"
+                      onKedaluwarsa={() => { setFoto(null); setSwafoto(null); }}
+                    />
+                    <figcaption>Swafoto memegang KTP</figcaption>
+                  </figure>
+                </div>
               )}
             </div>
             <p className="bo-penampil__kaki">
@@ -364,6 +403,16 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
                   )}
                   <dt>Dokumen</dt>
                   <dd>{dokumen(detail.document_type)}</dd>
+                  {detail.is_account_owner && detail.document_type === "ktp" ? (
+                    <>
+                      <dt>Swafoto</dt>
+                      <dd>
+                        <Badge tone={detail.has_selfie ? "success" : "neutral"}>
+                          {detail.has_selfie ? "Disertakan" : "Tidak disertakan"}
+                        </Badge>
+                      </dd>
+                    </>
+                  ) : null}
                   <dt>Tanggal lahir</dt>
                   <dd>{formatTanggal(detail.birth_date)}</dd>
                   <dt>Jenis kelamin</dt>
@@ -382,6 +431,18 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
                 {detail.account_owner === null ? null : (
                   <PemilikAkun pemilik={detail.account_owner} />
                 )}
+                {detail.has_selfie ? (
+                  <p className="bo-cek">
+                    <Icon name="shield" size={16} />
+                    <span>
+                      Pastikan wajah di swafoto sama dengan foto di KTP, dan KTP yang dipegang adalah KTP yang diajukan. Kalau tidak sesuai, tolak dengan alasan Lainnya dan tulis keterangannya.
+                    </span>
+                  </p>
+                ) : detail.is_account_owner && detail.document_type === "ktp" ? (
+                  <p className="bo-bantu">
+                    Pengajuan tanpa swafoto tetap dapat disetujui untuk layanan biasa. Hasil lab program perusahaan tidak dirilis ke akun ini sampai pasien mengajukan ulang dengan swafoto.
+                  </p>
+                ) : null}
                 {detail.document_type === "kk" ? (
                   <p className="bo-cek">
                     <Icon name="shield" size={16} />
@@ -447,7 +508,7 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
             ) : bisaMemutuskan ? (
               <>
                 <section className="bo-setuju">
-                  <Button variant="primary" loading={sibuk} disabled={galatPanel?.kode === KODE_NIK_TERPAKAI} onClick={() => void setujui()}>
+                  <Button variant="primary" loading={sibuk} disabled={galatPanel?.kode === KODE_NIK_TERPAKAI || (detail.has_selfie && swafoto === null)} onClick={() => void setujui()}>
                     <Icon name="shield" size={18} />
                     Setujui
                   </Button>

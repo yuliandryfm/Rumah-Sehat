@@ -23,12 +23,14 @@ use super::claim_domain::{
     self as domain, Actor, ClaimCase, ClaimRules, ClaimStatus, Unavailable, WORKDAY_LOOKAHEAD_DAYS,
     decision_due_at, normalize_description, rf07_deadline,
 };
+use super::claim_evidence::{self as evidence, EvidenceRef, MAX_EVIDENCE_PER_CLAIM};
 use super::claim_repo::{
     self as repo, ClaimHeader, ClaimStatusStore, EventDetails, NewClaim, RepoError,
 };
 use super::error::ClaimError;
 use crate::modules::ordering::api::{self as ordering, ClaimTarget, OrderingError};
-use crate::modules::platform::api::{self as platform, ParameterKey, ParameterUnit};
+use crate::modules::platform::api::ValidatedUpload;
+use crate::modules::platform::api::{self as platform, FileStorage, ParameterKey, ParameterUnit};
 use crate::modules::profile::api::{self as profile, ProfileError};
 use audit::{
     Actor as AuditActor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange,
@@ -45,6 +47,7 @@ use foundation::{Clock, Uuid, new_id};
 use sqlx::PgPool;
 use status_flow::TransitionError;
 use std::fmt;
+use std::sync::Arc;
 use time::{Duration, OffsetDateTime};
 
 const DEFAULT_PAGE_SIZE: i64 = 20;
@@ -67,6 +70,7 @@ pub(super) static REFUND_CLAIM_OBJECT: ObjectPolicy = ObjectPolicy::non_clinical
         FieldRule::value("refund_id"),
         FieldRule::value("escalated"),
         FieldRule::value("notification"),
+        FieldRule::value("evidence_count"),
     ],
 );
 
@@ -75,6 +79,8 @@ pub(super) struct Ctx<'a> {
     pub(super) pool: &'a PgPool,
     pub(super) clock: &'a dyn Clock,
     pub(super) keyring: &'a dyn DataKeyring,
+    /// Object storage foto bukti klaim (TD-2892, ADR-018).
+    pub(super) files: &'a FileStorage,
 }
 
 pub(super) fn repo_error(e: RepoError) -> ClaimError {
@@ -132,7 +138,7 @@ pub(super) fn audit_value(v: &str) -> Result<Value, ClaimError> {
 }
 
 /// Akun pasien beserta ID pasiennya; akun tanpa data pasien = `404`.
-async fn require_patient(ctx: &Ctx<'_>, p: &Principal) -> Result<Uuid, ClaimError> {
+pub(super) async fn require_patient(ctx: &Ctx<'_>, p: &Principal) -> Result<Uuid, ClaimError> {
     if p.account_type() != AccountType::Patient {
         return Err(ClaimError::NotFound);
     }
@@ -285,6 +291,8 @@ pub(super) struct SubmitInput<'a> {
     pub(super) order_id: Uuid,
     pub(super) claim_case: ClaimCase,
     pub(super) description: &'a str,
+    /// ID slot foto bukti yang sudah diunggah (TD-2892; belum diurai).
+    pub(super) evidence_slots: &'a [String],
 }
 
 impl fmt::Debug for SubmitInput<'_> {
@@ -292,6 +300,7 @@ impl fmt::Debug for SubmitInput<'_> {
         f.debug_struct("SubmitInput")
             .field("order_id", &self.order_id)
             .field("claim_case", &self.claim_case)
+            .field("evidence_slots", &self.evidence_slots.len())
             .finish_non_exhaustive()
     }
 }
@@ -312,18 +321,26 @@ pub(super) struct ClaimSummary {
     pub(super) decision_due_at: OffsetDateTime,
 }
 
-/// US-807 AC1-AC2: pasien mengajukan klaim RF-07 dengan alasan; klaim berstatus "Diajukan" dan batas keputusan PB-05
-/// dikembalikan. Pesanan yang sudah punya klaim = `3238`; di luar syarat atau batas pengajuan = `3237`; keduanya tanpa
-/// efek.
+/// Klaim yang baru diajukan beserta foto buktinya.
+#[derive(Debug, Clone)]
+pub(super) struct SubmittedClaim {
+    pub(super) summary: ClaimSummary,
+    pub(super) evidence: Vec<EvidenceRef>,
+}
+
+/// US-807 AC1-AC2: pasien mengajukan klaim RF-07 dengan alasan dan foto bukti opsional (wajib minimal satu untuk kasus
+/// [`ClaimCase::requires_photo`]); klaim berstatus "Diajukan" dan batas keputusan PB-05 dikembalikan. Pesanan yang sudah
+/// punya klaim = `3238`; di luar syarat atau batas pengajuan = `3237`; keduanya tanpa efek (foto tervalidasi dibuang).
 pub(super) async fn submit(
     ctx: &Ctx<'_>,
     principal: &Principal,
     input: SubmitInput<'_>,
-) -> Result<ClaimSummary, ClaimError> {
+) -> Result<SubmittedClaim, ClaimError> {
     let now = ctx.clock.now();
     let patient_id = require_patient(ctx, principal).await?;
     let description =
         normalize_description(input.description).map_err(|e| ClaimError::Validation(vec![e]))?;
+    let slots = evidence::parse_slots(input.evidence_slots, MAX_EVIDENCE_PER_CLAIM)?;
     let target = owned_target(ctx, principal, ROUTE_SUBMIT, patient_id, input.order_id).await?;
     // Pemeriksaan murah sebelum DEK dibuat (Transit): klaim ganda lalu syarat dan batas pengajuan.
     if repo::claim_of_order(ctx.pool, patient_id, target.order_id)
@@ -334,6 +351,14 @@ pub(super) async fn submit(
     }
     if input.claim_case != ClaimCase::Rf07 {
         return Err(ClaimError::NotAvailable);
+    }
+    // Foto wajib diperiksa sesudah kasus didukung (kasus yang belum didukung tetap 3237).
+    if input.claim_case.requires_photo() && slots.is_empty() {
+        return Err(ClaimError::Validation(vec![FieldError::new(
+            evidence::SLOT_FIELD,
+            "required",
+            "Kasus ini wajib melampirkan minimal satu foto bukti",
+        )]));
     }
     let pb15 = pb_15(ctx, now).await?;
     {
@@ -353,6 +378,58 @@ pub(super) async fn submit(
         ClaimError::Internal("client_ip_missing")
     })?;
 
+    // Foto divalidasi di luar transaksi (KEPUTUSAN-125) sesudah semua pemeriksaan murah; gagal sesudahnya = dibuang.
+    let photos = Arc::new(evidence::validate(ctx, principal.account_id(), &slots).await?);
+    let result = submit_validated(
+        ctx,
+        principal,
+        &input,
+        SubmitPlan {
+            now,
+            patient_id,
+            description,
+            target,
+            pb15,
+            decision_due_at,
+            ip,
+            photos: Arc::clone(&photos),
+        },
+    )
+    .await;
+    if result.is_err() {
+        evidence::discard_shared(ctx, photos).await;
+    }
+    result
+}
+
+/// Pengajuan yang sudah lolos pemeriksaan awal dan validasi foto.
+struct SubmitPlan {
+    now: OffsetDateTime,
+    patient_id: Uuid,
+    description: String,
+    target: ClaimTarget,
+    pb15: Duration,
+    decision_due_at: OffsetDateTime,
+    ip: std::net::IpAddr,
+    photos: Arc<Vec<ValidatedUpload>>,
+}
+
+async fn submit_validated(
+    ctx: &Ctx<'_>,
+    principal: &Principal,
+    input: &SubmitInput<'_>,
+    plan: SubmitPlan,
+) -> Result<SubmittedClaim, ClaimError> {
+    let SubmitPlan {
+        now,
+        patient_id,
+        description,
+        target,
+        pb15,
+        decision_due_at,
+        ip,
+        photos,
+    } = plan;
     let claim_id = new_id();
     let (key_row, key) = ctx
         .keyring
@@ -380,7 +457,9 @@ pub(super) async fn submit(
         Source::component(SourceComponent::PatientApp).ip(ip),
     );
     let actor = AuditActor::account(account_id, audit_code("patient")?, Vec::new());
-    in_audited_tx(ctx.pool, ctx.clock, move |conn| {
+    let evidence_count =
+        i64::try_from(photos.len()).map_err(|_| ClaimError::Internal("evidence_count"))?;
+    let evidence = in_audited_tx(ctx.pool, ctx.clock, move |conn| {
         Box::pin(async move {
             // Syarat diperiksa ulang dengan status pesanan dikunci: transisi pesanan menunggu transaksi ini.
             let locked = ordering::lock_claim_target_in_tx(&mut *conn, patient_id, order_id)
@@ -431,6 +510,9 @@ pub(super) async fn submit(
             )
             .await
             .map_err(transition_error)?;
+            // Bukti sesudah proyeksi "Diajukan" (penjaga tg_claim_evidence_guard memeriksanya).
+            let evidence =
+                evidence::record_in_tx(&mut *conn, account_id, claim_id, now, &photos).await?;
             let mut event = AuditEvent::new(
                 EventCode::E08,
                 audit_code("refund_claim_submitted")?,
@@ -453,17 +535,22 @@ pub(super) async fn submit(
                 None,
                 Some(Value::Uuid(order_id)),
             ))
+            .change(FieldChange::new(
+                "evidence_count",
+                None,
+                Some(Value::Int(evidence_count)),
+            ))
             .outcome(Outcome::success())
             .context(&audit_ctx);
             if let Some(cr) = care_recipient_id {
                 event = event.subject(Subject::care_recipient(cr));
             }
-            Ok(((), vec![event]))
+            Ok((evidence, vec![event]))
         })
     })
     .await
     .map_err(audited_error)?;
-    Ok(ClaimSummary {
+    let summary = ClaimSummary {
         id: claim_id,
         order_id,
         order_number: target.order_number,
@@ -474,7 +561,8 @@ pub(super) async fn submit(
         created_at: now,
         status_since: now,
         decision_due_at,
-    })
+    };
+    Ok(SubmittedClaim { summary, evidence })
 }
 
 /// Batas keputusan PB-05 klaim yang diajukan pada `submitted_at`: nilai PB-05 yang berlaku saat pengajuan dan kalender
@@ -619,6 +707,8 @@ pub(super) struct ClaimView {
     pub(super) description: Option<String>,
     /// Keputusan, bila klaim sudah diputuskan.
     pub(super) decision: Option<PatientDecision>,
+    /// Foto bukti klaim (TD-2892).
+    pub(super) evidence: Vec<EvidenceRef>,
 }
 
 impl fmt::Debug for ClaimView {
@@ -637,7 +727,7 @@ pub(super) async fn own_claim(
 ) -> Result<ClaimView, ClaimError> {
     let patient_id = require_patient(ctx, principal).await?;
     let Some(header) = repo::owned_claim(ctx.pool, claim_id, patient_id).await? else {
-        deny_foreign_claim(ctx, principal, claim_id).await?;
+        deny_foreign_claim(ctx, principal, ROUTE_DETAIL, claim_id).await?;
         return Err(ClaimError::NotFound);
     };
     let summary = summaries(ctx, patient_id, std::slice::from_ref(&header))
@@ -677,10 +767,12 @@ pub(super) async fn own_claim(
                 })
             }
         };
+    let evidence = evidence::evidence_of(ctx, claim_id).await?;
     Ok(ClaimView {
         summary,
         description,
         decision,
+        evidence,
     })
 }
 
@@ -699,9 +791,10 @@ pub(super) async fn reason_label(ctx: &Ctx<'_>, code: &str) -> Result<Option<Str
 
 /// Klaim yang ada tetapi milik pasien lain: penolakan dicatat E-05 hasil gagal (alasan klaim = data pribadi spesifik).
 /// Klaim yang tidak ada tidak dicatat. Jawaban tetap `404`.
-async fn deny_foreign_claim(
+pub(super) async fn deny_foreign_claim(
     ctx: &Ctx<'_>,
     principal: &Principal,
+    route: &str,
     claim_id: Uuid,
 ) -> Result<(), ClaimError> {
     let Some(order_id) = repo::claim_order(ctx.pool, claim_id).await? else {
@@ -712,7 +805,7 @@ async fn deny_foreign_claim(
         .map_err(ordering_error)?;
     let _ = visible_sensitive_object(
         principal,
-        ROUTE_DETAIL,
+        route,
         subject,
         |_| false,
         |care_recipient_id| SensitiveTarget {

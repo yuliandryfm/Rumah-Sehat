@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.created_at, r.patient_order_id, r.gateway_transaction_ref, r.amount_received_idr, r.received_at, r.outcome, a.gateway_provider, a.gateway_order_ref, a.payment_method_code, a.amount_idr AS attempt_amount_idr FROM app.payment_receipt r JOIN app.payment_attempt a ON a.id = r.payment_attempt_id WHERE r.outcome <> 'captured' AND ($1::text IS NULL OR r.outcome = $1) AND ($2::timestamptz IS NULL OR (r.created_at, r.id) < ($2, $3::uuid)) ORDER BY r.created_at DESC, r.id DESC LIMIT $4",
+  "query": "SELECT r.id, r.created_at, r.patient_order_id, r.gateway_transaction_ref, r.amount_received_idr, r.received_at, r.outcome, a.gateway_provider, a.gateway_order_ref, a.payment_method_code, a.amount_idr AS attempt_amount_idr, f.id AS \"refund_id?\", s.status AS \"refund_status?\" FROM app.payment_receipt r JOIN app.payment_attempt a ON a.id = r.payment_attempt_id LEFT JOIN app.refund f ON f.payment_receipt_id = r.id LEFT JOIN app.refund_state s ON s.refund_id = f.id WHERE r.outcome <> 'captured' AND ($1::text IS NULL OR r.outcome = $1) AND ($2::timestamptz IS NULL OR (r.created_at, r.id) < ($2, $3::uuid)) ORDER BY r.created_at DESC, r.id DESC LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -123,6 +123,28 @@
             "name": "amount_idr"
           }
         }
+      },
+      {
+        "ordinal": 11,
+        "name": "refund_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "refund",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "refund_status?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refund_state",
+            "name": "status"
+          }
+        }
       }
     ],
     "parameters": {
@@ -144,8 +166,10 @@
       false,
       false,
       false,
+      false,
+      false,
       false
     ]
   },
-  "hash": "28311eb79d6b91f3c763fda73f8aaed1047093dfc6a5fac028b05a37d33853b5"
+  "hash": "c5b584f6965fcd303f6a96e8a00e41a819e1c6164f64cda25882be6a82d280a1"
 }

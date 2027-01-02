@@ -442,3 +442,54 @@ pub(super) async fn refund_facts(
     .fetch_optional(conn)
     .await
 }
+
+/// Dana yang tidak menjadi pembayaran pesanan (RF-12/RF-13/RF-14) beserta refund-nya bila sudah ada.
+pub(super) struct UnconfirmedReceiptRow {
+    pub(super) receipt_id: Uuid,
+    pub(super) attempt_id: Uuid,
+    pub(super) patient_order_id: Uuid,
+    pub(super) amount_received_idr: i64,
+    pub(super) outcome: String,
+    pub(super) refund_id: Option<Uuid>,
+    pub(super) refund_status: Option<String>,
+    pub(super) refund_updated_at: Option<OffsetDateTime>,
+}
+
+/// Penerimaan dana `receipt_id` selain `captured` beserta refund-nya (paling banyak satu, `uq_refund_payment_receipt_id`);
+/// `None` bila tidak ada atau `captured`.
+pub(super) async fn unconfirmed_receipt(
+    conn: &mut PgConnection,
+    receipt_id: Uuid,
+) -> Result<Option<UnconfirmedReceiptRow>, sqlx::Error> {
+    sqlx::query_as!(
+        UnconfirmedReceiptRow,
+        r#"SELECT p.id AS receipt_id, p.payment_attempt_id AS attempt_id, p.patient_order_id, p.amount_received_idr,
+                  p.outcome, r.id AS "refund_id?", s.status AS "refund_status?",
+                  s.updated_at AS "refund_updated_at?"
+             FROM app.payment_receipt p
+             LEFT JOIN app.refund r ON r.payment_receipt_id = p.id
+             LEFT JOIN app.refund_state s ON s.refund_id = r.id
+            WHERE p.id = $1 AND p.outcome <> 'captured'"#,
+        receipt_id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Penerimaan dana bernominal berbeda (`amount_mismatch`, RF-14) yang belum punya refund, paling lama dulu, paling
+/// banyak `limit` (indeks parsial `ix_payment_receipt_outcome_created_at` + UQ refund per penerimaan).
+pub(super) async fn amount_mismatch_without_refund(
+    pool: &PgPool,
+    limit: i64,
+) -> Result<Vec<(Uuid, OffsetDateTime)>, sqlx::Error> {
+    sqlx::query!(
+        "SELECT p.id, p.received_at FROM app.payment_receipt p \
+          WHERE p.outcome = 'amount_mismatch' \
+            AND NOT EXISTS (SELECT 1 FROM app.refund r WHERE r.payment_receipt_id = p.id) \
+          ORDER BY p.received_at, p.id LIMIT $1",
+        limit,
+    )
+    .fetch_all(pool)
+    .await
+    .map(|rows| rows.into_iter().map(|r| (r.id, r.received_at)).collect())
+}

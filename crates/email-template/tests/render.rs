@@ -767,6 +767,36 @@ fn party(name: &str, email: &str) -> GrantParty {
     GrantParty::new(name, email).unwrap_or_else(|_| unreachable!())
 }
 
+// trace: US-807 AC5, AB-33 (klaim tereskalasi ke Super Admin), TD-2894 (kanal email admin US-1003, tombol ke Back
+// Office; tanpa nomor pesanan, nominal, atau rincian klaim)
+#[test]
+fn admin_refund_claim_escalated_email_points_to_back_office_without_claim_details() {
+    let n = catalog::admin_refund_claim_escalated();
+    assert!(catalog::all().contains(&n));
+    assert_eq!(n.button_label(), catalog::ADMIN_BUTTON_LABEL);
+    let r = render(&n, &Recipient::anonymous(), &branding());
+    assert_eq!(
+        r.subject,
+        "Klaim refund terlambat diputuskan dan dieskalasi ke Super Admin"
+    );
+    assert!(
+        r.text
+            .contains("Buka Back Office: https://app.example.test/buka")
+    );
+    assert!(r.text.contains("hanya dapat diputuskan oleh Super Admin"));
+    let hay = r.text.to_lowercase();
+    for banned in [
+        "rp ",
+        "idr",
+        "rs-",
+        "pesanan",
+        "alasan",
+        "rincian pemberian",
+    ] {
+        assert!(!hay.contains(banned), "{banned}");
+    }
+}
+
 fn grant_at() -> ScheduleTime {
     ScheduleTime::new(2026, 12, 22, 7, 30, ScheduleZone::Wib).unwrap_or_else(|_| unreachable!())
 }

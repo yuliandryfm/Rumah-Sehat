@@ -346,10 +346,16 @@ pub struct IdentityStatusView {
     pub can_submit: bool,
     /// Pengajuan yang menunggu dapat dibatalkan (US-106 AC5).
     pub can_cancel: bool,
+    /// Dokumen permintaan efektif memuat swafoto memegang KTP (KEPUTUSAN-4007). Akun yang terhubung ke perusahaan
+    /// dengan identitas "Disetujui" tanpa swafoto tetap ditahan di gerbang rilis hasil korporat sampai mengajukan ulang
+    /// dengan swafoto.
+    pub selfie_included: bool,
 }
 
 /// US-106: pengajuan NIK + foto KTP (slot unggah dari modul `platform`) untuk penerima layanan milik
-/// pemanggil. `route` = pola rute untuk security log.
+/// pemanggil. `selfie_upload_slot_id` = slot swafoto memegang KTP (KEPUTUSAN-4007), hanya untuk pemilik akun;
+/// opsional di sini, wajib untuk lolos gerbang rilis hasil lab peserta korporat. `route` = pola rute untuk security
+/// log.
 pub async fn submit_identity_document(
     services: &IdentityServices,
     principal: &Principal,
@@ -357,6 +363,7 @@ pub async fn submit_identity_document(
     care_recipient_id: Uuid,
     nik: &str,
     upload_slot_id: Uuid,
+    selfie_upload_slot_id: Option<Uuid>,
 ) -> Result<SubmissionAccepted, ProfileError> {
     service::submit(
         services,
@@ -364,7 +371,10 @@ pub async fn submit_identity_document(
         route,
         care_recipient_id,
         nik,
-        upload_slot_id,
+        service::SubmissionFiles {
+            document_slot: upload_slot_id,
+            selfie_slot: selfie_upload_slot_id,
+        },
     )
     .await
 }
@@ -617,6 +627,9 @@ pub struct VerifiedIdentity {
     pub full_name: String,
     /// Tanggal lahir (nilai yang disetujui).
     pub birth_date: time::Date,
+    /// Pengajuan yang disetujui memuat swafoto memegang KTP yang dilihat Verifikator (KEPUTUSAN-4007). Gerbang rilis
+    /// hasil lab peserta korporat mewajibkannya; layanan lain (US-107) tidak.
+    pub selfie_verified: bool,
 }
 
 impl fmt::Debug for VerifiedIdentity {
@@ -650,6 +663,7 @@ pub async fn verified_identities(
                 VerifiedIdentity {
                     full_name: r.full_name,
                     birth_date: r.birth_date,
+                    selfie_verified: r.selfie_verified,
                 },
             )
         })
@@ -736,6 +750,9 @@ pub struct VerificationDetailView {
     pub relationship: Option<&'static str>,
     /// Pemilik akun, hanya untuk pengajuan anggota keluarga (US-201 AC4).
     pub account_owner: Option<AccountOwnerView>,
+    /// Pengajuan memuat swafoto memegang KTP (KEPUTUSAN-4007); fotonya dibuka lewat
+    /// [`verification_selfie_photo_url`].
+    pub has_selfie: bool,
 }
 
 /// Data pemilik akun untuk pengajuan anggota keluarga (US-201 AC4): Verifikator mencocokkannya dengan baris orang
@@ -881,6 +898,17 @@ pub async fn verification_document_photo_url(
     request_id: Uuid,
 ) -> Result<DownloadTicket, ProfileError> {
     verification::document_photo_url(services, principal, route, request_id).await
+}
+
+/// KEPUTUSAN-4007 (US-201 AC1, AC6): URL unduh swafoto memegang KTP, dengan aturan akses dan audit yang sama dengan
+/// foto dokumen (E-05 dulu, `FileAccess::Staff`). Pengajuan tanpa swafoto = `404`.
+pub async fn verification_selfie_photo_url(
+    services: &IdentityServices,
+    principal: &Principal,
+    route: &str,
+    request_id: Uuid,
+) -> Result<DownloadTicket, ProfileError> {
+    verification::selfie_photo_url(services, principal, route, request_id).await
 }
 
 /// US-201 AC2, AC5, AC7: menyetujui pengajuan.

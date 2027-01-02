@@ -179,6 +179,24 @@ impl Env {
         assert_eq!(upload(&ticket.instruction, &bytes), 204);
         ticket.upload_slot_id
     }
+
+    /// Slot unggah foto identitas milik `account_id` yang berkasnya TIDAK pernah diunggah.
+    pub async fn empty_slot(&self, account_id: Uuid) -> Uuid {
+        create_upload_slot(
+            &self.pool,
+            self.clock.as_ref(),
+            &self.storage,
+            UploadSlotRequest {
+                owner_account_id: account_id,
+                purpose: UploadPurpose::KtpPhoto,
+                content_type: "image/jpeg".to_string(),
+                size_bytes: 1024,
+            },
+        )
+        .await
+        .unwrap()
+        .upload_slot_id
+    }
 }
 
 /// NIK sintetis 16 digit acak berawalan `99` (bukan kode wilayah nyata; data uji, coding-standards §7.2).

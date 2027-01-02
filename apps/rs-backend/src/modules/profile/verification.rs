@@ -12,7 +12,8 @@
 //!   lengkap = akses data sensitif oleh pihak selain subjek data, sehingga E-05 berhasil ditulis dan di-commit
 //!   **sebelum** NIK didekripsi dan dikirim; gagal mencatat = data tidak dikirim (coding-standards §4.4 butir 2).
 //! - Foto dokumen ([`document_photo_url`], AC1, AC6): URL unduh berumur pendek lewat modul `platform`
-//!   (`FileAccess::Staff`, F1-T30): E-05 di-commit sebelum URL terbit.
+//!   (`FileAccess::Staff`, F1-T30): E-05 di-commit sebelum URL terbit. Swafoto memegang KTP
+//!   ([`selfie_photo_url`], KEPUTUSAN-4007) dengan aturan yang sama.
 //! - Keputusan ([`approve`], [`reject`], AC2, AC3, AC3a, AC5, AC7): panggilan ke pihak luar (Transit untuk
 //!   membuka DEK NIK atau membuat DEK keterangan) dilakukan sebelum transaksi (KEPUTUSAN-125). Transaksi
 //!   teraudit mengunci baris penerima layanan (pengajuan, pembatalan, dan keputusan atas penerima layanan
@@ -262,6 +263,7 @@ pub(super) async fn detail(
             row.owner_birth_date,
             row.owner_identity_status.as_deref(),
         )?,
+        has_selfie: row.has_selfie,
     })
 }
 
@@ -312,6 +314,41 @@ pub(super) async fn document_photo_url(
         DownloadRequest {
             stored_file_id: target.file_id,
             purpose,
+            route,
+            access: FileAccess::Staff {
+                roles: VERIFIER_ROLES,
+                subject: Subject::care_recipient(target.care_recipient_id),
+            },
+        },
+    )
+    .await
+    .map_err(ProfileError::File)
+}
+
+/// KEPUTUSAN-4007 (US-201 AC1, AC6): URL unduh swafoto memegang KTP. Akses dan audit sama dengan foto dokumen: E-05
+/// di-commit modul `platform` sebelum URL terbit, hanya sub-peran Verifikator (`FileAccess::Staff`). Pengajuan tanpa
+/// swafoto = `404` seperti pengajuan yang tidak ada.
+pub(super) async fn selfie_photo_url(
+    s: &IdentityServices,
+    principal: &Principal,
+    route: &str,
+    request_id: Uuid,
+) -> Result<DownloadTicket, ProfileError> {
+    let ip = client_ip(principal, route)?;
+    let target = repo::decision_target(&s.pool, request_id)
+        .await?
+        .ok_or(ProfileError::NotFound)?;
+    let selfie = target.selfie_file_id.ok_or(ProfileError::NotFound)?;
+    let context = audit_context(principal, ip);
+    files::issue_download_url(
+        &s.pool,
+        s.clock.as_ref(),
+        &s.files,
+        principal,
+        &context,
+        DownloadRequest {
+            stored_file_id: selfie,
+            purpose: UploadPurpose::KtpSelfie,
             route,
             access: FileAccess::Staff {
                 roles: VERIFIER_ROLES,

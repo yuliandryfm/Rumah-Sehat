@@ -9,7 +9,10 @@ use super::claim_decision::{
     self as svc, ClaimDetail, DecideInput, DecisionOutcome, QueueFilter, QueueItem,
 };
 use super::claim_domain::{ClaimCase, ClaimStatus, Decision};
-use super::claim_dto::ClaimStatusDto;
+use super::claim_dto::{
+    ClaimEvidenceDto, ClaimEvidenceUrlDto, ClaimEvidenceUrlEnvelope, ClaimStatusDto,
+};
+use super::claim_evidence as evidence;
 use super::error::ClaimError;
 use super::policy;
 use crate::app::AppState;
@@ -41,7 +44,14 @@ pub(super) fn router() -> PolicyRouter<AppState> {
             policy::refund_claim_review(),
             routes!(admin_claim_rejection_reasons),
         )
+        .routes(
+            policy::refund_claim_review(),
+            routes!(admin_claim_evidence_url),
+        )
 }
+
+const EVIDENCE_URL_ROUTE: &str =
+    "/backoffice/v1/refund-claims/{claim_id}/evidence/{evidence_id}/download-url";
 
 // ---------------------------------------------------------------- DTO
 
@@ -181,6 +191,8 @@ pub(super) struct AdminClaimDetailDto {
     /// Keputusan; `null` selama Diajukan.
     #[schema(required)]
     decision: Option<AdminClaimDecisionDto>,
+    /// Foto bukti dari pasien (URL unduh diminta per foto; membuka foto dicatat E-05).
+    evidence: Vec<ClaimEvidenceDto>,
 }
 
 impl fmt::Debug for AdminClaimDetailDto {
@@ -214,6 +226,8 @@ impl AdminClaimDetailDto {
                     })
                 })
                 .transpose()?,
+            evidence: ClaimEvidenceDto::list(d.evidence)
+                .map_err(|_| ClaimError::Internal("timestamp_format"))?,
         })
     }
 }
@@ -325,6 +339,7 @@ fn ctx(state: &AppState) -> Result<Ctx<'_>, ClaimError> {
         keyring: state
             .refund_claim_keyring()
             .ok_or(ClaimError::Unavailable)?,
+        files: state.files(),
     })
 }
 
@@ -561,4 +576,46 @@ async fn admin_claim_rejection_reasons(
         })
         .collect();
     no_store(ApiSuccess(Success::list(data).with_correlation_id(cid)).into_response())
+}
+
+/// URL unduh berumur pendek untuk satu foto bukti klaim (US-807 "Audit: E-05 (membuka bukti)", ADR-018 butir 3). Akses
+/// dicatat E-05 dengan subjek penerima layanan pesanan dan di-commit sebelum URL diterbitkan.
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/refund-claims/{claim_id}/evidence/{evidence_id}/download-url",
+    tag = "refund-claim-admin",
+    operation_id = "backoffice_refund_claim_evidence_download_url",
+    security(("bearer" = [])),
+    params(
+        ("claim_id" = String, Path, description = "ID klaim (UUID)."),
+        ("evidence_id" = String, Path, description = "ID foto bukti (UUID) dari `evidence` detail klaim.")
+    ),
+    responses(
+        (status = 200, description = "URL unduh diterbitkan.", body = ClaimEvidenceUrlEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Layanan Pelanggan atau Super Admin.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Klaim atau foto tidak ada, atau foto bukan milik klaim itu.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn admin_claim_evidence_url(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path((raw_claim, raw_evidence)): Path<(String, String)>,
+) -> Response {
+    let id = tri!(&state, cid, path_id(&raw_claim));
+    let ev = tri!(&state, cid, path_id(&raw_evidence));
+    let c = tri!(&state, cid, ctx(&state));
+    let t = tri!(
+        &state,
+        cid,
+        evidence::staff_evidence_url(&c, &principal, EVIDENCE_URL_ROUTE, id, ev).await
+    );
+    let dto = tri!(
+        &state,
+        cid,
+        ClaimEvidenceUrlDto::from_ticket(t).map_err(|_| ClaimError::Internal("timestamp_format"))
+    );
+    no_store(ApiSuccess(Success::ok(dto).with_correlation_id(cid)).into_response())
 }

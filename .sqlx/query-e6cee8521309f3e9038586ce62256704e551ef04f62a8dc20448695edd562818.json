@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id AS \"request_id?\", r.trigger_type AS \"trigger_type?\", s.status AS \"status?\",\n                  e.reason_code AS \"reason_code?\", r.created_at AS \"submitted_at?\",\n                  cr.nik_last4 AS \"nik_last4?\", e.id AS \"event_id?\", e.note_enc AS \"note_enc?\",\n                  e.note_data_key_id AS \"note_data_key_id?\"\n           FROM app.care_recipient cr\n           LEFT JOIN app.identity_verification_request r ON r.id = cr.latest_verification_request_id\n           LEFT JOIN app.identity_verification_request_state s ON s.identity_verification_request_id = r.id\n           LEFT JOIN app.identity_verification_request_status_event e\n                  ON e.identity_verification_request_id = r.id AND e.version = s.version\n           WHERE cr.id = $1 AND cr.deleted_at IS NULL",
+  "query": "SELECT r.id AS \"request_id?\", r.trigger_type AS \"trigger_type?\", s.status AS \"status?\",\n                  e.reason_code AS \"reason_code?\", r.created_at AS \"submitted_at?\",\n                  cr.nik_last4 AS \"nik_last4?\", e.id AS \"event_id?\", e.note_enc AS \"note_enc?\",\n                  e.note_data_key_id AS \"note_data_key_id?\",\n                  (d.selfie_file_id IS NOT NULL) AS \"selfie_included!\"\n           FROM app.care_recipient cr\n           LEFT JOIN app.identity_verification_request r ON r.id = cr.latest_verification_request_id\n           LEFT JOIN app.identity_document d ON d.id = r.identity_document_id\n           LEFT JOIN app.identity_verification_request_state s ON s.identity_verification_request_id = r.id\n           LEFT JOIN app.identity_verification_request_status_event e\n                  ON e.identity_verification_request_id = r.id AND e.version = s.version\n           WHERE cr.id = $1 AND cr.deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -101,6 +101,12 @@
             "name": "note_data_key_id"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "selfie_included!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -117,8 +123,9 @@
       true,
       true,
       true,
-      true
+      true,
+      null
     ]
   },
-  "hash": "944940d7a9cb8b45a55a6bb3c9b203c21123abaca24ddfbf61211e35b872376d"
+  "hash": "e6cee8521309f3e9038586ce62256704e551ef04f62a8dc20448695edd562818"
 }

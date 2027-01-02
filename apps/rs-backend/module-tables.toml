@@ -253,6 +253,8 @@ tables = [
   "claim", "claim_status_event", "claim_state",
   # US-807 bagian 2: eskalasi klaim melewati batas keputusan PB-05 (DD A14.10, AB-33).
   "claim_escalation",
+  # US-807 sisa (TD-2892): foto bukti klaim (DD A14.9).
+  "claim_evidence",
 ]
 
 # Pemesanan (kode modul 06; US-402): pesanan pendaftaran klinik/lab, riwayat status, appointment, salinan harga

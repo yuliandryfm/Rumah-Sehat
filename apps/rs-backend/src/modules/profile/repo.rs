@@ -358,6 +358,9 @@ pub(super) struct NewIdentityDocument<'a> {
     pub(super) nik_last4: &'a str,
     pub(super) data_key_id: Uuid,
     pub(super) file_id: Uuid,
+    /// Swafoto pemilik akun memegang KTP (KEPUTUSAN-4007); hanya dokumen KTP (CHECK
+    /// `ck_identity_document_selfie_ktp_only`). `None` = pengajuan tanpa swafoto.
+    pub(super) selfie_file_id: Option<Uuid>,
 }
 
 pub(super) async fn insert_identity_document(
@@ -367,8 +370,8 @@ pub(super) async fn insert_identity_document(
     sqlx::query!(
         "INSERT INTO app.identity_document (id, created_by, updated_by, care_recipient_id, document_type, \
                                             nik_enc, nik_bidx, nik_bidx_key_version, nik_last4, \
-                                            data_key_id, file_id) \
-         VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                                            data_key_id, file_id, selfie_file_id) \
+         VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         d.id,
         d.created_by,
         d.care_recipient_id,
@@ -379,6 +382,7 @@ pub(super) async fn insert_identity_document(
         d.nik_last4,
         d.data_key_id,
         d.file_id,
+        d.selfie_file_id,
     )
     .execute(conn)
     .await
@@ -584,6 +588,8 @@ pub(super) struct StatusRow {
     pub(super) event_id: Option<Uuid>,
     pub(super) note_enc: Option<Vec<u8>>,
     pub(super) note_data_key_id: Option<Uuid>,
+    /// Dokumen permintaan efektif memuat swafoto memegang KTP (KEPUTUSAN-4007); `false` bila belum diunggah.
+    pub(super) selfie_included: bool,
 }
 
 pub(super) async fn identity_status(
@@ -595,9 +601,11 @@ pub(super) async fn identity_status(
         r#"SELECT r.id AS "request_id?", r.trigger_type AS "trigger_type?", s.status AS "status?",
                   e.reason_code AS "reason_code?", r.created_at AS "submitted_at?",
                   cr.nik_last4 AS "nik_last4?", e.id AS "event_id?", e.note_enc AS "note_enc?",
-                  e.note_data_key_id AS "note_data_key_id?"
+                  e.note_data_key_id AS "note_data_key_id?",
+                  (d.selfie_file_id IS NOT NULL) AS "selfie_included!"
            FROM app.care_recipient cr
            LEFT JOIN app.identity_verification_request r ON r.id = cr.latest_verification_request_id
+           LEFT JOIN app.identity_document d ON d.id = r.identity_document_id
            LEFT JOIN app.identity_verification_request_state s ON s.identity_verification_request_id = r.id
            LEFT JOIN app.identity_verification_request_status_event e
                   ON e.identity_verification_request_id = r.id AND e.version = s.version
@@ -614,6 +622,8 @@ pub(super) struct VerifiedIdentityRow {
     pub(super) care_recipient_id: Uuid,
     pub(super) full_name: String,
     pub(super) birth_date: time::Date,
+    /// Dokumen permintaan efektif memuat swafoto memegang KTP (KEPUTUSAN-4007).
+    pub(super) selfie_verified: bool,
 }
 
 /// Nama dan tanggal lahir YANG DIAJUKAN dan disetujui (salinan beku `identity_verification_request_identity` milik
@@ -629,11 +639,15 @@ pub(super) async fn verified_identities(
 ) -> Result<Vec<VerifiedIdentityRow>, RepoError> {
     sqlx::query_as!(
         VerifiedIdentityRow,
-        r#"SELECT cr.id AS care_recipient_id, v.full_name, v.birth_date
+        r#"SELECT cr.id AS care_recipient_id, v.full_name, v.birth_date,
+                  (d.selfie_file_id IS NOT NULL) AS "selfie_verified!"
            FROM app.care_recipient cr
            JOIN app.patient p ON p.id = cr.patient_id AND p.deleted_at IS NULL
            JOIN app.identity_verification_request_state s
              ON s.identity_verification_request_id = cr.latest_verification_request_id
+           LEFT JOIN app.identity_verification_request r ON r.id = s.identity_verification_request_id
+           LEFT JOIN app.identity_document d
+                  ON d.id = r.identity_document_id AND d.care_recipient_id = cr.id AND d.deleted_at IS NULL
            JOIN app.identity_verification_request_identity v
              ON v.identity_verification_request_id = s.identity_verification_request_id AND v.care_recipient_id = cr.id
             AND v.deleted_at IS NULL AND v.anonymized_at IS NULL
@@ -813,6 +827,8 @@ pub(super) struct DecisionTarget {
     pub(super) nik_enc: Vec<u8>,
     pub(super) data_key_id: Uuid,
     pub(super) file_id: Uuid,
+    /// Swafoto memegang KTP (KEPUTUSAN-4007); `None` = pengajuan tanpa swafoto.
+    pub(super) selfie_file_id: Option<Uuid>,
 }
 
 pub(super) async fn decision_target(
@@ -822,7 +838,7 @@ pub(super) async fn decision_target(
     sqlx::query_as!(
         DecisionTarget,
         "SELECT r.care_recipient_id, cr.is_account_owner, p.account_id AS owner_account_id, r.created_by AS requested_by, \
-                d.id AS document_id, d.document_type, d.nik_enc, d.data_key_id, d.file_id \
+                d.id AS document_id, d.document_type, d.nik_enc, d.data_key_id, d.file_id, d.selfie_file_id \
          FROM app.identity_verification_request r \
          JOIN app.identity_document d ON d.id = r.identity_document_id \
          JOIN app.care_recipient cr ON cr.id = r.care_recipient_id \
@@ -845,6 +861,8 @@ pub(super) struct DetailRow {
     pub(super) document_type: String,
     pub(super) nik_enc: Vec<u8>,
     pub(super) data_key_id: Uuid,
+    /// Pengajuan memuat swafoto memegang KTP (KEPUTUSAN-4007).
+    pub(super) has_selfie: bool,
     pub(super) full_name: String,
     pub(super) birth_date: time::Date,
     pub(super) sex: String,
@@ -877,6 +895,7 @@ pub(super) async fn verification_detail(
         DetailRow,
         r#"SELECT r.id AS request_id, r.care_recipient_id, r.trigger_type, r.created_at AS submitted_at,
                   d.id AS document_id, d.document_type, d.nik_enc, d.data_key_id,
+                  (d.selfie_file_id IS NOT NULL) AS "has_selfie!",
                   COALESCE(v.full_name, cr.full_name) AS "full_name!",
                   COALESCE(v.birth_date, cr.birth_date) AS "birth_date!", cr.sex,
                   cr.is_account_owner, p.account_id AS owner_account_id,

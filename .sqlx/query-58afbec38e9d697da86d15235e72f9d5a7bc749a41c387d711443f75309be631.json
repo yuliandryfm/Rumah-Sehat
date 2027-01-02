@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id AS receipt_id, p.payment_attempt_id AS attempt_id, p.patient_order_id, p.amount_received_idr,\n                  p.outcome, r.id AS \"refund_id?\", s.status AS \"refund_status?\",\n                  s.updated_at AS \"refund_updated_at?\"\n             FROM app.payment_receipt p\n             LEFT JOIN app.refund r ON r.payment_receipt_id = p.id\n             LEFT JOIN app.refund_state s ON s.refund_id = r.id\n            WHERE p.id = $1 AND p.outcome <> 'captured'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "receipt_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "payment_receipt",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "attempt_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "payment_receipt",
+            "name": "payment_attempt_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "patient_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "payment_receipt",
+            "name": "patient_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "amount_received_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "payment_receipt",
+            "name": "amount_received_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "outcome",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_receipt",
+            "name": "outcome"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "refund_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "refund",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "refund_status?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refund_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "refund_updated_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "refund_state",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "58afbec38e9d697da86d15235e72f9d5a7bc749a41c387d711443f75309be631"
+}
